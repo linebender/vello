@@ -10,7 +10,7 @@ use crate::dispatch::multi_threaded::MultiThreadedDispatcher;
 #[cfg(feature = "text")]
 use crate::text::{GlyphAtlasResources, GlyphRunBuilder};
 #[cfg(feature = "text")]
-use glifo::{AtlasConfig, GlyphPrepCache, HintCacheConfig};
+use glifo::{AtlasConfig, GlyphAtlas, GlyphPrepCache, HintCacheConfig};
 
 use crate::dispatch::single_threaded::SingleThreadedDispatcher;
 use crate::kurbo::{PathEl, Point};
@@ -102,6 +102,22 @@ impl Resources {
     pub(crate) fn after_render(&mut self) {
         #[cfg(feature = "text")]
         self.maintain_glyph_cache();
+    }
+
+    /// Gets access to the atlas pages.
+    #[cfg(feature = "text")]
+    pub fn pixmaps(&self) -> Option<Vec<Arc<Pixmap>>> {
+        self.glyph_resources
+            .as_ref()
+            .map(|glyph_resources| glyph_resources.pixmaps.clone())
+    }
+
+    /// Returns a mutable reference to the glyph atlas.
+    #[cfg(feature = "text")]
+    pub fn glyph_atlas_mut(&mut self) -> Option<&mut GlyphAtlas> {
+        self.glyph_resources
+            .as_mut()
+            .map(|glyph_resources| &mut glyph_resources.glyph_atlas)
     }
 }
 
@@ -1256,6 +1272,55 @@ mod tests {
         let config = resources.memory_settings.glyph_atlas_config;
         assert_eq!(config.atlas_size, (1, 64));
         assert_eq!(config.initial_atlas_count, 2);
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn get_glyph_atlas_by_glyph_cache_key() {
+        use crate::{AtlasConfig, MemorySettings};
+        use glifo::GlyphCacheKey;
+        use glifo::atlas::key::quantize_subpixel;
+
+        let glyph_atlas_config = AtlasConfig {
+            atlas_size: (512, 256),
+            ..AtlasConfig::default()
+        };
+
+        let mut resources =
+            Resources::default().with_memory_settings(MemorySettings { glyph_atlas_config });
+
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 40,
+            x: 20.0,
+            y: 50.0,
+        }];
+
+        let mut ctx = RenderContext::new(100, 100);
+        ctx.glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY, None)
+            .font_size(40.0)
+            .atlas_cache(true)
+            .fill_glyphs(glyphs.into_iter())
+            .unwrap();
+        ctx.flush();
+
+        resources.prepare_glyph_cache(crate::RenderMode::OptimizeQuality);
+        resources.maintain_glyph_cache();
+
+        let glyph_atlas_mut = resources.glyph_atlas_mut().unwrap();
+
+        let glyph_cacke_key = GlyphCacheKey {
+            font_id: 0,
+            font_index: 0,
+            glyph_id: 40,
+            size_bits: 40.0_f32.to_bits(),
+            hinted: true,
+            subpixel_x: quantize_subpixel(0.0),
+            ..GlyphCacheKey::DEFAULT
+        };
+        assert!(glyph_atlas_mut.get(&glyph_cacke_key).is_some());
     }
 
     #[cfg(all(feature = "text", not(feature = "png")))]
