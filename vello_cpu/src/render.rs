@@ -10,7 +10,7 @@ use crate::dispatch::multi_threaded::MultiThreadedDispatcher;
 #[cfg(feature = "text")]
 use crate::text::{GlyphAtlasResources, GlyphRunBuilder};
 #[cfg(feature = "text")]
-use glifo::{AtlasConfig, GlyphPrepCache, HintCacheConfig};
+use glifo::{AtlasConfig, GlyphAtlas, GlyphPrepCache, HintCacheConfig};
 
 use crate::dispatch::single_threaded::SingleThreadedDispatcher;
 use crate::kurbo::{PathEl, Point};
@@ -102,6 +102,22 @@ impl Resources {
     pub(crate) fn after_render(&mut self) {
         #[cfg(feature = "text")]
         self.maintain_glyph_cache();
+    }
+
+    /// Gets access to the atlas pages.
+    #[cfg(feature = "text")]
+    pub fn pixmaps(&self) -> Option<Vec<Arc<Pixmap>>> {
+        self.glyph_resources
+            .as_ref()
+            .map(|glyph_resources| glyph_resources.pixmaps.clone())
+    }
+
+    /// Returns a mutable reference to the glyph atlas.
+    #[cfg(feature = "text")]
+    pub fn glyph_atlas_mut(&mut self) -> Option<&mut GlyphAtlas> {
+        self.glyph_resources
+            .as_mut()
+            .map(|glyph_resources| &mut glyph_resources.glyph_atlas)
     }
 }
 
@@ -658,7 +674,7 @@ mod tests {
     use alloc::sync::Arc;
     use alloc::vec;
     #[cfg(feature = "text")]
-    use glifo::Glyph;
+    use glifo::{AtlasConfig, FontEmbolden, Glyph, GlyphCacheKey};
     use vello_common::color::PremulRgba8;
     use vello_common::color::palette::css::{BLACK, BLUE, RED};
     use vello_common::kurbo::{Affine, Rect, Shape};
@@ -1342,5 +1358,60 @@ mod tests {
         assert!(painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
         ready.set(true);
         assert!(!painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
+    }
+
+    #[cfg(all(feature = "text", not(feature = "png")))]
+    #[test]
+    fn get_glyph_atlas_by_glyph_cache_key() {
+        let font = FontData::new(Blob::new(Arc::new(SBIX_FONT)), 0);
+        let mut resources = Resources::new();
+        let ready = core::cell::Cell::new(false);
+        let provider = |request: &glifo::BitmapGlyphRequest<'_>| {
+            if ready.get() {
+                glifo::BitmapGlyphImage::Ready(red_image_for_png(request.png_data))
+            } else {
+                glifo::BitmapGlyphImage::Pending
+            }
+        };
+        assert!(painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
+        ready.set(true);
+        assert!(!painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
+
+        resources.prepare_glyph_cache(crate::RenderMode::OptimizeQuality);
+        resources.maintain_glyph_cache();
+
+        assert_eq!(resources.image_cache.atlas_count(), 1);
+
+        let stats = resources.image_cache.atlas_manager().atlas_stats()[0].1;
+        assert!(stats.allocated_area > 0);
+        assert_eq!(stats.total_area, 100 * 100);
+        assert_eq!(stats.allocated_count, 1);
+
+        let glyph_atlas_mut = resources.glyph_atlas_mut().unwrap();
+
+        const BLACK_PACKED: u32 = PremulRgba8 {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        }
+        .to_u32();
+
+        assert!(
+            glyph_atlas_mut
+                .get(&GlyphCacheKey::new(
+                    0,
+                    0,
+                    1,
+                    16.0,
+                    true,
+                    0.0,
+                    BLACK,
+                    BLACK_PACKED,
+                    FontEmbolden::default(),
+                    &[],
+                ))
+                .is_some()
+        );
     }
 }
