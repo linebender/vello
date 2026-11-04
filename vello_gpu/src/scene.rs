@@ -13,6 +13,7 @@ use core::cell::RefCell;
 use core::ops::Range;
 #[cfg(feature = "text")]
 use glifo::HintCacheConfig;
+use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::clip::{ClipRef, ClipShape};
 use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
@@ -620,9 +621,7 @@ impl Scene {
                 return;
             }
 
-            let rect = shape.rect.abs();
-            let kernel_size = 2.5 * shape.std_dev;
-            let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
+            let inflated_rect = painted_rect(shape.rect, shape.std_dev);
 
             if let Some(bounds) = ctx.fast_rect_bounds(&inflated_rect, transform, None) {
                 ctx.recorder
