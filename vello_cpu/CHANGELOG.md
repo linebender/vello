@@ -32,6 +32,7 @@ This release has an [MSRV][] of 1.89.
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Masks inside filter layers are no longer sampled in the coordinates of the filter layer, which misplaced them. ([#2004][] by [@Haven-King][])
+- `RenderContext::fill_blurred_rounded_rect` blurring with `std_dev / √2` instead of `std_dev`; without a path, it now paints up to `3 * std_dev` beyond the rectangle, and a negative or NaN `std_dev` draws it unblurred instead of shrinking it or drawing nothing. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -327,6 +328,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [@tronical]: https://github.com/tronical
 [@upsuper]: https://github.com/upsuper
 [@waywardmonkeys]: https://github.com/waywardmonkeys
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@yezhizhen]: https://github.com/yezhizhen
 [@yhay81]: https://github.com/yhay81
 [@zlstringham]: https://github.com/zlstringham
@@ -417,6 +419,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2032]: https://github.com/linebender/vello/pull/2032
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2062]: https://github.com/linebender/vello/pull/2062
 [#2068]: https://github.com/linebender/vello/pull/2068
 [#2073]: https://github.com/linebender/vello/pull/2073
 [#2075]: https://github.com/linebender/vello/pull/2075
