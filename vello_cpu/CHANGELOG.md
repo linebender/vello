@@ -23,6 +23,10 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `RenderContext::reset_and_resize` and `RenderContext::reset_and_shrink` have been removed in favor of `RenderContext::reset_with`. (by [@LaurenzV][])
 - Rendering with `TargetInit::SrcOver` skips strip rows that contain no draws, so updating a few glyphs no longer rewrites the whole atlas page. (by [@grebmeg][])
 
+### Fixed
+
+- `RenderContext::fill_blurred_rounded_rect` and `fill_blurred_rounded_rect_in` blurring with `std_dev / √2` instead of `std_dev`; `fill_blurred_rounded_rect` now paints up to `3 * std_dev` beyond the rectangle, and a negative or NaN `std_dev` draws it unblurred instead of shrinking it or drawing nothing. ([#2062][] by [@YevheniiKotyrlo][])
+
 ## [0.4.0][] - 2026-11-11
 
 This release has an [MSRV][] of 1.89.
@@ -300,6 +304,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [@tronical]: https://github.com/tronical
 [@upsuper]: https://github.com/upsuper
 [@waywardmonkeys]: https://github.com/waywardmonkeys
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@yezhizhen]: https://github.com/yezhizhen
 [@zlstringham]: https://github.com/zlstringham
 
@@ -387,6 +392,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2032]: https://github.com/linebender/vello/pull/2032
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2062]: https://github.com/linebender/vello/pull/2062
 [#2073]: https://github.com/linebender/vello/pull/2073
 [#2075]: https://github.com/linebender/vello/pull/2075
 [#2078]: https://github.com/linebender/vello/pull/2078
