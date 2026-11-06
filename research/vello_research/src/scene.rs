@@ -251,6 +251,8 @@ impl Scene {
         radius: f64,
         std_dev: f64,
     ) {
+        let rect = rect.abs();
+
         // The impulse response of a gaussian filter is infinite.
         // For performance reason we cut off the filter at some extent where the response is close to zero.
         let kernel_size = 3.0 * std_dev.max(0.0);
@@ -294,6 +296,8 @@ impl Scene {
         std_dev: f64,
         invert: bool,
     ) {
+        let rect = rect.abs();
+
         let t = Transform::from_kurbo(&transform);
         self.encoding.encode_transform(t);
 
