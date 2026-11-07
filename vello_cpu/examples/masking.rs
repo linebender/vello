@@ -15,9 +15,7 @@ fn main() {
     // First, we need to create our actual mask. There are multiple ways how
     // you can get to it, in our case we are going to draw our own custom mask.
     let mask = {
-        // In this case, we are drawing the mask ourselves. Note that the
-        // dimensions of the final mask need to match the dimensions of our
-        // original render context!
+        // In this case, we are drawing the mask ourselves.
         let mut mask_ctx = RenderContext::new(SIZE, SIZE);
         let mut mask_resources = Resources::new();
         let mut pixmap = Pixmap::new(SIZE, SIZE);

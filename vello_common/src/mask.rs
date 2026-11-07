@@ -7,16 +7,21 @@ use crate::pixmap::Pixmap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct MaskRepr {
     data: Vec<u8>,
+    x: u16,
+    y: u16,
     width: u16,
     height: u16,
 }
 
-// Note that we are on purpose storing width and height inside the `Arc`
-// to reduce the memory footprint of the struct.
+// Note that we are on purpose storing the offset, width and height inside the
+// `Arc` to reduce the memory footprint of the struct.
 /// A mask.
+///
+/// Outside of its `width * height` pixels, starting at its [offset](Self::offset), its value
+/// is 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mask(Arc<MaskRepr>);
 
@@ -49,6 +54,8 @@ impl Mask {
 
         Self(Arc::new(MaskRepr {
             data,
+            x: 0,
+            y: 0,
             width,
             height,
         }))
@@ -82,9 +89,29 @@ impl Mask {
 
         Self(Arc::new(MaskRepr {
             data,
+            x: 0,
+            y: 0,
             width: pixmap.width(),
             height: pixmap.height(),
         }))
+    }
+
+    /// Place the top-left pixel of the mask at `(x, y)`.
+    ///
+    /// Copies the data if it is shared with clones of this mask.
+    #[must_use]
+    pub fn with_offset(mut self, x: u16, y: u16) -> Self {
+        let repr = Arc::make_mut(&mut self.0);
+        repr.x = x;
+        repr.y = y;
+
+        self
+    }
+
+    /// Return the position of the top-left pixel of the mask.
+    #[inline(always)]
+    pub fn offset(&self) -> (u16, u16) {
+        (self.0.x, self.0.y)
     }
 
     /// Return the width of the mask.
@@ -99,7 +126,14 @@ impl Mask {
         self.0.height
     }
 
-    /// Sample the value at a specific location.
+    /// Return the `width * height` values of the mask in row-major order.
+    #[inline(always)]
+    pub fn data(&self) -> &[u8] {
+        &self.0.data
+    }
+
+    /// Sample the value at a specific location, relative to the top-left pixel
+    /// of the mask.
     ///
     /// This function might panic or yield a wrong result if the location
     /// is out-of-bounds.
@@ -112,5 +146,21 @@ impl Mask {
         );
 
         repr.data[y as usize * repr.width as usize + x as usize]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Mask;
+    use alloc::vec;
+
+    #[test]
+    fn with_offset_leaves_clones_unchanged() {
+        let mask = Mask::from_parts(vec![1], 1, 1);
+        let shifted = mask.clone().with_offset(2, 3);
+
+        assert_eq!(mask.offset(), (0, 0));
+        assert_eq!(shifted.offset(), (2, 3));
+        assert_eq!(shifted.sample(0, 0), 1);
     }
 }

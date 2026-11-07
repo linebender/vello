@@ -393,11 +393,7 @@ impl RenderContext {
     ///
     /// Panics if the layer has a filter and this context uses multi-threaded rendering.
     pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
-        let mask = layer
-            .mask
-            .map(|mask| mask.mask())
-            .filter(|m| m.width() == self.width && m.height() == self.height)
-            .cloned();
+        let mask = layer.mask.map(|mask| mask.mask().clone());
         let opacity = layer.opacity.clamp(0.0, 1.0);
         let layer_transform = self.path_transform(transform);
         let filter_data = layer
