@@ -15,6 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - `Resources::with_memory_settings`, `MemorySettings` and re-exports of `AtlasConfig` and `AllocationStrategy`, which set the page size and page count of the glyph atlas, matching `MemorySettings::glyph_atlas_config` in Vello GPU. Previously, each page was always 4096×4096. ([#2138][] by [@grebmeg][])
+- Masks that cover only part of the target, placed with `Mask::with_offset`. Nothing of the masked content is painted outside of the mask. ([#2068][] by [@yhay81][])
 
 ### Changed
 
@@ -25,6 +26,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: Anti-aliasing is disabled per draw or clip with `aliasing_threshold` on `FillDraw`, `StrokeDraw` and `Clip` instead of `set_aliasing_threshold`. Glyphs and blurred rounded rectangles are always anti-aliased. ([#2121][] by [@LaurenzV][])
 - Breaking change: `RenderContext::fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, which holds the `BlurredRoundedRect` with its color, and replaces `RenderContext::fill_blurred_rounded_rect_in`. Set its path to fill a path with the blurred rounded rectangle. No paint transform is applied to it. ([#2121][] by [@LaurenzV][])
 - Breaking change: The stroke is passed in a `StrokeDraw` instead of being set with `set_stroke`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. ([#2121][] by [@LaurenzV][])
+- A draw mask smaller than the target now hides what lies outside of it instead of painting it unmasked, and a layer mask of another size is no longer ignored. ([#2068][] by [@yhay81][])
 
 ### Fixed
 
@@ -324,6 +326,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [@upsuper]: https://github.com/upsuper
 [@waywardmonkeys]: https://github.com/waywardmonkeys
 [@yezhizhen]: https://github.com/yezhizhen
+[@yhay81]: https://github.com/yhay81
 [@zlstringham]: https://github.com/zlstringham
 
 [#1159]: https://github.com/linebender/vello/pull/1159
@@ -411,6 +414,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2032]: https://github.com/linebender/vello/pull/2032
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2068]: https://github.com/linebender/vello/pull/2068
 [#2073]: https://github.com/linebender/vello/pull/2073
 [#2075]: https://github.com/linebender/vello/pull/2075
 [#2078]: https://github.com/linebender/vello/pull/2078

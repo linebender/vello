@@ -15,6 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `BlurredRoundedRectDraw`, `Clip`, `Layer`, `DrawShape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
+- `Mask::with_offset`, which places a mask at an offset, so that it can cover only part of the target. `Mask::offset` and `Mask::data` return its offset and its values. ([#2068][] by [@yhay81][])
 
 ### Changed
 
@@ -347,6 +348,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [@upsuper]: https://github.com/upsuper
 [@valadaptive]: https://github.com/valadaptive
 [@waywardmonkeys]: https://github.com/waywardmonkeys
+[@yhay81]: https://github.com/yhay81
 
 [#1159]: https://github.com/linebender/vello/pull/1159
 [#1203]: https://github.com/linebender/vello/pull/1203
@@ -446,6 +448,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2039]: https://github.com/linebender/vello/pull/2039
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2068]: https://github.com/linebender/vello/pull/2068
 [#2083]: https://github.com/linebender/vello/pull/2083
 [#2087]: https://github.com/linebender/vello/pull/2087
 [#2091]: https://github.com/linebender/vello/pull/2091
