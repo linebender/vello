@@ -33,7 +33,7 @@ use core::ops::RangeInclusive;
 use core_maths::CoreFloat as _;
 use hashbrown::hash_map::{Entry, RawEntryMut};
 use hashbrown::{Equivalent, HashMap};
-use skrifa::bitmap::{BitmapData, BitmapFormat, BitmapStrikes, Origin};
+use skrifa::bitmap::{BitmapData, BitmapFormat, Origin};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlineGlyphFormat};
 use skrifa::outline::{HintingInstance, HintingOptions, OutlinePen};
@@ -44,7 +44,7 @@ use smallvec::SmallVec;
 use vello_common::paint::PaintType;
 
 /// Positioned glyph.
-#[derive(Copy, Clone, Default, Debug)]
+#[derive(Copy, Clone, Default, Debug, PartialEq)]
 pub struct Glyph {
     /// The font-specific identifier for this glyph.
     ///
@@ -57,16 +57,66 @@ pub struct Glyph {
     pub y: f32,
 }
 
+/// Information about glyphs that rendered as blank in a glyph run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphRenderError {
+    /// The first glyph that could not be rendered.
+    pub first_skipped: SkippedGlyph,
+    /// Total number of glyphs that could not be rendered.
+    pub skipped_count: usize,
+}
+
+impl core::fmt::Display for GlyphRenderError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "{} glyph{} could not be rendered (first skipped at index {}: {:?})",
+            self.skipped_count,
+            if self.skipped_count == 1 { "" } else { "s" },
+            self.first_skipped.index,
+            self.first_skipped.reason,
+        )
+    }
+}
+
+impl core::error::Error for GlyphRenderError {}
+
+/// The first skipped glyph in a glyph run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkippedGlyph {
+    /// Zero-based index in the supplied glyph iterator.
+    pub index: usize,
+    /// The glyph that could not be rendered.
+    pub glyph: Glyph,
+    /// Why the glyph could not be rendered.
+    pub reason: GlyphSkipReason,
+}
+
+/// Why a glyph rendered as blank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlyphSkipReason {
+    /// The glyph has PNG bitmap data, but PNG support is disabled.
+    PngSupportDisabled,
+    /// The glyph has bitmap data in a format that is not supported.
+    UnsupportedBitmapFormat,
+    /// The glyph's PNG bitmap data could not be decoded.
+    BitmapDecodeFailed,
+    /// No renderable color, bitmap, or outline representation was found.
+    NoRenderableRepresentation,
+}
+
 /// Synthetic embolden settings for a glyph run.
 #[derive(Clone, Copy, Debug)]
 pub struct FontEmbolden {
-    /// Synthetic embolden amount.
+    /// Synthetic embolden amount per side, in pixels at the run's font size.
+    ///
+    /// Like the glyph outlines, the amount is scaled by the run transform.
     pub amount: Diagonal2,
     /// Join style used when expanding outlines.
     pub join: Join,
     /// Miter limit used when expanding outlines.
     pub miter_limit: f64,
-    /// Tolerance used when expanding outlines.
+    /// Tolerance used when expanding outlines, in the same units as `amount`.
     pub tolerance: f64,
 }
 
@@ -239,6 +289,19 @@ pub struct GlyphPrepCache {
 }
 
 impl GlyphPrepCache {
+    /// Creates empty caches whose hint cache uses the given configuration.
+    pub fn with_hint_cache_config(config: HintCacheConfig) -> Self {
+        Self {
+            hinting_cache: HintCache::with_config(config),
+            ..Self::default()
+        }
+    }
+
+    /// Returns the configuration of the hint cache.
+    pub fn hint_cache_config(&self) -> &HintCacheConfig {
+        self.hinting_cache.config()
+    }
+
     /// Borrow this cache bundle mutable for glyph run construction.
     pub fn as_mut(&mut self) -> GlyphPrepCacheMut<'_> {
         GlyphPrepCacheMut {
@@ -307,12 +370,22 @@ pub trait GlyphRunBackend<'a>: Sized {
     fn atlas_cache(self, enabled: bool) -> Self;
 
     /// Fill the given glyph sequence using the configured builder state.
-    fn fill_glyphs<Glyphs>(self, run: GlyphRun<'a>, glyphs: Glyphs)
+    ///
+    /// Returns an error if at least one glyph failed to render properly. All
+    /// unaffected glyphs are still rendered when an error is returned.
+    fn fill_glyphs<Glyphs>(self, run: GlyphRun<'a>, glyphs: Glyphs) -> Result<(), GlyphRenderError>
     where
         Glyphs: Iterator<Item = Glyph> + Clone;
 
     /// Stroke the given glyph sequence using the configured builder state.
-    fn stroke_glyphs<Glyphs>(self, run: GlyphRun<'a>, glyphs: Glyphs)
+    ///
+    /// Returns an error if at least one glyph failed to render properly. All
+    /// unaffected glyphs are still rendered when an error is returned.
+    fn stroke_glyphs<Glyphs>(
+        self,
+        run: GlyphRun<'a>,
+        glyphs: Glyphs,
+    ) -> Result<(), GlyphRenderError>
     where
         Glyphs: Iterator<Item = Glyph> + Clone;
 
@@ -342,13 +415,25 @@ pub struct GlyphRunRenderer<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> {
 
 impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Glyphs> {
     /// Fills the glyphs with the current configuration.
-    pub fn fill_glyphs(&mut self, renderer: &mut impl crate::GlyphRenderer) {
-        self.draw_glyphs(Style::Fill, renderer);
+    ///
+    /// Returns an error if at least one glyph failed to render properly. All
+    /// unaffected glyphs are still rendered when an error is returned.
+    pub fn fill_glyphs(
+        &mut self,
+        renderer: &mut impl crate::GlyphRenderer,
+    ) -> Result<(), GlyphRenderError> {
+        self.draw_glyphs(Style::Fill, renderer)
     }
 
     /// Strokes the glyphs with the current configuration.
-    pub fn stroke_glyphs(&mut self, renderer: &mut impl crate::GlyphRenderer) {
-        self.draw_glyphs(Style::Stroke, renderer);
+    ///
+    /// Returns an error if at least one glyph failed to render properly. All
+    /// unaffected glyphs are still rendered when an error is returned.
+    pub fn stroke_glyphs(
+        &mut self,
+        renderer: &mut impl crate::GlyphRenderer,
+    ) -> Result<(), GlyphRenderError> {
+        self.draw_glyphs(Style::Stroke, renderer)
     }
 
     /// Core rendering loop shared by [`fill_glyphs`](Self::fill_glyphs) and
@@ -358,12 +443,20 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
     /// The first matching representation wins. Within each branch the atlas cache
     /// is checked before falling through to the slow path (rasterization / path
     /// construction).
-    fn draw_glyphs(&mut self, style: Style, renderer: &mut impl crate::GlyphRenderer) {
+    fn draw_glyphs(
+        &mut self,
+        style: Style,
+        renderer: &mut impl crate::GlyphRenderer,
+    ) -> Result<(), GlyphRenderError> {
         let font_ref = self.prepared_run.font.as_skrifa();
 
         let outlines = font_ref.outline_glyphs();
         let color_glyphs = font_ref.color_glyphs();
         let bitmaps = font_ref.bitmap_strikes();
+        let is_apple_color_emoji = bitmaps.format() == Some(BitmapFormat::Sbix)
+            && font_ref
+                .localized_strings(skrifa::string::StringId::POSTSCRIPT_NAME)
+                .any(|name| name.chars().eq("AppleColorEmoji".chars()));
 
         let mut outline_cache_session = OutlineCacheSession::new(
             self.outline_cache,
@@ -372,7 +465,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         let PreparedGlyphRun {
             draw_props,
             scene_paint_transform,
-            run_size: _,
+            run_size,
             font_info,
             font_embolden,
             normalized_coords,
@@ -399,8 +492,11 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         let context_color_packed = pack_color(context_color);
         let scale_props =
             GlyphScaleProperties::new(draw_props.font_size, font_info.upem, hinted, style);
+        let font_embolden = scale_props.embolden_in_cache_units(font_embolden, run_size);
 
-        for glyph in self.glyph_iterator.clone() {
+        let mut first_skipped = None;
+        let mut skipped_count = 0;
+        for (index, glyph) in self.glyph_iterator.clone().enumerate() {
             // TODO: Add a mechanism such that glyphs that are completely outside of the viewport
             // (especially for more expensive COLR glyphs), we don't do any processing in the
             // first place and cull them.
@@ -417,7 +513,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
             // We assume that the backend calculates the absolute paint transform
             // by concatenating scene transform and (relative) paint transform.
-            // (This is currently the case for Vello CPU / Vello Hybrid, but will
+            // (This is currently the case for Vello CPU / Vello GPU, but will
             // also be assumed to be the case for any other potential backend.)
             // Therefore, we can calculate the relative paint transform for
             // the glyph by pre-concatenating it with the inverted outline transform.
@@ -534,19 +630,29 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             }
 
             // ── Bitmap Glyphs ────────────────────────────────────────────
+            let mut bitmap_unavailable_reason = None;
             let bitmap_data: Option<(skrifa::bitmap::BitmapGlyph<'_>, Pixmap)> = bitmaps
                 .glyph_for_size(Size::new(draw_props.font_size), glyph_id)
                 .and_then(|g| match g.data {
                     #[cfg(feature = "png")]
-                    BitmapData::Png(data) => Pixmap::from_png(std::io::Cursor::new(data))
-                        .ok()
-                        .map(|d| (g, d)),
+                    BitmapData::Png(data) => match Pixmap::from_png(std::io::Cursor::new(data)) {
+                        Ok(pixmap) => Some((g, pixmap)),
+                        Err(_) => {
+                            bitmap_unavailable_reason = Some(GlyphSkipReason::BitmapDecodeFailed);
+                            None
+                        }
+                    },
                     #[cfg(not(feature = "png"))]
-                    BitmapData::Png(_) => None,
+                    BitmapData::Png(_) => {
+                        bitmap_unavailable_reason = Some(GlyphSkipReason::PngSupportDisabled);
+                        None
+                    }
                     // The others are not worth implementing for now (unless we can find a test case),
                     // they should be very rare.
-                    BitmapData::Bgra(_) => None,
-                    BitmapData::Mask(_) => None,
+                    BitmapData::Bgra(_) | BitmapData::Mask(_) => {
+                        bitmap_unavailable_reason = Some(GlyphSkipReason::UnsupportedBitmapFormat);
+                        None
+                    }
                 });
 
             if let Some((bitmap_glyph, pixmap)) = bitmap_data {
@@ -560,7 +666,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     draw_props.font_size,
                     font_info.upem,
                     &bitmap_glyph,
-                    &bitmaps,
+                    is_apple_color_emoji,
                 );
 
                 // Bitmaps are not hinted and have no sub-pixel offset or
@@ -627,6 +733,14 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             // Cache miss — fetch the outline from skrifa (expensive: parses font
             // tables), then build the path. Deferred to here so cache hits skip it.
             let Some(outline) = outlines.get(glyph_id) else {
+                let reason = bitmap_unavailable_reason
+                    .unwrap_or(GlyphSkipReason::NoRenderableRepresentation);
+                first_skipped.get_or_insert(SkippedGlyph {
+                    index,
+                    glyph,
+                    reason,
+                });
+                skipped_count += 1;
                 continue;
             };
 
@@ -664,6 +778,14 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     &mut outline_cache_session,
                 ),
             }
+        }
+
+        match first_skipped {
+            Some(first_skipped) => Err(GlyphRenderError {
+                first_skipped,
+                skipped_count,
+            }),
+            None => Ok(()),
         }
     }
 
@@ -734,6 +856,8 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             hinting_instance.is_some(),
             Style::Fill,
         );
+        let font_embolden =
+            scale_props.embolden_in_cache_units(font_embolden, self.prepared_run.run_size);
         let outline_to_nominal_scale =
             f64::from(self.prepared_run.run_size / scale_props.cache_size);
         let outline_transform = self
@@ -762,7 +886,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         // Collect and merge exclusion zones from all glyphs.
         let exclusions = &mut self.underline_span_cache;
         // We `drain` this when creating the iterator, but just in case...
-        exclusions.truncate(0);
+        exclusions.clear();
 
         for glyph in self.glyph_iterator.clone() {
             // TODO: skip ink for color and bitmap glyphs
@@ -950,21 +1074,27 @@ where
     }
 
     /// Fill the glyphs using the current settings.
-    pub fn fill_glyphs<Glyphs>(self, glyphs: Glyphs)
+    ///
+    /// Returns an error if at least one glyph failed to render properly. All
+    /// unaffected glyphs are still rendered when an error is returned.
+    pub fn fill_glyphs<Glyphs>(self, glyphs: Glyphs) -> Result<(), GlyphRenderError>
     where
         Glyphs: Iterator<Item = Glyph> + Clone,
     {
         let GlyphRunBuilder { run, backend } = self;
-        backend.fill_glyphs(run, glyphs);
+        backend.fill_glyphs(run, glyphs)
     }
 
     /// Stroke the glyphs using the current settings.
-    pub fn stroke_glyphs<Glyphs>(self, glyphs: Glyphs)
+    ///
+    /// Returns an error if at least one glyph failed to render properly. All
+    /// unaffected glyphs are still rendered when an error is returned.
+    pub fn stroke_glyphs<Glyphs>(self, glyphs: Glyphs) -> Result<(), GlyphRenderError>
     where
         Glyphs: Iterator<Item = Glyph> + Clone,
     {
         let GlyphRunBuilder { run, backend } = self;
-        backend.stroke_glyphs(run, glyphs);
+        backend.stroke_glyphs(run, glyphs)
     }
 
     /// Render a decoration (e.g. underline) with skip-ink behavior.
@@ -1153,6 +1283,24 @@ impl GlyphScaleProperties {
             }
         }
     }
+
+    /// Convert embolden settings from pixels at the run's font size into the units of the
+    /// cached outline.
+    ///
+    /// The embolden amount and tolerance are in the same space as `GlyphRun::font_size`, so
+    /// emboldening scales with the run transform, like the rest of the glyph. This keeps the
+    /// result independent of whether that transform was folded into the font size.
+    fn embolden_in_cache_units(&self, embolden: FontEmbolden, run_size: f32) -> FontEmbolden {
+        if embolden.amount == Diagonal2::new(0.0, 0.0) || run_size == 0.0 {
+            return embolden;
+        }
+        let factor = f64::from(self.cache_size / run_size);
+        FontEmbolden {
+            amount: Diagonal2::new(embolden.amount.xx * factor, embolden.amount.yy * factor),
+            tolerance: embolden.tolerance * factor,
+            ..embolden
+        }
+    }
 }
 
 /// Calculate transform for outline glyphs.
@@ -1214,22 +1362,22 @@ fn calculate_bitmap_transform(
     font_size: f32,
     upem: f32,
     bitmap_glyph: &skrifa::bitmap::BitmapGlyph<'_>,
-    bitmaps: &BitmapStrikes<'_>,
+    is_apple_color_emoji: bool,
 ) -> Affine {
     let x_scale_factor = font_size / bitmap_glyph.ppem_x;
     let y_scale_factor = font_size / bitmap_glyph.ppem_y;
     let font_units_to_size = font_size / upem;
 
-    // CoreText appears to special case Apple Color Emoji, adding
-    // a 100 font unit vertical offset. We do the same but only
-    // when both vertical offsets are 0 to avoid incorrect
-    // rendering if Apple ever does encode the offset directly in
-    // the font.
-    let bearing_y = if bitmap_glyph.bearing_y == 0.0 && bitmaps.format() == Some(BitmapFormat::Sbix)
-    {
-        100.0
+    // Apple applies a hardcoded shift to Apple Color Emoji, see
+    // https://wh0.github.io/2024/12/31/emoji-metrics.html
+    // and https://github.com/harfbuzz/harfbuzz/issues/2679#issuecomment-1345595425.
+    let outer_offset = if is_apple_color_emoji {
+        Vec2::new(0.0, f64::from(font_size) / 8.0)
     } else {
-        bitmap_glyph.bearing_y
+        Vec2::new(
+            f64::from(bitmap_glyph.bearing_x * font_units_to_size),
+            -f64::from(bitmap_glyph.bearing_y * font_units_to_size),
+        )
     };
 
     let origin_shift = match bitmap_glyph.placement_origin {
@@ -1243,15 +1391,12 @@ fn calculate_bitmap_transform(
     draw_props
         .positioned_transform(glyph)
         // Apply outer bearings.
-        .pre_translate(Vec2 {
-            x: (-bitmap_glyph.bearing_x * font_units_to_size).into(),
-            y: (bearing_y * font_units_to_size).into(),
-        })
+        .pre_translate(outer_offset)
         // Scale to pixel-space.
         .pre_scale_non_uniform(f64::from(x_scale_factor), f64::from(y_scale_factor))
         // Apply inner bearings.
         .pre_translate(Vec2 {
-            x: (-bitmap_glyph.inner_bearing_x).into(),
+            x: bitmap_glyph.inner_bearing_x.into(),
             y: (-bitmap_glyph.inner_bearing_y).into(),
         })
         .pre_translate(origin_shift)
@@ -1300,23 +1445,29 @@ fn calculate_colr_metrics<'a>(
 
     // TODO: Cache this across frames.
     let colr_info = get_colr_info(font_ref, color_glyph, location, outline_cache, font_info);
-    let bbox = color_glyph
-        // First try to get the clip bbox from the COLR table,
-        // as this one has the highest priority.
+    // First try to get the clip bbox from the COLR table, as this one has the highest priority.
+    let clip_box = color_glyph
         .bounding_box(location, Size::unscaled())
-        .map(convert_bounding_box)
+        .map(convert_bounding_box);
+    let has_clip_box = clip_box.is_some();
+    let bbox = clip_box
         // Otherwise, we use the conservative bounding box we determined before.
         .or(colr_info.bbox)
         .unwrap_or(Rect::ZERO);
 
     // Calculate the position of the rectangle that will contain the rendered pixmap in device
     // coordinates.
-    let scaled_bbox = Rect {
+    let mut scaled_bbox = Rect {
         x0: bbox.x0 * scale_factor_x,
         y0: bbox.y0 * scale_factor_y,
         x1: bbox.x1 * scale_factor_x,
         y1: bbox.y1 * scale_factor_y,
     };
+
+    // Inflate bbox to avoid conflation artifacts, see <https://github.com/linebender/vello/issues/1983>
+    if !has_clip_box && colr_info.bbox.is_some() {
+        scaled_bbox = scaled_bbox.inflate(2.0, 2.0);
+    }
 
     ColrMetrics {
         transform,
@@ -1722,45 +1873,6 @@ impl OutlinePen for OutlinePath {
 /// the need for updates only to align Skrifa versions.
 pub type NormalizedCoord = i16;
 
-/// Caches used for glyph rendering.
-///
-/// Contains renderer-agnostic caches (outline paths, hinting instances)
-/// alongside the glyph atlas bitmap cache.
-// TODO: Consider capturing cache performance metrics like hit rate, etc.
-#[derive(Debug, Default)]
-pub struct GlyphCaches {
-    /// Caches glyph outlines (paths) for reuse.
-    pub(crate) outline_cache: OutlineCache,
-    /// Caches hinting instances for reuse.
-    pub(crate) hinting_cache: HintCache,
-    /// Horizontal spans excluded from "ink-skipping" underlines. Cached to reuse one allocation.
-    pub(crate) underline_exclusions: Vec<(f64, f64)>,
-    /// Caches rasterized glyph bitmaps in atlas pages.
-    pub(crate) glyph_atlas: GlyphAtlas,
-}
-
-impl GlyphCaches {
-    /// Clears the glyph caches.
-    pub fn clear(&mut self) {
-        self.outline_cache.clear();
-        self.hinting_cache.clear();
-        self.underline_exclusions.clear();
-        self.glyph_atlas.clear();
-    }
-
-    /// Maintains the glyph caches by evicting unused cache entries.
-    ///
-    /// The `image_cache` must be the same allocator passed to
-    /// `GlyphRunBuilder::build` so that evicted entries are deallocated from
-    /// the correct allocator.
-    ///
-    /// Should be called once per scene rendering.
-    pub fn maintain(&mut self, image_cache: &mut ImageCache) {
-        self.outline_cache.maintain();
-        self.glyph_atlas.maintain(image_cache);
-    }
-}
-
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Default, Debug)]
 struct OutlineKey {
     font_id: u64,
@@ -2038,10 +2150,27 @@ impl From<VarLookupKey<'_>> for VarKey {
     }
 }
 
-/// We keep this small to enable a simple LRU cache with a linear
-/// search. Regenerating hinting data is low to medium cost so it's fine
-/// to redo it occasionally.
-const MAX_CACHED_HINT_INSTANCES: usize = 16;
+/// Configuration for [`HintCache`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HintCacheConfig {
+    /// Maximum number of hinting instances kept for each outline format.
+    ///
+    /// An instance covers one combination of font, size, and variation
+    /// coordinates. Set this above the number of combinations a frame draws:
+    /// with fewer slots, the LRU order evicts each instance just before it is
+    /// needed again, so every hinted run rebuilds its instance, which costs
+    /// tens of microseconds. Instances are looked up with a linear search,
+    /// and each retains up to a few kilobytes until evicted or cleared.
+    ///
+    /// Defaults to 16. Values below 1 are treated as 1.
+    pub max_instances: usize,
+}
+
+impl Default for HintCacheConfig {
+    fn default() -> Self {
+        Self { max_instances: 16 }
+    }
+}
 
 /// Hint key for hinting instances.
 #[derive(Debug)]
@@ -2076,11 +2205,13 @@ pub struct HintCache {
     cff_entries: Vec<HintEntry>,
     varc_entries: Vec<HintEntry>,
     serial: u64,
+    config: HintCacheConfig,
 }
 
 impl Debug for HintCache {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("HintCache")
+            .field("config", &self.config)
             .field("glyf_entries", &self.glyf_entries.len())
             .field("cff_entries", &self.cff_entries.len())
             .field("varc_entries", &self.varc_entries.len())
@@ -2090,6 +2221,21 @@ impl Debug for HintCache {
 }
 
 impl HintCache {
+    /// Creates an empty hint cache with the given configuration.
+    pub fn with_config(config: HintCacheConfig) -> Self {
+        Self {
+            config: HintCacheConfig {
+                max_instances: config.max_instances.max(1),
+            },
+            ..Self::default()
+        }
+    }
+
+    /// Returns the configuration of this cache.
+    pub fn config(&self) -> &HintCacheConfig {
+        &self.config
+    }
+
     /// Gets a hinting instance for the given key.
     pub fn get(&mut self, key: &HintKey<'_>) -> Option<&HintingInstance> {
         let entries = match key.outlines.format()? {
@@ -2097,7 +2243,7 @@ impl HintCache {
             OutlineGlyphFormat::Cff | OutlineGlyphFormat::Cff2 => &mut self.cff_entries,
             OutlineGlyphFormat::Varc => &mut self.varc_entries,
         };
-        let (entry_ix, is_current) = find_hint_entry(entries, key)?;
+        let (entry_ix, is_current) = find_hint_entry(entries, key, self.config.max_instances)?;
         let entry = entries.get_mut(entry_ix)?;
         self.serial += 1;
         entry.serial = self.serial;
@@ -2133,7 +2279,11 @@ struct HintEntry {
     serial: u64,
 }
 
-fn find_hint_entry(entries: &mut Vec<HintEntry>, key: &HintKey<'_>) -> Option<(usize, bool)> {
+fn find_hint_entry(
+    entries: &mut Vec<HintEntry>,
+    key: &HintKey<'_>,
+    max_instances: usize,
+) -> Option<(usize, bool)> {
     let mut found_serial = u64::MAX;
     let mut found_index = 0;
     for (ix, entry) in entries.iter().enumerate() {
@@ -2149,7 +2299,7 @@ fn find_hint_entry(entries: &mut Vec<HintEntry>, key: &HintKey<'_>) -> Option<(u
             found_index = ix;
         }
     }
-    if entries.len() < MAX_CACHED_HINT_INSTANCES {
+    if entries.len() < max_instances {
         let instance = key.instance()?;
         let ix = entries.len();
         entries.push(HintEntry {
@@ -2194,12 +2344,12 @@ mod tests {
     const _NORMALISED_COORD_SIZE_MATCHES: () =
         assert!(size_of::<skrifa::instance::NormalizedCoord>() == size_of::<NormalizedCoord>());
 
-    const ROBOTO_FONT: &[u8] = include_bytes!("../../examples/assets/roboto/Roboto-Regular.ttf");
+    const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
     const NOTO_COLR_FONT: &[u8] =
-        include_bytes!("../../examples/assets/noto_color_emoji/NotoColorEmoji-Subset.ttf");
+        include_bytes!("../../assets/noto_color_emoji/NotoColorEmoji-Subset.ttf");
     #[cfg(feature = "png")]
     const NOTO_CBTF_FONT: &[u8] =
-        include_bytes!("../../examples/assets/noto_color_emoji/NotoColorEmoji-CBTF-Subset.ttf");
+        include_bytes!("../../assets/noto_color_emoji/NotoColorEmoji-CBTF-Subset.ttf");
 
     #[derive(Clone, Copy)]
     enum TestGlyphKind {
@@ -2283,7 +2433,7 @@ mod tests {
         }
 
         fn atlas_image_source(&self, atlas_slot: &AtlasSlot) -> ImageSource {
-            ImageSource::opaque_id(ImageId::new(atlas_slot.page_index))
+            ImageSource::Atlas(ImageId::new(atlas_slot.page_index))
         }
 
         fn atlas_paint_transform(&self, atlas_slot: &AtlasSlot) -> Affine {
@@ -2346,10 +2496,11 @@ mod tests {
             atlas_cacher,
         );
 
-        match style {
+        let result = match style {
             Style::Fill => run.fill_glyphs(&mut resources.renderer),
             Style::Stroke => run.stroke_glyphs(&mut resources.renderer),
-        }
+        };
+        assert_eq!(result, Ok(()));
     }
 
     fn ensure_cache(kind: TestGlyphKind, style: Style) {
@@ -2402,6 +2553,20 @@ mod tests {
         ensure_no_cache(TestGlyphKind::Outline, Style::Fill, false);
     }
 
+    #[test]
+    fn empty_outline_glyph_is_supported() {
+        let font = test_font(TestGlyphKind::Outline);
+        let glyph_id = font.as_skrifa().charmap().map(' ').unwrap();
+        let glyph = Glyph {
+            id: glyph_id.to_u32(),
+            x: 0.0,
+            y: 0.0,
+        };
+        let mut resources = TestResources::default();
+
+        draw_test_glyph(&font, glyph, false, Style::Fill, &mut resources);
+    }
+
     // This might change in the future, but for now they are not cached.
     #[test]
     fn stroked_outline_glyph_is_not_cached_when_atlas_cache_is_enabled() {
@@ -2433,5 +2598,155 @@ mod tests {
     #[test]
     fn bitmap_glyph_is_not_cached_when_atlas_cache_is_disabled() {
         ensure_no_cache(TestGlyphKind::Bitmap, Style::Fill, false);
+    }
+
+    #[test]
+    fn glyph_without_supported_representation_is_reported() {
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyph = Glyph {
+            id: u32::MAX,
+            x: 0.0,
+            y: 0.0,
+        };
+        let mut resources = TestResources::default();
+        let mut run = GlyphRun {
+            font,
+            font_size: 20.0,
+            font_embolden: FontEmbolden::default(),
+            transform: Affine::IDENTITY,
+            scene_paint_transform: Affine::IDENTITY,
+            glyph_transform: None,
+            normalized_coords: &[],
+            hint: false,
+        }
+        .build(
+            core::iter::once(glyph),
+            resources.prep_cache.as_mut(),
+            AtlasCacher::Disabled,
+        );
+
+        assert_eq!(
+            run.fill_glyphs(&mut resources.renderer),
+            Err(GlyphRenderError {
+                first_skipped: SkippedGlyph {
+                    index: 0,
+                    glyph,
+                    reason: GlyphSkipReason::NoRenderableRepresentation,
+                },
+                skipped_count: 1,
+            })
+        );
+    }
+
+    #[test]
+    fn embolden_does_not_depend_on_scale_folding() {
+        let embolden = FontEmbolden::new(Diagonal2::new(1.0, 0.5));
+        let run_size = 22.0;
+        let upem = 2048.0;
+        // Embolden amount and tolerance in device pixels, for a run drawn at 2x.
+        let device = |draw_size: f32, hinted: bool, transform_scale: f64| {
+            let props = GlyphScaleProperties::new(draw_size, upem, hinted, Style::Fill);
+            let embolden = props.embolden_in_cache_units(embolden, run_size);
+            let scale = props.draw_scale * transform_scale;
+            [
+                embolden.amount.xx * scale,
+                embolden.amount.yy * scale,
+                embolden.tolerance * scale,
+            ]
+        };
+
+        let expected = [2.0, 1.0, 0.2];
+        for actual in [
+            // Uniform scale folded into the font size.
+            device(44.0, false, 1.0),
+            // Hinted, with the scale folded into the font size.
+            device(44.0, true, 1.0),
+            // Not folded (e.g. rotation or non-uniform scale): the transform scales the outline.
+            device(22.0, false, 2.0),
+        ] {
+            for (actual, expected) in actual.into_iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn unhinted_embolden_cache_units_ignore_folded_scale() {
+        // While zooming, the folded draw size changes every frame. The units the outline is
+        // cached in must not, so that emboldened outlines stay cached.
+        let embolden = FontEmbolden::new(Diagonal2::new(0.2, 0.25));
+        let cached = |draw_size: f32| {
+            let props = GlyphScaleProperties::new(draw_size, 2048.0, false, Style::Fill);
+            let embolden = props.embolden_in_cache_units(embolden, 16.0);
+            (
+                props.cache_size.to_bits(),
+                f32_bits(embolden.amount.xx),
+                f32_bits(embolden.amount.yy),
+                f32_bits(embolden.tolerance),
+            )
+        };
+        assert_eq!(cached(16.0), cached(16.48));
+    }
+
+    #[test]
+    fn hint_cache_keeps_every_size_of_a_frame() {
+        let font = test_font(TestGlyphKind::Outline);
+        let font_ref = font.as_skrifa();
+        let outlines = font_ref.outline_glyphs();
+        let key = |size: f32| HintKey {
+            font_id: font.data.id(),
+            font_index: font.index,
+            outlines: &outlines,
+            size,
+            coords: &[],
+        };
+        let sizes = (0..32_u8).map(|i| 6.0 + 3.0 * f32::from(i));
+
+        let mut cache = HintCache::with_config(HintCacheConfig { max_instances: 32 });
+        for _ in 0..2 {
+            for size in sizes.clone() {
+                assert_eq!(cache.get(&key(size)).unwrap().size(), Size::new(size));
+            }
+        }
+
+        assert_eq!(cache.glyf_entries.len(), 32);
+        for size in sizes {
+            assert!(
+                matches!(
+                    find_hint_entry(
+                        &mut cache.glyf_entries,
+                        &key(size),
+                        cache.config.max_instances
+                    ),
+                    Some((_, true))
+                ),
+                "hinting instance for {size}px was evicted"
+            );
+        }
+    }
+
+    #[test]
+    fn hint_cache_respects_max_instances() {
+        let font = test_font(TestGlyphKind::Outline);
+        let font_ref = font.as_skrifa();
+        let outlines = font_ref.outline_glyphs();
+        let key = |size: f32| HintKey {
+            font_id: font.data.id(),
+            font_index: font.index,
+            outlines: &outlines,
+            size,
+            coords: &[],
+        };
+
+        let mut cache = HintCache::with_config(HintCacheConfig { max_instances: 4 });
+        for size in 10..18_u8 {
+            let size = f32::from(size);
+            assert_eq!(cache.get(&key(size)).unwrap().size(), Size::new(size));
+        }
+        assert_eq!(cache.glyf_entries.len(), 4);
+
+        let mut cache = HintCache::with_config(HintCacheConfig { max_instances: 0 });
+        assert_eq!(cache.config().max_instances, 1);
+        assert_eq!(cache.get(&key(12.0)).unwrap().size(), Size::new(12.0));
     }
 }
