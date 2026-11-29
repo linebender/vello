@@ -30,11 +30,13 @@ use crate::{
 use alloc::vec::Vec;
 use atlas::write_pixmap_to_atlas;
 use core::fmt::Debug;
-#[cfg(feature = "text")]
-use glifo::PendingClearRect;
 use hashbrown::HashMap;
+#[cfg(feature = "text")]
+use passes::clear::clear_rects;
 use passes::{Programs, RendererContext};
 use resources::GpuResources;
+#[cfg(feature = "text")]
+use vello_common::color::AlphaColor;
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::image_cache::ImageCache;
 use vello_common::multi_atlas::{AtlasConfig, AtlasId};
@@ -271,6 +273,7 @@ impl Renderer {
     ) -> Result<(), RenderError> {
         #[cfg(feature = "text")]
         {
+            self.clear_evicted_glyphs(resources);
             resources.before_render(
                 self,
                 |renderer, glyph_renderer, atlas_count, atlas_config, atlas_id| {
@@ -330,11 +333,7 @@ impl Renderer {
         // The glyph cache ages on a render that fails here too. Otherwise the glyphs that a failing
         // scene cached would never become old enough to be evicted.
         #[cfg(feature = "text")]
-        resources.after_render(self, |renderer, rect| {
-            clear_atlas_region(renderer, rect);
-
-            Ok::<(), RenderError>(())
-        })?;
+        resources.after_render();
         result
     }
 
@@ -510,6 +509,57 @@ impl Renderer {
         Ok(())
     }
 
+    /// Clear the atlas regions of the glyphs evicted since the previous render.
+    ///
+    /// Glyphs encoded since then may have been allocated into these regions, and this render
+    /// writes them into the atlas, so this must run first.
+    #[cfg(feature = "text")]
+    fn clear_evicted_glyphs(&mut self, resources: &mut Resources) {
+        let scratch_buffers = &mut self.scene_preparer.scratch_buffers;
+        let regions = &mut scratch_buffers.evicted_glyph_regions;
+        regions.extend(resources.drain_evicted_glyph_regions());
+        if regions.is_empty() {
+            return;
+        }
+        regions.sort_unstable_by_key(|region| region.page_index);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Clear Evicted Glyphs"),
+            });
+        let (atlas_width, atlas_height) = self.resources.atlas_size;
+        for page in regions.chunk_by(|a, b| a.page_index == b.page_index) {
+            // A page without a texture has never been written to.
+            let Some(view) = self
+                .resources
+                .atlas_texture_views
+                .get(page[0].page_index as usize)
+            else {
+                continue;
+            };
+            clear_rects(
+                &self.device,
+                &mut encoder,
+                view,
+                &self.programs.clear.layer,
+                [atlas_width, atlas_height],
+                AlphaColor::TRANSPARENT,
+                page.iter().map(|region| {
+                    RectU16::new(
+                        region.x,
+                        region.y,
+                        region.x + region.width,
+                        region.y + region.height,
+                    )
+                }),
+                &mut scratch_buffers.clear_instances,
+            );
+        }
+        self.queue.submit([encoder.finish()]);
+        regions.clear();
+    }
+
     fn write_to_atlas(
         &mut self,
         image_cache: &ImageCache,
@@ -569,14 +619,4 @@ impl Renderer {
             },
         );
     }
-}
-
-#[cfg(feature = "text")]
-fn clear_atlas_region(renderer: &mut Renderer, rect: &PendingClearRect) {
-    renderer.clear_atlas_region(
-        AtlasId::new(rect.page_index),
-        [rect.x, rect.y],
-        rect.width,
-        rect.height,
-    );
 }

@@ -55,8 +55,6 @@ use crate::{
 };
 use alloc::vec::Vec;
 use atlas::write_pixmap_to_atlas;
-#[cfg(feature = "text")]
-use glifo::PendingClearRect;
 use passes::{WebGlPrograms, WebGlRendererContext};
 use resources::{WebGlResources, create_webgl_resources};
 use vello_common::color::{AlphaColor, Srgb};
@@ -203,6 +201,8 @@ impl WebGlRenderer {
         options: WebGlRenderOptions,
     ) -> Result<(), WebGlError> {
         #[cfg(feature = "text")]
+        self.clear_evicted_glyphs(resources);
+        #[cfg(feature = "text")]
         resources.before_render(
             self,
             |renderer, glyph_renderer, atlas_count, atlas_config, atlas_id| {
@@ -272,9 +272,7 @@ impl WebGlRenderer {
         // The glyph cache ages on a render that fails here too. Otherwise the glyphs that a failing
         // scene cached would never become old enough to be evicted.
         #[cfg(feature = "text")]
-        // TODO: We should sort the rectangles once by atlas
-        // page and then clear per atlas page instead of per rect.
-        resources.after_render(self, clear_atlas_region)?;
+        resources.after_render();
 
         result
     }
@@ -522,21 +520,46 @@ impl WebGlRenderer {
 
         Ok(())
     }
-}
 
-#[cfg(feature = "text")]
-fn clear_atlas_region(
-    renderer: &mut WebGlRenderer,
-    rect: &PendingClearRect,
-) -> Result<(), WebGlError> {
-    // TODO: Similarly to wgpu, maybe this can be done in a more effective
-    // way?
-    renderer.clear_atlas_region(
-        AtlasId::new(rect.page_index),
-        [rect.x, rect.y],
-        rect.width,
-        rect.height,
-    )?;
+    /// Clear the atlas regions of the glyphs evicted since the previous render.
+    ///
+    /// Glyphs encoded since then may have been allocated into these regions, and this render
+    /// writes them into the atlas, so this must run first.
+    #[cfg(feature = "text")]
+    fn clear_evicted_glyphs(&mut self, resources: &mut Resources) {
+        let regions = &mut self.scene_preparer.scratch_buffers.evicted_glyph_regions;
+        regions.extend(resources.drain_evicted_glyph_regions());
+        if regions.is_empty() {
+            return;
+        }
+        regions.sort_unstable_by_key(|region| region.page_index);
 
-    Ok(())
+        self.gl.enable(WebGl2RenderingContext::SCISSOR_TEST);
+        self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
+        for page in regions.chunk_by(|a, b| a.page_index == b.page_index) {
+            // A page without a texture has never been written to.
+            let Some(target) = self
+                .resources
+                .atlas_targets
+                .get(page[0].page_index as usize)
+            else {
+                continue;
+            };
+            self.gl.bind_framebuffer(
+                WebGl2RenderingContext::FRAMEBUFFER,
+                Some(&target.framebuffer),
+            );
+            for region in page {
+                self.gl.scissor(
+                    i32::from(region.x),
+                    i32::from(region.y),
+                    i32::from(region.width),
+                    i32::from(region.height),
+                );
+                self.gl.clear(WebGl2RenderingContext::COLOR_BUFFER_BIT);
+            }
+        }
+        self.gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+        regions.clear();
+    }
 }
