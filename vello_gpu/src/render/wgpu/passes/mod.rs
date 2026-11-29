@@ -171,6 +171,7 @@ pub(crate) struct RendererContext<'a> {
     pub(crate) external_texture_bind_groups: HashMap<ExternalTextureBindings, BindGroup>,
     pub(crate) scratch_buffers: &'a mut ScratchBuffers,
     pub(crate) root_load_op: wgpu::LoadOp<wgpu::Color>,
+    pub(crate) scene_scissor: RectU16,
 }
 
 impl RendererContext<'_> {

@@ -31,6 +31,7 @@ This release has an [MSRV][] of 1.89.
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
+- Content past the right or bottom edge of a scene is no longer drawn up to the next tile boundary when that edge lies inside the target. ([#2153][] by [@AdrianEddy][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -531,6 +532,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2113]: https://github.com/linebender/vello/pull/2113
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2150]: https://github.com/linebender/vello/pull/2150
+[#2153]: https://github.com/linebender/vello/pull/2153
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

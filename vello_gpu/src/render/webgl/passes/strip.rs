@@ -365,7 +365,25 @@ impl WebGlRendererContext<'_> {
             }
         };
 
-        self.gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+        let _scissor_test = ScissorTestGuard(self.gl);
+        if let DrawPassTarget::Root(_) = target {
+            // Root draws extend to tile boundaries, which can lie past the scene's edge.
+            let scene = self.scene_scissor;
+            let y = if self.resources.negate_ndc {
+                self.resources.render_size.height - scene.y1
+            } else {
+                scene.y0
+            };
+            self.gl.enable(WebGl2RenderingContext::SCISSOR_TEST);
+            self.gl.scissor(
+                i32::from(scene.x0),
+                i32::from(y),
+                i32::from(scene.width()),
+                i32::from(scene.height()),
+            );
+        } else {
+            self.gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+        }
 
         // Use the strip program.
         self.gl.use_program(Some(&self.programs.strip_program));
@@ -494,5 +512,15 @@ impl WebGlRendererContext<'_> {
         self.gl.bind_vertex_array(None);
 
         Ok(())
+    }
+}
+
+/// Disables the scissor test when dropped, so that a pass that enables it leaves it off on every
+/// exit, including error returns.
+struct ScissorTestGuard<'a>(&'a WebGl2RenderingContext);
+
+impl Drop for ScissorTestGuard<'_> {
+    fn drop(&mut self) {
+        self.0.disable(WebGl2RenderingContext::SCISSOR_TEST);
     }
 }

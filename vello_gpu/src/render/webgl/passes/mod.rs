@@ -95,6 +95,7 @@ pub(crate) struct WebGlRendererContext<'a> {
     pub(crate) texture_bindings: &'a WebGlTextureBindings,
     pub(crate) scratch_buffers: &'a mut ScratchBuffers,
     pub(crate) use_depth_buffer: bool,
+    pub(crate) scene_scissor: RectU16,
 }
 
 pub(crate) fn checked_instance_count(value: usize) -> Result<i32, WebGlError> {

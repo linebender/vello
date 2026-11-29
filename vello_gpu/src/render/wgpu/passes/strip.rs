@@ -545,6 +545,16 @@ impl RendererContext<'_> {
             timestamp_writes: None,
             multiview_mask: None,
         });
+        if let DrawPassTarget::Root(_) = target {
+            // Root draws extend to tile boundaries, which can lie past the scene's edge.
+            let scene = self.scene_scissor;
+            render_pass.set_scissor_rect(
+                u32::from(scene.x0),
+                u32::from(scene.y0),
+                u32::from(scene.width()),
+                u32::from(scene.height()),
+            );
+        }
         render_pass.set_bind_group(0, bind_group, &[]);
         render_pass.set_bind_group(
             2,
