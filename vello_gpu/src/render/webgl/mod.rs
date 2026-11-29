@@ -366,17 +366,18 @@ impl WebGlRenderer {
         let use_depth_buffer = self.resources.root_uses_depth_buffer();
         self.scene_preparer.gradient_cache.maintain();
 
+        let visible_scene = RectU16::visible_scene_bounds(
+            SizeU16::from_wh(scene.width(), scene.height()),
+            SizeU16::from_wh(render_size.width, render_size.height),
+            scene_offset,
+        );
         let current_allocations = self.current_allocations();
         let schedule = self.scene_preparer.prepare(
             scene,
             image_cache,
             pixmap_images,
             root_output_target,
-            RectU16::visible_scene_bounds(
-                scene.recorder.scene_size,
-                SizeU16::from_wh(render_size.width, render_size.height),
-                scene_offset,
-            ),
+            visible_scene,
             use_depth_buffer,
             self.resources.texture_size,
             current_allocations,
@@ -409,6 +410,7 @@ impl WebGlRenderer {
             texture_bindings,
             scratch_buffers: &mut self.scene_preparer.scratch_buffers,
             use_depth_buffer,
+            scene_scissor: visible_scene.map_or(RectU16::ZERO, |rect| rect.shift(scene_offset)),
         };
         if let TargetInit::Clear(clear) = target_init {
             ctx.clear_pass_inner(DrawPassTarget::Root(root_output_target), clear);
