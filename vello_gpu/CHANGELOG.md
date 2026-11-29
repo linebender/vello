@@ -32,6 +32,7 @@ This release has an [MSRV][] of 1.89.
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
+- Edge pixels of anti-aliased rectangles differing from `vello_cpu`, and from the same rectangles under a clip path, by up to two levels. Corner pixels can still differ by one level. ([#1784][] by [@AdrianEddy][])
 
 ## [0.5.0][] - 2026-12-07
 
