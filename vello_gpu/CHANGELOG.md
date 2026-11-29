@@ -15,6 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images.
+- `Scene::transform`, matching Vello CPU. ([#2160][] by [@AdrianEddy][])
 
 ### Changed
 
@@ -516,6 +517,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2108]: https://github.com/linebender/vello/pull/2108
 [#2113]: https://github.com/linebender/vello/pull/2113
+[#2160]: https://github.com/linebender/vello/pull/2160
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
