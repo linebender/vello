@@ -16,6 +16,7 @@ This release has an [MSRV][] of 1.89.
 
 - `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself, and it can answer with `BitmapGlyphImage::Pending` to have the glyph drawn again once the image is ready.
 - `GlyphAtlas::mark_used`, which renderers call for every cached glyph that a scene they render draws, so that rendering a scene keeps its glyphs cached. ([#2156][] by [@AdrianEddy][])
+- `GlyphMaintenance`, which selects whether a renderer runs glyph cache maintenance after every render or only when asked to. ([#1788][] by [@AdrianEddy][])
 
 ### Changed
 
@@ -131,6 +132,7 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#1668]: https://github.com/linebender/vello/pull/1668
 [#1672]: https://github.com/linebender/vello/pull/1672
 [#1774]: https://github.com/linebender/vello/pull/1774
+[#1788]: https://github.com/linebender/vello/pull/1788
 [#1890]: https://github.com/linebender/vello/pull/1890
 [#1936]: https://github.com/linebender/vello/pull/1936
 [#1939]: https://github.com/linebender/vello/pull/1939

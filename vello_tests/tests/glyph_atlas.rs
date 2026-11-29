@@ -13,7 +13,8 @@ use vello_common::paint::{Image, ImageSource, TextureRegion};
 use vello_common::peniko::ImageSampler;
 use vello_common::pixmap::Pixmap;
 use vello_gpu::{
-    AtlasConfig, MemorySettings, RenderError, RenderSettings, Resources, Scene, TextureId,
+    AtlasConfig, GlyphMaintenance, MemorySettings, RenderError, RenderSettings, Resources, Scene,
+    TextureId,
 };
 
 use crate::util::layout_glyphs_roboto;
@@ -104,14 +105,44 @@ fn renders_that_fail_age_the_glyph_cache(mut ctx: impl AtlasRenderer, failing: &
     );
 }
 
+fn explicit_maintenance() -> RenderSettings {
+    settings().with_glyph_maintenance(GlyphMaintenance::Explicit)
+}
+
+/// With explicit maintenance, a render that fails after the glyphs are in the atlas counts as a
+/// render for the next maintenance pass, which does nothing if no render happened since the
+/// previous one.
+fn renders_that_fail_count_for_explicit_maintenance(mut ctx: impl AtlasRenderer, failing: &Scene) {
+    let mut glyph = Scene::new(SIZE, SIZE);
+    draw_glyph(&mut glyph, ctx.resources(), 10.0);
+    ctx.render(&glyph).unwrap();
+    ctx.resources().maintain_glyphs();
+
+    // Twice as many passes as a glyph that no scene uses stays cached for.
+    let config = glifo::GlyphCacheConfig::default();
+    for _ in 0..2 * (config.max_entry_age + config.eviction_frequency) {
+        assert!(
+            ctx.render(failing).is_err(),
+            "the scene should fail to render"
+        );
+        ctx.resources().maintain_glyphs();
+    }
+
+    let error = ctx.render(&glyph).err();
+    assert!(
+        matches!(error, Some(RenderError::MissingAtlasEntry(_))),
+        "the glyph should have been evicted, got {error:?}"
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod wgpu_renderer {
     use vello_gpu::{
-        RenderError, RenderOptions, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene,
-        TextureBindings,
+        RenderError, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer,
+        Resources, Scene, TextureBindings,
     };
 
-    use super::{AtlasRenderer, SIZE, settings};
+    use super::{AtlasRenderer, SIZE, explicit_maintenance, settings};
     use crate::renderer::{lock_wgpu_tests, shared_wgpu_device_queue};
 
     struct WgpuAtlasRenderer {
@@ -124,6 +155,10 @@ mod wgpu_renderer {
 
     impl WgpuAtlasRenderer {
         fn new() -> Self {
+            Self::with_settings(settings())
+        }
+
+        fn with_settings(settings: RenderSettings) -> Self {
             let (device, queue) = shared_wgpu_device_queue();
             let format = wgpu::TextureFormat::Rgba8Unorm;
             let config = RenderTargetConfig {
@@ -131,7 +166,7 @@ mod wgpu_renderer {
                 width: SIZE,
                 height: SIZE,
             };
-            let (renderer, resources) = Renderer::new_with(&device, &queue, &config, settings());
+            let (renderer, resources) = Renderer::new_with(&device, &queue, &config, settings);
             let target = device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
                 size: wgpu::Extent3d {
@@ -229,19 +264,37 @@ mod wgpu_renderer {
             &super::unbound_texture(),
         );
     }
+
+    #[test]
+    fn glyph_atlas_explicit_maintenance_counts_renders_that_fail_on_a_pixmap() {
+        let _gpu_guard = lock_wgpu_tests();
+        super::renders_that_fail_count_for_explicit_maintenance(
+            WgpuAtlasRenderer::with_settings(explicit_maintenance()),
+            &super::pixmap_larger_than_the_atlas(),
+        );
+    }
+
+    #[test]
+    fn glyph_atlas_explicit_maintenance_counts_renders_that_fail_on_an_unbound_texture() {
+        let _gpu_guard = lock_wgpu_tests();
+        super::renders_that_fail_count_for_explicit_maintenance(
+            WgpuAtlasRenderer::with_settings(explicit_maintenance()),
+            &super::unbound_texture(),
+        );
+    }
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 mod webgl_renderer {
     use vello_gpu::{
-        RenderError, Resources, Scene, WebGlError, WebGlRenderOptions, WebGlRenderTarget,
-        WebGlRenderer, WebGlTextureBindings,
+        RenderError, RenderSettings, Resources, Scene, WebGlError, WebGlRenderOptions,
+        WebGlRenderTarget, WebGlRenderer, WebGlTextureBindings,
     };
     use vello_tests::renderer::read_webgl_pixels;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    use super::{AtlasRenderer, SIZE, settings};
+    use super::{AtlasRenderer, SIZE, explicit_maintenance, settings};
 
     struct WebGlAtlasRenderer {
         renderer: WebGlRenderer,
@@ -250,6 +303,10 @@ mod webgl_renderer {
 
     impl WebGlAtlasRenderer {
         fn new() -> Self {
+            Self::with_settings(settings())
+        }
+
+        fn with_settings(settings: RenderSettings) -> Self {
             let canvas: web_sys::HtmlCanvasElement = web_sys::window()
                 .unwrap()
                 .document()
@@ -260,7 +317,7 @@ mod webgl_renderer {
                 .unwrap();
             canvas.set_width(SIZE.into());
             canvas.set_height(SIZE.into());
-            let (renderer, resources) = WebGlRenderer::new_with(&canvas, settings(), true).unwrap();
+            let (renderer, resources) = WebGlRenderer::new_with(&canvas, settings, true).unwrap();
             Self {
                 renderer,
                 resources,
@@ -306,6 +363,22 @@ mod webgl_renderer {
     fn glyph_atlas_renders_failing_on_an_unbound_texture_age_the_glyph_cache() {
         super::renders_that_fail_age_the_glyph_cache(
             WebGlAtlasRenderer::new(),
+            &super::unbound_texture(),
+        );
+    }
+
+    #[wasm_bindgen_test]
+    fn glyph_atlas_explicit_maintenance_counts_renders_that_fail_on_a_pixmap() {
+        super::renders_that_fail_count_for_explicit_maintenance(
+            WebGlAtlasRenderer::with_settings(explicit_maintenance()),
+            &super::pixmap_larger_than_the_atlas(),
+        );
+    }
+
+    #[wasm_bindgen_test]
+    fn glyph_atlas_explicit_maintenance_counts_renders_that_fail_on_an_unbound_texture() {
+        super::renders_that_fail_count_for_explicit_maintenance(
+            WebGlAtlasRenderer::with_settings(explicit_maintenance()),
             &super::unbound_texture(),
         );
     }

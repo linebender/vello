@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::ops::Range;
 #[cfg(feature = "text")]
-use glifo::HintCacheConfig;
+use glifo::{GlyphMaintenance, HintCacheConfig};
 use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::clip::{ClipRef, ClipShape};
 use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
@@ -114,6 +114,8 @@ pub struct RenderSettings {
     pub(crate) memory_settings: MemorySettings,
     #[cfg(feature = "text")]
     pub(crate) hint_cache_config: HintCacheConfig,
+    #[cfg(feature = "text")]
+    pub(crate) glyph_maintenance: GlyphMaintenance,
     #[cfg(feature = "wgpu")]
     pub(crate) pipeline_cache: Option<wgpu::PipelineCache>,
 }
@@ -147,6 +149,16 @@ impl RenderSettings {
     #[must_use]
     pub fn with_hint_cache_config(mut self, config: HintCacheConfig) -> Self {
         self.hint_cache_config = config;
+        self
+    }
+
+    /// Sets when the renderer's resources run glyph cache maintenance. The default is
+    /// [`GlyphMaintenance::PerRender`]; with [`GlyphMaintenance::Explicit`], call
+    /// [`Resources::maintain_glyphs`](crate::Resources::maintain_glyphs) once per frame.
+    #[cfg(feature = "text")]
+    #[must_use]
+    pub fn with_glyph_maintenance(mut self, glyph_maintenance: GlyphMaintenance) -> Self {
+        self.glyph_maintenance = glyph_maintenance;
         self
     }
 
@@ -245,6 +257,8 @@ impl Default for RenderSettings {
             memory_settings: MemorySettings::default(),
             #[cfg(feature = "text")]
             hint_cache_config: HintCacheConfig::default(),
+            #[cfg(feature = "text")]
+            glyph_maintenance: GlyphMaintenance::default(),
             #[cfg(feature = "wgpu")]
             pipeline_cache: None,
         }
@@ -837,6 +851,8 @@ mod tests {
     #[cfg(all(feature = "text", feature = "full_image_support"))]
     use alloc::sync::Arc;
     #[cfg(all(feature = "text", feature = "full_image_support"))]
+    use core::convert::Infallible;
+    #[cfg(all(feature = "text", feature = "full_image_support"))]
     use glifo::Glyph;
     use vello_common::TextureId;
     use vello_common::geometry::RectU16;
@@ -959,6 +975,7 @@ mod tests {
         let mut resources = Resources::new(
             vello_common::multi_atlas::AtlasConfig::default(),
             crate::HintCacheConfig::default(),
+            crate::GlyphMaintenance::default(),
         );
         let mut triangle = BezPath::new();
         triangle.move_to((10.0, 10.0));
@@ -982,6 +999,67 @@ mod tests {
             .unwrap();
 
         assert!(resources.glyph_resources.is_some());
+    }
+
+    #[cfg(all(feature = "text", feature = "full_image_support"))]
+    #[test]
+    fn explicit_glyph_maintenance() {
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 44,
+            x: 10.0,
+            y: 60.0,
+        }];
+
+        let mut scene = Scene::new(100, 100);
+        let mut resources = Resources::new(
+            vello_common::multi_atlas::AtlasConfig::default(),
+            crate::HintCacheConfig::default(),
+            crate::GlyphMaintenance::Explicit,
+        );
+        scene
+            .glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY)
+            .font_size(50.0)
+            .atlas_cache(true)
+            .fill_glyphs(glyphs.into_iter())
+            .unwrap();
+
+        // The glyph cache work of a render, without a device.
+        let render = |resources: &mut Resources| {
+            resources
+                .before_render(
+                    &mut (),
+                    |_, _, _, _, _| Ok::<_, Infallible>(()),
+                    |_, _, _, _, _| Ok(()),
+                )
+                .unwrap();
+            resources.after_render();
+        };
+        let cached_glyphs = |resources: &Resources| {
+            resources
+                .glyph_resources
+                .as_ref()
+                .unwrap()
+                .glyph_atlas
+                .len()
+        };
+
+        render(&mut resources);
+        // Only the first pass follows a render.
+        for _ in 0..200 {
+            resources.maintain_glyphs();
+        }
+        assert_eq!(cached_glyphs(&resources), 1);
+        assert_eq!(resources.drain_evicted_glyph_regions().count(), 0);
+
+        for _ in 0..128 {
+            render(&mut resources);
+            resources.maintain_glyphs();
+        }
+        assert_eq!(cached_glyphs(&resources), 0);
+        assert_eq!(resources.drain_evicted_glyph_regions().count(), 1);
     }
 
     #[cfg(not(feature = "full_image_support"))]

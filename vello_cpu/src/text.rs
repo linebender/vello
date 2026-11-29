@@ -23,7 +23,7 @@ use core::ops::RangeInclusive;
 use glifo::atlas::{
     AtlasConfig, AtlasSlot, GlyphAtlas, GlyphCacheConfig, ImageCache, PendingClearRect,
 };
-use glifo::{AtlasCacher, DrawSink, GlyphRunBackend};
+use glifo::{AtlasCacher, DrawSink, GlyphMaintenance, GlyphRunBackend};
 use glifo::{Glyph, renderer};
 use kurbo::{Affine, Stroke};
 use peniko::BlendMode;
@@ -112,9 +112,27 @@ impl Resources {
         self.sync_glyph_cache(render_mode);
     }
 
-    pub(crate) fn maintain_glyph_cache(&mut self) {
-        self.glyph_prep_cache.maintain();
+    pub(crate) fn after_glyph_render(&mut self) {
+        self.rendered_since_glyph_maintenance = true;
+        if self.glyph_maintenance == GlyphMaintenance::PerRender {
+            self.maintain_glyphs();
+        }
+    }
 
+    /// Run one glyph cache maintenance pass; see [`GlyphMaintenance`].
+    ///
+    /// A pass without a render since the previous pass does nothing. With
+    /// [`GlyphMaintenance::PerRender`], every render runs its own pass, so calling this is not
+    /// needed.
+    pub fn maintain_glyphs(&mut self) {
+        // Every render writes the glyphs encoded before it into the atlas, so a pass never evicts
+        // a glyph whose atlas writes are still pending (as long as `max_entry_age` is at least 1;
+        // the renderers use 64).
+        if !core::mem::take(&mut self.rendered_since_glyph_maintenance) {
+            return;
+        }
+
+        self.glyph_prep_cache.maintain();
         if let Some(glyph_resources) = self.glyph_resources.as_mut() {
             glyph_resources.maintain();
             self.clear_evicted_glyph_atlas_regions();

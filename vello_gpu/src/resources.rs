@@ -9,7 +9,7 @@ use crate::text::GlyphAtlasResources;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 #[cfg(feature = "text")]
-use glifo::{GlyphPrepCache, HintCacheConfig};
+use glifo::{GlyphMaintenance, GlyphPrepCache, HintCacheConfig};
 use hashbrown::HashMap;
 use vello_common::encode::EncodedPaint;
 use vello_common::image_cache::ImageCache;
@@ -28,12 +28,18 @@ pub struct Resources {
     pub(crate) glyph_prep_cache: GlyphPrepCache,
     #[cfg(feature = "text")]
     pub(crate) glyph_resources: Option<GlyphAtlasResources>,
+    #[cfg(feature = "text")]
+    pub(crate) glyph_maintenance: GlyphMaintenance,
+    /// Whether a render happened since the last glyph cache maintenance pass.
+    #[cfg(feature = "text")]
+    pub(crate) rendered_since_glyph_maintenance: bool,
 }
 
 impl Resources {
     pub(crate) fn new(
         glyph_atlas_config: AtlasConfig,
         #[cfg(feature = "text")] hint_cache_config: HintCacheConfig,
+        #[cfg(feature = "text")] glyph_maintenance: GlyphMaintenance,
     ) -> Self {
         Self {
             image_cache: ImageCache::new_with_config(glyph_atlas_config),
@@ -43,6 +49,10 @@ impl Resources {
             // Will be initialized lazily.
             #[cfg(feature = "text")]
             glyph_resources: None,
+            #[cfg(feature = "text")]
+            glyph_maintenance,
+            #[cfg(feature = "text")]
+            rendered_since_glyph_maintenance: false,
         }
     }
 
@@ -52,6 +62,8 @@ impl Resources {
             *self.image_cache.atlas_manager().config(),
             #[cfg(feature = "text")]
             *self.glyph_prep_cache.hint_cache_config(),
+            #[cfg(feature = "text")]
+            self.glyph_maintenance,
         );
     }
 
@@ -259,6 +271,8 @@ mod tests {
             },
             #[cfg(feature = "text")]
             crate::HintCacheConfig::default(),
+            #[cfg(feature = "text")]
+            crate::GlyphMaintenance::default(),
         )
     }
 

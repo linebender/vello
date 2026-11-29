@@ -51,6 +51,8 @@ impl ScenePreparer {
             settings.memory_settings.glyph_atlas_config,
             #[cfg(feature = "text")]
             settings.hint_cache_config,
+            #[cfg(feature = "text")]
+            settings.glyph_maintenance,
         );
         let resource_texture_dimension_2d = device_limits.resource_texture_dimension_2d();
         // Estimate the maximum number of gradient cache entries based on the resource texture
