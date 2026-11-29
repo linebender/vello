@@ -31,6 +31,7 @@ use crate::{
     },
 };
 use core::fmt::Debug;
+use core::ops::Range;
 use hashbrown::HashMap;
 use vello_common::color::AlphaColor;
 use vello_common::geometry::{RectU16, SizeU16};
@@ -171,16 +172,42 @@ pub(crate) struct RendererContext<'a> {
     pub(crate) external_texture_bind_groups: HashMap<ExternalTextureBindings, BindGroup>,
     pub(crate) scratch_buffers: &'a mut ScratchBuffers,
     pub(crate) root_load_op: wgpu::LoadOp<wgpu::Color>,
+    pub(crate) root_scissors: Option<&'a [RectU16]>,
+}
+
+/// Draw `instances` of a quad, once under the scissor of each of `scissors` if there are any.
+pub(crate) fn draw_quads(
+    render_pass: &mut wgpu::RenderPass<'_>,
+    instances: Range<u32>,
+    scissors: Option<&[RectU16]>,
+) {
+    let Some(scissors) = scissors else {
+        render_pass.draw(0..4, instances);
+
+        return;
+    };
+    for rect in scissors {
+        render_pass.set_scissor_rect(
+            u32::from(rect.x0),
+            u32::from(rect.y0),
+            u32::from(rect.width()),
+            u32::from(rect.height()),
+        );
+        render_pass.draw(0..4, instances.clone());
+    }
 }
 
 impl RendererContext<'_> {
     pub(crate) fn init_root_clear(&mut self, target_init: TargetInit<'_>, root_target: RootTarget) {
         self.root_load_op = match target_init {
             TargetInit::SrcOver => wgpu::LoadOp::Load,
-            TargetInit::Clear(ClearSettings::Viewport { color }) => {
+            // A load op ignores the scissor, so under a region the viewport is cleared by drawing.
+            TargetInit::Clear(ClearSettings::Viewport { color })
+                if self.root_scissors.is_none() =>
+            {
                 wgpu::LoadOp::Clear(clear_color(color))
             }
-            TargetInit::Clear(clear @ ClearSettings::Rects { .. }) => {
+            TargetInit::Clear(clear) => {
                 self.clear_pass_inner(DrawPassTarget::Root(root_target), clear);
 
                 wgpu::LoadOp::Load
