@@ -5,10 +5,10 @@
 
 use crate::GpuStrip;
 use crate::paint::{
-    COLOR_SOURCE_LAYER, COLOR_SOURCE_SHIFT, EXTERNAL_TEXTURE_SLOT_SHIFT, PaintResolver,
-    TextureSourceId,
+    COLOR_SOURCE_LAYER, COLOR_SOURCE_SHIFT, EXTERNAL_TEXTURE_SLOT_SHIFT, PackedPaint,
+    PaintResolver, TextureSourceId,
 };
-use crate::rect::{RectPart, split_rect};
+use crate::rect::{RectPart, f32_edges, pixel_bounds, split_rect};
 use crate::scene::{RecordedDraw, RecordedPath};
 use crate::target::{DrawTarget, LayerTextureRegion};
 use crate::util::{Ranges, VecExt, pack_opacity, pack_u16_pair};
@@ -232,12 +232,18 @@ impl<'a, T: DrawTarget> DrawBuilder<'a, T> {
         // For normal paths, the `visit_strip_fill_segments` method takes care of doing this.
         // For rectangles, we need to do this ourselves and can do a simple intersection.
         let clipped_rect = rect.intersect(self.state.target_bbox.as_rect());
-        if clipped_rect.is_zero_area() {
+        let Some(edges) = f32_edges(&clipped_rect) else {
             return;
-        }
+        };
 
         let paint = paint_resolver.pack(paint);
         let depth_index = self.state.depth_counter.next(paint.opaque);
+
+        // Pixel-aligned rects, such as cached glyphs, need no anti-aliasing.
+        if let Some(pixels) = pixel_bounds(edges) {
+            self.push_rect_part(RectPart::full(pixels), paint, depth_index);
+            return;
+        }
 
         let split = split_rect(&clipped_rect);
 
@@ -251,19 +257,24 @@ impl<'a, T: DrawTarget> DrawBuilder<'a, T> {
         .into_iter()
         .flatten()
         {
-            let shifted = part.shift(self.state.target.geometry_shift());
+            self.push_rect_part(part, paint, depth_index);
+        }
+    }
 
-            let strip = GpuStrip::from_rect(
-                shifted,
-                // See the comment in `push_path`.
-                paint.payload_at(part.rect.x0, part.rect.y0),
-                paint.paint,
-                depth_index,
-            );
+    #[inline(always)]
+    fn push_rect_part(&mut self, part: RectPart, paint: PackedPaint, depth_index: u32) {
+        let shifted = part.shift(self.state.target.geometry_shift());
 
-            if !(paint.opaque && part.frac == 0 && self.push_opaque(strip, paint.texture_source)) {
-                self.draw.push(self.strips, strip, paint.texture_source);
-            }
+        let strip = GpuStrip::from_rect(
+            shifted,
+            // See the comment in `push_path`.
+            paint.payload_at(part.rect.x0, part.rect.y0),
+            paint.paint,
+            depth_index,
+        );
+
+        if !(paint.opaque && part.frac == 0 && self.push_opaque(strip, paint.texture_source)) {
+            self.draw.push(self.strips, strip, paint.texture_source);
         }
     }
 
@@ -311,10 +322,7 @@ impl<'a, T: DrawTarget> DrawBuilder<'a, T> {
 
             let depth_index = self.state.depth_counter.next(false);
 
-            let rect_part = RectPart {
-                rect: sample_bbox.shift(self.state.target.geometry_shift()),
-                frac: 0,
-            };
+            let rect_part = RectPart::full(sample_bbox.shift(self.state.target.geometry_shift()));
 
             self.draw.has_child_layer = true;
             self.draw.push(
@@ -1120,6 +1128,35 @@ mod tests {
                 .map(|strip| strip.depth_index)
                 .collect::<Vec<_>>(),
             [1, 2]
+        );
+    }
+
+    #[test]
+    fn pixel_aligned_rect_is_one_part() {
+        let mut case = DrawCase::new(RootTarget::UserSurface, RectU16::new(0, 0, 64, 64));
+        let mut draw = Draw::default();
+
+        case.rect(
+            &mut draw,
+            Rect::new(1.0, 2.0, 41.0, 50.0),
+            solid(0.5),
+            no_paints(),
+        );
+
+        assert_eq!(
+            case.buffers
+                .strips
+                .ranged(&draw.strip_ranges)
+                .iter()
+                .map(|strip| (
+                    strip.x,
+                    strip.y,
+                    strip.width,
+                    strip.dense_width_or_rect_height,
+                    strip.col_idx_or_rect_frac
+                ))
+                .collect::<Vec<_>>(),
+            [(1, 2, 40, 48, 0)]
         );
     }
 }

@@ -20,12 +20,42 @@ pub(crate) struct RectPart {
 }
 
 impl RectPart {
+    /// A part whose pixels are all fully covered.
+    pub(crate) fn full(rect: RectU16) -> Self {
+        Self { rect, frac: 0 }
+    }
+
     pub(crate) fn shift(self, shift: (i32, i32)) -> Self {
         Self {
             rect: self.rect.shift(shift),
             ..self
         }
     }
+}
+
+/// The edges of `rect` as `f32`, which `vello_common::rect` works on too, or `None` if they
+/// coincide.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "recorded rect coordinates are clipped to the u16 viewport domain"
+)]
+#[inline(always)]
+pub(crate) fn f32_edges(rect: &Rect) -> Option<[f32; 4]> {
+    let edges = [rect.x0, rect.y0, rect.x1, rect.y1].map(|edge| edge as f32);
+    let [x0, y0, x1, y1] = edges;
+    (x0 < x1 && y0 < y1).then_some(edges)
+}
+
+/// The pixel bounds of a rect whose edges all lie on the pixel grid.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "recorded rect coordinates are clipped to the u16 viewport domain"
+)]
+#[inline(always)]
+pub(crate) fn pixel_bounds(edges: [f32; 4]) -> Option<RectU16> {
+    let pixels = edges.map(|edge| edge as u16);
+    (pixels.map(f32::from) == edges)
+        .then(|| RectU16::new(pixels[0], pixels[1], pixels[2], pixels[3]))
 }
 
 /// A decomposed rectangle.
@@ -47,6 +77,7 @@ pub(crate) struct SplitRect {
     clippy::cast_possible_truncation,
     reason = "recorded rect coordinates are clipped to the u16 viewport domain before packing"
 )]
+#[inline(always)]
 pub(crate) fn split_rect(rect: &Rect) -> SplitRect {
     let sx0 = rect.x0.floor();
     let sy0 = rect.y0.floor();
@@ -147,7 +178,7 @@ fn pack_unorm4x8(v: [f32; 4]) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{RectPart, SplitRect, pack_unorm4x8, split_rect};
+    use super::{RectPart, SplitRect, f32_edges, pack_unorm4x8, pixel_bounds, split_rect};
 
     use vello_common::geometry::RectU16;
     use vello_common::kurbo::Rect;
@@ -326,6 +357,26 @@ mod tests {
                 left: None,
                 right: None,
             }
+        );
+    }
+
+    #[test]
+    fn edges_that_coincide_in_f32_have_no_pixels() {
+        assert_eq!(f32_edges(&Rect::new(4300.3001, 1.0, 4300.3002, 2.0)), None);
+    }
+
+    #[test]
+    fn pixel_bounds_need_every_edge_on_the_grid() {
+        let bounds = |rect: Rect| pixel_bounds(f32_edges(&rect).unwrap());
+        assert_eq!(
+            bounds(Rect::new(10.0, 20.0, 42.0, 60.0)),
+            Some(RectU16::new(10, 20, 42, 60))
+        );
+        assert_eq!(bounds(Rect::new(10.0, 20.0, 42.0, 60.5)), None);
+        // `f32` rounds this edge to the pixel grid.
+        assert_eq!(
+            bounds(Rect::new(60000.0001, 0.0, 60010.0, 4.0)),
+            Some(RectU16::new(60000, 0, 60010, 4))
         );
     }
 }
