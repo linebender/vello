@@ -9,6 +9,7 @@ use crate::util::pack_u16_pair;
 use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
 use core::ops::Range;
+use vello_common::filter::color_matrix::ColorMatrix;
 use vello_common::filter::drop_shadow::DropShadow;
 use vello_common::filter::flood::Flood;
 use vello_common::filter::gaussian_blur::{
@@ -53,12 +54,17 @@ const _: () = assert!(
     size_of::<GpuGaussianBlur>() == 4 * BYTES_PER_TEXEL,
     "gaussian blur filters must span four texels"
 );
+const _: () = assert!(
+    size_of::<GpuColorMatrix>() == 6 * BYTES_PER_TEXEL,
+    "color matrix filters must span six texels"
+);
 
 pub(crate) mod filter_type {
     pub(crate) const OFFSET: u32 = 0;
     pub(crate) const FLOOD: u32 = 1;
     pub(crate) const GAUSSIAN_BLUR: u32 = 2;
     pub(crate) const DROP_SHADOW: u32 = 3;
+    pub(crate) const COLOR_MATRIX: u32 = 4;
 }
 
 pub(crate) mod edge_mode {
@@ -82,6 +88,7 @@ pub(crate) mod pass_kind {
     pub(crate) const DOWNSCALE_Y: u32 = 10;
     pub(crate) const UPSCALE_X: u32 = 11;
     pub(crate) const UPSCALE_Y: u32 = 12;
+    pub(crate) const COLOR_MATRIX: u32 = 13;
 }
 
 pub(crate) fn edge_mode_to_gpu(mode: EdgeMode) -> u32 {
@@ -328,6 +335,29 @@ impl From<&DropShadow> for GpuDropShadow {
     }
 }
 
+#[repr(C, align(16))]
+#[derive(Debug, Clone, Copy, PartialEq, Zeroable, Pod)]
+pub(crate) struct GpuColorMatrix {
+    pub header: u32,
+    pub _padding: [u32; 3],
+    /// The weights of the input channels, one output channel per texel.
+    pub weights: [[f32; 4]; 4],
+    pub offsets: [f32; 4],
+}
+
+impl From<&ColorMatrix> for GpuColorMatrix {
+    fn from(color_matrix: &ColorMatrix) -> Self {
+        let matrix = &color_matrix.matrix;
+
+        Self {
+            header: pack_header(filter_type::COLOR_MATRIX),
+            _padding: [0; 3],
+            weights: core::array::from_fn(|row| core::array::from_fn(|col| matrix[row * 5 + col])),
+            offsets: core::array::from_fn(|row| matrix[row * 5 + 4]),
+        }
+    }
+}
+
 /// The packed header that every encoded filter starts with, see `filter.wesl` for its layout.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GpuFilterHeader(u32);
@@ -375,6 +405,7 @@ impl CastToFilterData for GpuOffset {}
 impl CastToFilterData for GpuFlood {}
 impl CastToFilterData for GpuGaussianBlur {}
 impl CastToFilterData for GpuDropShadow {}
+impl CastToFilterData for GpuColorMatrix {}
 
 /// Per-instance data for one filter pass.
 #[repr(C)]
@@ -553,6 +584,9 @@ impl<'a> FilterPassBuilder<'a> {
                     self.emit(pass_kind::COLORIZE);
                 }
             }
+            filter_type::COLOR_MATRIX => {
+                self.emit(pass_kind::COLOR_MATRIX);
+            }
             _ => unreachable!("unsupported filter type was encoded"),
         }
     }
@@ -692,6 +726,7 @@ impl FilterContext {
             PreparedFilter::Flood(f) => self.encode(&GpuFlood::from(f)),
             PreparedFilter::GaussianBlur(f) => self.encode(&GpuGaussianBlur::from(f)),
             PreparedFilter::DropShadow(f) => self.encode(&GpuDropShadow::from(f)),
+            PreparedFilter::ColorMatrix(f) => self.encode(&GpuColorMatrix::from(f)),
         }
     }
 
@@ -750,6 +785,7 @@ mod tests {
     use crate::target::{LayerTextureId, TextureParity, TextureRegion};
     use vello_common::color::AlphaColor;
     use vello_common::filter::gaussian_blur::{compute_gaussian_kernel, plan_decimated_blur};
+    use vello_common::filter_effects::matrices;
 
     fn region(parity: TextureParity) -> TextureRegion {
         TextureRegion {
@@ -812,6 +848,10 @@ mod tests {
             EdgeMode::None,
             AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
         ))
+    }
+
+    fn gpu_color_matrix() -> PreparedFilter {
+        PreparedFilter::ColorMatrix(ColorMatrix::new(matrices::SEPIA))
     }
 
     fn single_phase(plan: &FilterPassPlan) -> &FilterPhase {
@@ -926,14 +966,22 @@ mod tests {
 
     #[test]
     fn single_pass_filters_finish_in_original() {
-        let (plan, context) = plan_for(&[&[gpu_offset()], &[gpu_flood()]]);
+        let (plan, context) = plan_for(&[&[gpu_offset()], &[gpu_flood()], &[gpu_color_matrix()]]);
 
         assert!(single_phase(&plan).copy_pass().is_none());
         assert_eq!(
             step_layout(&context, single_phase(&plan)),
             [
-                alloc::vec![(0, pass_kind::OFFSET), (1, pass_kind::FLOOD)],
-                alloc::vec![(0, pass_kind::COPY), (1, pass_kind::COPY)],
+                alloc::vec![
+                    (0, pass_kind::OFFSET),
+                    (1, pass_kind::FLOOD),
+                    (2, pass_kind::COLOR_MATRIX),
+                ],
+                alloc::vec![
+                    (0, pass_kind::COPY),
+                    (1, pass_kind::COPY),
+                    (2, pass_kind::COPY),
+                ],
             ]
         );
     }
@@ -1025,22 +1073,30 @@ mod tests {
     #[test]
     fn filters_are_packed_back_to_back() {
         let mut context = FilterContext::default();
-        let primitives =
-            context.push_data(&[gpu_offset(), gpu_blur(2.0), gpu_shadow(), gpu_flood()]);
+        let primitives = context.push_data(&[
+            gpu_offset(),
+            gpu_blur(2.0),
+            gpu_shadow(),
+            gpu_color_matrix(),
+            gpu_flood(),
+        ]);
 
         let offsets: Vec<_> = context
             .primitives(primitives)
             .map(|(offset, _)| offset)
             .collect();
-        assert_eq!(offsets, [0, 1, 5, 9]);
-        assert_eq!(context.as_bytes().len(), 10 * BYTES_PER_TEXEL);
+        assert_eq!(offsets, [0, 1, 5, 9, 15]);
+        assert_eq!(context.as_bytes().len(), 16 * BYTES_PER_TEXEL);
 
         let read = |offset: u32| &context.as_bytes()[offset as usize * BYTES_PER_TEXEL..];
         let shadow: GpuDropShadow =
             bytemuck::pod_read_unaligned(&read(5)[..size_of::<GpuDropShadow>()]);
         assert_eq!(shadow.header & 0x1F, filter_type::DROP_SHADOW);
         assert_eq!((shadow.dx, shadow.dy), (3.0, -4.0));
-        let flood: GpuFlood = bytemuck::pod_read_unaligned(&read(9)[..size_of::<GpuFlood>()]);
+        let color_matrix: GpuColorMatrix =
+            bytemuck::pod_read_unaligned(&read(9)[..size_of::<GpuColorMatrix>()]);
+        assert_eq!(color_matrix.header & 0x1F, filter_type::COLOR_MATRIX);
+        let flood: GpuFlood = bytemuck::pod_read_unaligned(&read(15)[..size_of::<GpuFlood>()]);
         assert_eq!(flood.header & 0x1F, filter_type::FLOOD);
     }
 
@@ -1052,6 +1108,24 @@ mod tests {
         assert_eq!(gpu_offset.header & 0x1F, filter_type::OFFSET);
         assert_eq!(gpu_offset.dx, 10.5);
         assert_eq!(gpu_offset.dy, -20.3);
+    }
+
+    #[test]
+    fn test_color_matrix_conversion() {
+        let matrix = core::array::from_fn(|i| i as f32);
+        let gpu_color_matrix = GpuColorMatrix::from(&ColorMatrix::new(matrix));
+
+        assert_eq!(gpu_color_matrix.header & 0x1F, filter_type::COLOR_MATRIX);
+        assert_eq!(
+            gpu_color_matrix.weights,
+            [
+                [0.0, 1.0, 2.0, 3.0],
+                [5.0, 6.0, 7.0, 8.0],
+                [10.0, 11.0, 12.0, 13.0],
+                [15.0, 16.0, 17.0, 18.0],
+            ]
+        );
+        assert_eq!(gpu_color_matrix.offsets, [4.0, 9.0, 14.0, 19.0]);
     }
 
     fn check_round_trip<T>(gpu: T, expected_type: u32)
@@ -1096,6 +1170,14 @@ mod tests {
                 AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
             )),
             filter_type::DROP_SHADOW,
+        );
+    }
+
+    #[test]
+    fn test_color_matrix_round_trip() {
+        check_round_trip(
+            GpuColorMatrix::from(&ColorMatrix::new(matrices::SEPIA)),
+            filter_type::COLOR_MATRIX,
         );
     }
 

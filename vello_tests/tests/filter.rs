@@ -11,11 +11,11 @@ use crate::{
 };
 use vello_common::color::AlphaColor;
 use vello_common::color::palette::css::{
-    BLACK, DEEP_PINK, LIME, PURPLE, REBECCA_PURPLE, ROYAL_BLUE, SEA_GREEN, TOMATO, TRANSPARENT,
-    VIOLET,
+    BLACK, DEEP_PINK, DIM_GRAY, LIME, PURPLE, REBECCA_PURPLE, ROYAL_BLUE, SEA_GREEN, TOMATO,
+    TRANSPARENT, VIOLET,
 };
 use vello_common::draw::{FillDraw, StrokeDraw};
-use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
+use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive, matrices};
 use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape, Stroke, Vec2};
 use vello_common::paint::{Image, Paint};
 use vello_common::peniko::{
@@ -203,6 +203,80 @@ fn filter_offset_nested(ctx: &mut impl Renderer) {
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
     ctx.fill(FillDraw::new(Rect::new(5.0, 5.0, 55.0, 55.0), RED));
+    ctx.pop_layer();
+    ctx.pop_layer();
+}
+
+fn color_matrix_scene(ctx: &mut impl Renderer, matrix: [f32; 20], translucent: impl Shape) {
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 120.0, 80.0), DIM_GRAY));
+    ctx.push_filter_layer(
+        Filter::from_primitive(FilterPrimitive::ColorMatrix { matrix }),
+        Affine::IDENTITY,
+    );
+    ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 55.0, 35.0), RED));
+    ctx.fill(FillDraw::new(Rect::new(65.0, 10.0, 110.0, 35.0), GREEN));
+    ctx.fill(FillDraw::new(Rect::new(10.0, 45.0, 55.0, 70.0), BLUE));
+    ctx.fill(FillDraw::new(
+        &translucent.to_path(0.1),
+        AlphaColor::from_rgba8(60, 120, 240, 128),
+    ));
+    ctx.pop_layer();
+}
+
+/// A matrix that only mixes the color channels, which `vello_cpu` applies to premultiplied colors.
+#[vello_test(skip_multithreaded, width = 120, height = 80)]
+fn filter_color_matrix_sepia(ctx: &mut impl Renderer) {
+    color_matrix_scene(ctx, matrices::SEPIA, Circle::new((87.5, 57.5), 13.0));
+}
+
+#[vello_test(skip_multithreaded, width = 120, height = 80)]
+fn filter_color_matrix_alpha_to_black(ctx: &mut impl Renderer) {
+    color_matrix_scene(
+        ctx,
+        matrices::ALPHA_TO_BLACK,
+        Circle::new((87.5, 57.5), 13.0),
+    );
+}
+
+/// Every coefficient is distinct, so a mix-up of the matrix layout shows, and the alpha offset
+/// also paints the transparent parts of the layer.
+#[vello_test(skip_multithreaded, width = 120, height = 80)]
+fn filter_color_matrix_all_coefficients(ctx: &mut impl Renderer) {
+    color_matrix_scene(
+        ctx,
+        [
+            0.9, 0.12, -0.2, 0.05, 0.15, //
+            -0.3, 0.8, 0.22, 0.14, -0.07, //
+            0.25, -0.11, 0.7, -0.18, 0.35, //
+            0.08, 0.04, -0.06, 0.78, 0.1,
+        ],
+        // Not a circle: unpremultiplying its faint anti-aliased edges differs a lot between backends.
+        Rect::new(65.0, 45.0, 110.0, 70.0),
+    );
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_color_matrix_transparent_paint(ctx: &mut impl Renderer) {
+    let filter = Filter::from_primitive(FilterPrimitive::ColorMatrix {
+        matrix: [
+            0.0, 0.0, 0.0, 0.0, 1.0, //
+            0.0, 0.0, 0.0, 0.0, 0.39, //
+            0.0, 0.0, 0.0, 0.0, 0.28, //
+            0.0, 0.0, 0.0, 0.0, 0.8,
+        ],
+    });
+    let left = Rect::new(8.0, 8.0, 48.0, 92.0);
+    let right = Rect::new(52.0, 8.0, 92.0, 92.0);
+
+    ctx.push_clip_layer(&left.to_path(0.1), Affine::IDENTITY);
+    ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(left, TRANSPARENT));
+    ctx.pop_layer();
+    ctx.pop_layer();
+
+    ctx.push_clip_layer(&right.to_path(0.1), Affine::IDENTITY);
+    ctx.push_layer(Layer::default().with_filter(filter), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(right, TRANSPARENT));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -2549,5 +2623,35 @@ fn filter_offset_mask_non_isolated(ctx: &mut impl Renderer) {
     ctx.push_filter_layer(filter, Affine::IDENTITY);
     ctx.fill(FillDraw::new(Rect::new(15.0, 20.0, 40.0, 70.0), RED).with_mask(&mask));
     ctx.fill(FillDraw::new(Rect::new(40.0, 20.0, 65.0, 70.0), &gradient).with_mask(&mask));
+    ctx.pop_layer();
+}
+
+/// The colored shadow shows whether each matrix runs before or after the drop shadow.
+#[vello_test(skip_multithreaded, gpu_tolerance = 1)]
+fn filter_chain_color_matrix_drop_shadow(ctx: &mut impl Renderer) {
+    let filter = filter_chain([
+        // Rotates the color channels and adds red, which needs the unpremultiplied color.
+        FilterPrimitive::ColorMatrix {
+            matrix: [
+                0.0, 1.0, 0.0, 0.0, 0.2, //
+                0.0, 0.0, 1.0, 0.0, 0.0, //
+                1.0, 0.0, 0.0, 0.0, 0.0, //
+                0.0, 0.0, 0.0, 1.0, 0.0,
+            ],
+        },
+        FilterPrimitive::DropShadow {
+            dx: 6.0,
+            dy: 6.0,
+            std_deviation: 2.0,
+            color: ROYAL_BLUE.with_alpha(0.6),
+            edge_mode: EdgeMode::None,
+        },
+        FilterPrimitive::ColorMatrix {
+            matrix: matrices::SEPIA,
+        },
+    ]);
+
+    ctx.push_filter_layer(filter, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(20.0, 20.0, 64.0, 64.0), TOMATO));
     ctx.pop_layer();
 }

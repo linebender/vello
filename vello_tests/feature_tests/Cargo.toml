@@ -28,6 +28,7 @@ vello_cpu = { version = "0.5.0", path = "../../vello_cpu", default-features = fa
 ] }
 wgpu = { workspace = true, default-features = true, optional = true }
 pollster = { workspace = true, optional = true }
+vello_gpu_shaders = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -41,9 +42,10 @@ web-sys = { workspace = true, features = [
 
 [features]
 default = []
-wgpu = ["dep:wgpu", "dep:pollster", "vello_gpu/wgpu_default"]
+wgpu = ["dep:wgpu", "dep:pollster", "dep:vello_gpu_shaders", "vello_gpu/wgpu_default"]
 webgl = ["vello_gpu/webgl"]
 blurred_rounded_rect = ["vello_gpu/blurred_rounded_rect"]
+filter_color_matrix = ["vello_gpu/filter_color_matrix"]
 full_image_support = ["vello_gpu/full_image_support"]
 gradient_sweep = ["vello_gpu/gradient_sweep"]
 

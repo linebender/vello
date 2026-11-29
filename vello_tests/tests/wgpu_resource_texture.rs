@@ -8,7 +8,7 @@ use smallvec::smallvec;
 use vello_common::color::palette::css::{BLUE, WHITE};
 use vello_common::color::{AlphaColor, DynamicColor};
 use vello_common::draw::{FillDraw, Layer};
-use vello_common::filter_effects::{EdgeMode, FilterPrimitive};
+use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::{ColorStop, ColorStops, Gradient, LinearGradientPosition};
 use vello_gpu::{
@@ -247,6 +247,32 @@ fn filter_data_spanning_two_rows() {
         scene.fill(FillDraw::new(
             Rect::new(x, y, x + 6.0, y + 6.0),
             AlphaColor::from_rgba8(255 - i * 15, 40 + i * 10, i * 19, 255),
+        ));
+        scene.pop_layer();
+    }
+
+    assert_rows_render_alike(&scene);
+}
+
+/// With 64-texel rows, the filter data of these 12 color matrices needs 72 texels: the 11th matrix
+/// spans texels 60 to 65, so its alpha row and offsets are in the second row. Each layer has its
+/// own matrix, so reading another layer's parameters would show.
+#[test]
+fn color_matrices_spanning_two_rows() {
+    let mut scene = Scene::new(64, 64);
+    for i in 0..12_u8 {
+        let x = f64::from(2 + i % 4 * 15);
+        let y = f64::from(2 + i / 4 * 15);
+        let matrix = core::array::from_fn(|j| (j as f32 + f32::from(i)) / 120.0);
+        scene.push_layer(
+            Layer::default().with_filter(Filter::from_primitive(FilterPrimitive::ColorMatrix {
+                matrix,
+            })),
+            Affine::IDENTITY,
+        );
+        scene.fill(FillDraw::new(
+            Rect::new(x, y, x + 10.0, y + 10.0),
+            AlphaColor::from_rgba8(200, 90 + i * 10, 30 + i * 15, 200),
         ));
         scene.pop_layer();
     }
