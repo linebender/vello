@@ -23,7 +23,7 @@
 // - If color source is layer, the fragment shader samples the layer texture and applies layer opacity.
 // More details in the `StripInstance` documentation below.
 
-import package::helpers::alpha::sample_strip_alpha;
+import package::helpers::alpha::{rect_alpha, sample_strip_alpha};
 @if(blurred_rounded_rect)
 import package::helpers::blurred_rounded_rect::{
     get_blurred_rounded_rect_sample_xy,
@@ -39,7 +39,7 @@ import package::helpers::gradient::sample_linear_gradient;
 import package::helpers::gradient::sample_radial_gradient;
 @if(gradient_sweep)
 import package::helpers::gradient::sample_sweep_gradient;
-import package::helpers::geometry::{pixel_to_ndc, quad_corner, rect_coverage};
+import package::helpers::geometry::{pixel_to_ndc, quad_corner};
 @if(full_image_support)
 import package::helpers::image::{get_image_transform, get_image_translate};
 import package::helpers::image::{
@@ -105,7 +105,7 @@ struct Config {
 //   ----------------------+-----------------------------------+-----------------------------------
 //   xy                    | Strip position                    | Rect top-left (snapped outward)
 //   widths_or_rect_height | [width, dense_width]              | [width, height] (both snapped)
-//   col_idx_or_rect_frac  | Alpha column index                | Packed AA edge fractions (4 × u8)
+//   col_idx_or_rect_frac  | Alpha column index                | Edge pixel alphas (4 × u8)
 //   payload               | Color / scene coords / layer xy   | Color / scene coords / layer xy
 //   paint_and_rect_flag   | Paint encoding                    | Paint encoding | RECT_STRIP_FLAG
 //
@@ -171,7 +171,8 @@ struct StripInstance {
     @location(1) widths_or_rect_height: u32,
     // For normal strips: alpha texture column index where this strip's alpha values begin.
     // There are [`Config::strip_height`] alpha values per column.
-    // For rect strips: packed fractional edge offsets for AA.
+    // For rect strips: the alphas of the left column, top row, right column and bottom row, from
+    // the low byte up. 0xffffffff marks a fully covered rect.
     @location(2) col_idx_or_rect_frac: u32,
     // See StripInstance documentation above.
     @location(3) payload: u32,
@@ -196,11 +197,10 @@ struct VertexOutput {
     // Packed paint payload or layer sample coordinate.
     @interpolate(flat)
     @location(4) payload: u32,
-    // Packed fractional edge offsets for rectangles.
-    // Bits 0-7: x0, 8-15: y0, 16-23: x1, 24-31: y1.
+    // Packed edge pixel alphas for rectangles, see `StripInstance::col_idx_or_rect_frac`.
     // Zero for normal strips.
     @interpolate(flat)
-    @location(5) rect_frac: u32,
+    @location(5) rect_alphas: u32,
     // Normalized device coordinates (NDC) for the current vertex
     @builtin(position) position: vec4<f32>,
 }
@@ -248,10 +248,10 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32, instance: StripInstance)
     if is_rect {
         height = dense_width;
         out.dense_end_or_rect_size = width | (dense_width << 16u);
-        out.rect_frac = instance.col_idx_or_rect_frac;
+        out.rect_alphas = instance.col_idx_or_rect_frac;
     } else {
         out.dense_end_or_rect_size = instance.col_idx_or_rect_frac + dense_width;
-        out.rect_frac = 0u;
+        out.rect_alphas = 0u;
     }
     // Calculate the pixel coordinates of the current vertex within the strip.
     // Don't forget to apply the strip offset!
@@ -391,13 +391,13 @@ fn fs_main(
     @interpolate(flat)
     @location(4) payload: u32,
     @interpolate(flat)
-    @location(5) rect_frac: u32,
+    @location(5) rect_alphas: u32,
     @builtin(position) position: vec4<f32>,
 ) -> @location(0) vec4<f32> {
     var alpha = 1.0;
     let is_rect = (paint_and_rect_flag & RECT_STRIP_FLAG) != 0u;
-    if is_rect && rect_frac != 0u {
-        alpha = rect_coverage(dense_end_or_rect_size, rect_frac, tex_coord);
+    if is_rect && rect_alphas != 0xffffffffu {
+        alpha = rect_alpha(dense_end_or_rect_size, rect_alphas, tex_coord);
     } else if !is_rect && dense_end_or_rect_size != 0u {
         alpha = sample_strip_alpha(alphas_texture, config.alphas_tex_width_bits, tex_coord);
     }

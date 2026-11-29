@@ -245,7 +245,7 @@ impl<'a, T: DrawTarget> DrawBuilder<'a, T> {
             return;
         }
 
-        let split = split_rect(&clipped_rect);
+        let split = split_rect(edges);
 
         for part in [
             Some(split.main),
@@ -273,7 +273,7 @@ impl<'a, T: DrawTarget> DrawBuilder<'a, T> {
             depth_index,
         );
 
-        if !(paint.opaque && part.frac == 0 && self.push_opaque(strip, paint.texture_source)) {
+        if !(paint.opaque && part.is_full() && self.push_opaque(strip, paint.texture_source)) {
             self.draw.push(self.strips, strip, paint.texture_source);
         }
     }
@@ -434,7 +434,7 @@ impl GpuStrip {
             y: part.rect.y0,
             width: part.rect.width(),
             dense_width_or_rect_height: part.rect.height(),
-            col_idx_or_rect_frac: part.frac,
+            col_idx_or_rect_frac: u32::from_le_bytes(part.alphas),
             payload,
             paint_and_rect_flag: paint | RECT_STRIP_FLAG,
             depth_index,
@@ -1156,7 +1156,31 @@ mod tests {
                     strip.col_idx_or_rect_frac
                 ))
                 .collect::<Vec<_>>(),
-            [(1, 2, 40, 48, 0)]
+            [(1, 2, 40, 48, u32::MAX)]
+        );
+    }
+
+    #[test]
+    fn rect_strip_carries_its_edge_alphas() {
+        let mut case = DrawCase::new(RootTarget::UserSurface, RectU16::new(0, 0, 8, 8));
+        let mut draw = Draw::default();
+
+        case.rect(
+            &mut draw,
+            Rect::new(0.25, 0.5, 3.875, 3.125),
+            solid(1.0),
+            no_paints(),
+        );
+
+        assert!(case.buffers.opaque.is_empty());
+        assert_eq!(
+            case.buffers
+                .strips
+                .ranged(&draw.strip_ranges)
+                .iter()
+                .map(|strip| strip.col_idx_or_rect_frac.to_le_bytes())
+                .collect::<Vec<_>>(),
+            [[191, 128, 223, 32]]
         );
     }
 }
