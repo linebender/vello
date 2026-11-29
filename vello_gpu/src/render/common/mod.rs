@@ -295,8 +295,8 @@ pub struct GpuStrip {
     /// See `StripInstance::paint_and_rect_flag` documentation in `render.wesl`.
     pub paint_and_rect_flag: u32,
     /// Painter's-order index used to compute z-depth for early-z rejection in shader.
-    /// In other words, the back-most draw has index 0 and every additional draw in front
-    /// has an incrementing index.
+    /// Indices start at 0. Each draw that may use the opaque pass takes the next one, up to
+    /// 2^24 - 1, and other draws share the current one.
     pub depth_index: u32,
 }
 
