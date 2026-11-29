@@ -493,6 +493,79 @@ fn glyphs_glyph_transform_unhinted(ctx: &mut impl Renderer, enable_caching: bool
         .unwrap();
 }
 
+#[vello_test(width = 80, height = 230, glyph)]
+fn glyphs_upright_then_transformed(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size = 20.0;
+    let (font, glyphs) = layout_glyphs_roboto("Hello", font_size);
+    let skew = Affine::skew(-20_f64.to_radians().tan(), 0.0);
+    let rotate = Affine::rotate(-15_f64.to_radians());
+    let mirror = Affine::scale_non_uniform(1.0, -1.0);
+
+    // Each transformed row draws the glyphs of the upright row above it at the same size and
+    // position, so a lookup that ignored the transform would find them in the atlas.
+    for (row, (hint, run_transform, glyph_transform)) in [
+        (false, Affine::IDENTITY, Affine::IDENTITY),
+        (false, Affine::IDENTITY, skew),
+        (false, Affine::IDENTITY, rotate),
+        (false, Affine::IDENTITY, Affine::scale_non_uniform(1.0, 1.4)),
+        (true, Affine::IDENTITY, Affine::IDENTITY),
+        (true, Affine::IDENTITY, skew),
+        (false, mirror, Affine::IDENTITY),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let transform = Affine::translate((10.0, 25.0 + 30.0 * row as f64)) * run_transform;
+        ctx.glyph_run(&font, REBECCA_PURPLE, transform)
+            .font_size(font_size)
+            .atlas_cache(enable_caching)
+            .hint(hint)
+            .glyph_transform(glyph_transform)
+            .fill_glyphs(glyphs.iter().copied())
+            .unwrap();
+    }
+}
+
+#[vello_test(
+    width = 160,
+    height = 550,
+    glyph,
+    cpu_u8_tolerance = 3,
+    gpu_tolerance = 3
+)]
+fn glyphs_colr_upright_then_transformed(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size = 50.0;
+    let (font, glyphs) = layout_glyphs_noto_colr("👀🤠", font_size);
+    let stretch = Affine::scale_non_uniform(2.0, 1.0);
+    let rotate_scale = Affine::rotate(-15_f64.to_radians()) * Affine::scale(1.4);
+    let t = 1.0 / 4096.0;
+    let nearly_upright = Affine::new([1.0 - t, t, 0.0, 1.0 + t, 0.0, 0.0]);
+
+    // As above, and color glyphs are rasterized at the run's scale, so a stretched run must not
+    // leave an entry that the upright run after it would find either.
+    for (row, (glyph, glyph_transform)) in [
+        (glyphs[0], Affine::IDENTITY),
+        (glyphs[0], stretch),
+        (glyphs[0], rotate_scale),
+        (glyphs[0], Affine::skew(-20_f64.to_radians().tan(), 0.0)),
+        (glyphs[0], nearly_upright),
+        (glyphs[1], stretch),
+        (glyphs[1], Affine::IDENTITY),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let transform = Affine::translate((20.0, 60.0 + 80.0 * row as f64));
+        ctx.glyph_run(&font, BLACK, transform)
+            .font_size(font_size)
+            .atlas_cache(enable_caching)
+            .hint(false)
+            .glyph_transform(glyph_transform)
+            .fill_glyphs(iter::once(Glyph { x: 0.0, ..glyph }))
+            .unwrap();
+    }
+}
+
 enum GlyphPaint {
     Gradient,
     Image,
