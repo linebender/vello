@@ -2143,7 +2143,7 @@ impl Debug for OutlineCache {
 impl OutlineCache {
     /// Maintains the outline cache by evicting unused cache entries.
     ///
-    /// Should be called once per scene rendering.
+    /// Should be called once per maintenance pass.
     pub fn maintain(&mut self) {
         // Maximum number of full renders where we'll retain an unused glyph
         const MAX_ENTRY_AGE: u32 = 64;

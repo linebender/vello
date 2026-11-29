@@ -182,11 +182,11 @@ impl WebGlRenderer {
     /// `full_image_support` feature.
     ///
     /// Rendering a scene keeps the cached glyphs that it draws in the glyph atlas, as encoding it
-    /// does. Glyphs that no scene has drawn for a number of renders are evicted, and a render that
-    /// fails after writing the scene's glyphs into the atlas counts as a render too. Rendering a
-    /// scene that draws an evicted glyph returns [`WebGlError::Render`] containing
-    /// [`RenderError::MissingAtlasEntry`], or draws another glyph that took its place; such a scene
-    /// must be encoded again.
+    /// does. Glyphs that no scene has drawn for a number of glyph cache maintenance passes (one per
+    /// render by default) are evicted, and a render that fails after writing the scene's glyphs
+    /// into the atlas counts as a render too. Rendering a scene that draws an evicted glyph returns
+    /// [`WebGlError::Render`] containing [`RenderError::MissingAtlasEntry`], or draws another glyph
+    /// that took its place; such a scene must be encoded again.
     ///
     /// [`TextureId`]: vello_common::TextureId
     /// [`RenderError::MissingTextureBinding`]: crate::RenderError::MissingTextureBinding

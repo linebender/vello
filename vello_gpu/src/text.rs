@@ -17,7 +17,7 @@ use glifo::atlas::{PendingBitmapUpload, PendingClearRect};
 use glifo::renderer::replay_atlas_commands;
 use glifo::{
     AtlasCacher, AtlasSlot, DrawSink, GLYPH_PADDING, Glyph, GlyphAtlas, GlyphCacheConfig,
-    GlyphRunBackend, ImageCache,
+    GlyphMaintenance, GlyphRunBackend, ImageCache,
 };
 use peniko::BlendMode;
 use vello_common::kurbo::{Affine, Stroke};
@@ -134,6 +134,25 @@ impl Resources {
     }
 
     pub(crate) fn after_render(&mut self) {
+        self.rendered_since_glyph_maintenance = true;
+        if self.glyph_maintenance == GlyphMaintenance::PerRender {
+            self.maintain_glyphs();
+        }
+    }
+
+    /// Run one glyph cache maintenance pass; see [`GlyphMaintenance`].
+    ///
+    /// A pass without a render since the previous pass does nothing. With
+    /// [`GlyphMaintenance::PerRender`], every render runs its own pass, so calling this is not
+    /// needed. The atlas regions of evicted glyphs are cleared by the next render.
+    pub fn maintain_glyphs(&mut self) {
+        // A render that reaches the end has written every pending atlas write, and one that fails
+        // before that doesn't count, so a pass never evicts a glyph whose writes are still pending
+        // (as long as `max_entry_age` is at least 1; the renderers use 64).
+        if !core::mem::take(&mut self.rendered_since_glyph_maintenance) {
+            return;
+        }
+
         self.glyph_prep_cache.maintain();
         if let Some(glyph_resources) = self.glyph_resources.as_mut() {
             glyph_resources.maintain(&mut self.image_cache);

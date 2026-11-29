@@ -10,7 +10,7 @@ use crate::dispatch::multi_threaded::MultiThreadedDispatcher;
 #[cfg(feature = "text")]
 use crate::text::{GlyphAtlasResources, GlyphRunBuilder};
 #[cfg(feature = "text")]
-use glifo::{AtlasConfig, GlyphPrepCache, HintCacheConfig};
+use glifo::{AtlasConfig, GlyphMaintenance, GlyphPrepCache, HintCacheConfig};
 
 use crate::dispatch::single_threaded::SingleThreadedDispatcher;
 use crate::kurbo::{PathEl, Point};
@@ -45,6 +45,11 @@ pub struct Resources {
     pub(crate) glyph_resources: Option<GlyphAtlasResources>,
     #[cfg(feature = "text")]
     pub(crate) memory_settings: MemorySettings,
+    #[cfg(feature = "text")]
+    pub(crate) glyph_maintenance: GlyphMaintenance,
+    /// Whether a render happened since the last glyph cache maintenance pass.
+    #[cfg(feature = "text")]
+    pub(crate) rendered_since_glyph_maintenance: bool,
 }
 
 /// Settings controlling how much memory the [`Resources`] use.
@@ -90,6 +95,16 @@ impl Resources {
         self
     }
 
+    /// Set when these resources run glyph cache maintenance. The default is
+    /// [`GlyphMaintenance::PerRender`]; with [`GlyphMaintenance::Explicit`], call
+    /// [`Resources::maintain_glyphs`] once per frame.
+    #[cfg(feature = "text")]
+    #[must_use]
+    pub fn with_glyph_maintenance(mut self, glyph_maintenance: GlyphMaintenance) -> Self {
+        self.glyph_maintenance = glyph_maintenance;
+        self
+    }
+
     pub(crate) fn before_render(
         &mut self,
         render_mode: RenderMode,
@@ -104,7 +119,7 @@ impl Resources {
 
     pub(crate) fn after_render(&mut self) {
         #[cfg(feature = "text")]
-        self.maintain_glyph_cache();
+        self.after_glyph_render();
     }
 
     /// The images that the `ImageSource::Atlas` paints of scenes rendered with these resources
@@ -561,9 +576,9 @@ impl RenderContext {
     ///    Negative offsets cut off the top/left in the same way.
     ///
     /// Rendering keeps the cached glyphs that the context draws in the glyph atlas of `resources`,
-    /// as encoding them does. Glyphs that no context has drawn for a number of renders are evicted;
-    /// a context that draws evicted glyphs draws nothing, or parts of other glyphs, in their place
-    /// until it is encoded again.
+    /// as encoding them does. Glyphs that no context has drawn for a number of glyph cache
+    /// maintenance passes (one per render by default) are evicted; a context that draws evicted
+    /// glyphs draws nothing, or parts of other glyphs, in their place until it is encoded again.
     pub fn render_with<'a>(
         &self,
         target: impl Into<PixmapMut<'a>>,
@@ -686,6 +701,8 @@ mod tests {
     use alloc::vec;
     #[cfg(feature = "text")]
     use glifo::Glyph;
+    #[cfg(feature = "text")]
+    use glifo::GlyphMaintenance;
     use vello_common::color::PremulRgba8;
     use vello_common::color::palette::css::{BLACK, BLUE, RED};
     use vello_common::kurbo::{Affine, Rect, Shape};
@@ -1412,5 +1429,66 @@ mod tests {
         assert!(painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
         ready.set(true);
         assert!(!painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn explicit_glyph_maintenance() {
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 44,
+            x: 10.0,
+            y: 60.0,
+        }];
+        let draw_glyphs = |resources: &mut Resources| {
+            let mut ctx = RenderContext::new(100, 100);
+            ctx.glyph_run(resources, &font, BLACK, Affine::IDENTITY, None)
+                .font_size(50.0)
+                .atlas_cache(true)
+                .fill_glyphs(glyphs.into_iter())
+                .unwrap();
+            ctx.flush();
+            ctx
+        };
+        let cached_glyphs = |resources: &Resources| {
+            resources
+                .glyph_resources
+                .as_ref()
+                .unwrap()
+                .glyph_atlas
+                .len()
+        };
+
+        let mut expected = Pixmap::new(100, 100);
+        let mut reference_resources = Resources::new();
+        draw_glyphs(&mut reference_resources).render(&mut expected, &mut reference_resources);
+        assert!(expected.data_as_u8_slice().iter().any(|&byte| byte != 0));
+
+        let mut resources = Resources::new().with_glyph_maintenance(GlyphMaintenance::Explicit);
+        let ctx = draw_glyphs(&mut resources);
+        let mut empty = RenderContext::new(100, 100);
+        empty.flush();
+
+        // The scene is rendered for the first time after many renders of another one.
+        let mut target = Pixmap::new(100, 100);
+        for _ in 0..200 {
+            empty.render(&mut target, &mut resources);
+        }
+        ctx.render(&mut target, &mut resources);
+        assert_eq!(target.data_as_u8_slice(), expected.data_as_u8_slice());
+
+        // Only the first pass follows a render.
+        for _ in 0..200 {
+            resources.maintain_glyphs();
+        }
+        assert_eq!(cached_glyphs(&resources), 1);
+
+        for _ in 0..128 {
+            empty.render(&mut target, &mut resources);
+            resources.maintain_glyphs();
+        }
+        assert_eq!(cached_glyphs(&resources), 0);
     }
 }
