@@ -20,6 +20,8 @@ use crate::filter::FILTER_ATLAS_PADDING;
 use crate::scene::{LayersConfig, MemorySettings, RecordedDraw};
 use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
+#[cfg(feature = "text")]
+use glifo::PendingClearRect;
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::record::CommandRecorder;
@@ -127,6 +129,9 @@ pub(crate) struct ScratchBuffers {
     pub(crate) blend_instances: Vec<GpuBlendInstance>,
     /// Copy instances scratch buffer.
     pub(crate) copy_instances: Vec<GpuCopyInstance>,
+    /// Atlas regions of evicted glyphs, sorted by page before they are cleared.
+    #[cfg(feature = "text")]
+    pub(crate) evicted_glyph_regions: Vec<PendingClearRect>,
 }
 
 /// Per-instance data for clearing a rectangle in a render target.

@@ -133,21 +133,23 @@ impl Resources {
         Ok(())
     }
 
-    pub(crate) fn after_render<T, E>(
-        &mut self,
-        backend: &mut T,
-        mut clear_rect: impl FnMut(&mut T, &PendingClearRect) -> Result<(), E>,
-    ) -> Result<(), E> {
+    pub(crate) fn after_render(&mut self) {
         self.glyph_prep_cache.maintain();
         if let Some(glyph_resources) = self.glyph_resources.as_mut() {
             glyph_resources.maintain(&mut self.image_cache);
-            // TODO: A clear error drops pending clears after their slots were deallocated.
-            for rect in glyph_resources.glyph_atlas.drain_pending_clear_rects() {
-                clear_rect(backend, &rect)?;
-            }
         }
+    }
 
-        Ok(())
+    /// Drain the atlas regions of the glyphs evicted since the previous call.
+    ///
+    /// The regions are already free, so they must be cleared before anything else is written to
+    /// the atlas.
+    pub(crate) fn drain_evicted_glyph_regions(
+        &mut self,
+    ) -> impl Iterator<Item = PendingClearRect> + '_ {
+        self.glyph_resources
+            .iter_mut()
+            .flat_map(|glyph_resources| glyph_resources.glyph_atlas.drain_pending_clear_rects())
     }
 }
 
