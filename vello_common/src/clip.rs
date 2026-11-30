@@ -3,7 +3,7 @@
 
 //! Managing clipping state.
 
-use crate::geometry::RectU16;
+use crate::geometry::{PaddingU16, RectU16};
 use crate::kurbo::{Affine, BezPath, PathEl, Rect};
 use crate::strip::Strip;
 use crate::strip_generator::{GenerationMode, StripGenerator, StripStorage};
@@ -170,6 +170,10 @@ struct ClipFrame {
     parent_context: ClipContext,
     /// The accumulated source shift of the current layer.
     source_shift: Affine,
+    /// The bounds of the parent's clip, expanded by the source padding of the filter layer.
+    input_bounds: Option<RectU16>,
+    /// The clips in `raw_clips` from this index on were pushed inside this frame.
+    first_clip: usize,
     /// The current revision of the clipping state.
     clip_revision: u64,
 }
@@ -233,16 +237,47 @@ impl ClipState {
     /// Push a new root viewport.
     pub fn push_root_viewport(
         &mut self,
-        source_shift: (u16, u16),
+        source_padding: PaddingU16,
         strip_generator: &mut StripGenerator,
     ) {
+        let shift = (
+            f64::from(source_padding.left),
+            f64::from(source_padding.top),
+        );
+        let input_bounds = self.context.get().map(|clip| {
+            let bounds = match clip.shape {
+                ClipShape::AxisAlignedRect(rect) => {
+                    // The filter layer applies the exact clip, so round outward to whole pixels to
+                    // avoid anti-aliasing the edge twice.
+                    let rect = rect.expand();
+                    RectU16::new(
+                        rect.x0 as u16,
+                        rect.y0 as u16,
+                        rect.x1 as u16,
+                        rect.y1 as u16,
+                    )
+                }
+                ClipShape::Path => clip.path.bbox,
+            };
+
+            if bounds.is_empty() {
+                return RectU16::ZERO;
+            }
+
+            bounds
+                .shift((
+                    i32::from(source_padding.left),
+                    i32::from(source_padding.top),
+                ))
+                .expand(source_padding)
+        });
         let parent_context = core::mem::replace(&mut self.context, self.context_pool.take());
-        let source_shift =
-            Affine::translate((f64::from(source_shift.0), f64::from(source_shift.1)))
-                * self.active_shift();
+        let source_shift = Affine::translate(shift) * self.active_shift();
         self.frames.push(ClipFrame {
             parent_context,
             source_shift,
+            input_bounds,
+            first_clip: self.raw_clips.len(),
             clip_revision: self.revision,
         });
         self.rebuild_context(strip_generator);
@@ -308,7 +343,20 @@ impl ClipState {
         if let RawClip::Path { elements, .. } = raw_clip {
             self.path_elements.truncate(elements.start);
         }
-        self.context.pop_clip();
+        let num_clips = self.raw_clips.len();
+        match self.frames.last() {
+            Some(frame) if num_clips < frame.first_clip => {
+                // The clip was pushed outside the active frame, so it has no entry in its context
+                // and no clips of that frame are left. Clamping keeps the frames' clips empty
+                // instead of pointing past the end of `raw_clips`. The stale entry in an enclosing
+                // frame's context is discarded, since that context is rebuilt when the frames are
+                // popped.
+                for frame in &mut self.frames {
+                    frame.first_clip = frame.first_clip.min(num_clips);
+                }
+            }
+            _ => self.context.pop_clip(),
+        }
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -332,7 +380,18 @@ impl ClipState {
     fn rebuild_context(&mut self, strip_generator: &mut StripGenerator) {
         self.context.reset();
         let active_shift = self.active_shift();
-        for raw_clip in &self.raw_clips {
+        let frame = self.frames.last();
+
+        // The input bounds are only the padded bounding box of the parent clips. The filter
+        // layer's own clip cuts the result to the exact shape.
+        if let Some(input_bounds) = frame.and_then(|frame| frame.input_bounds) {
+            self.context
+                .push_clip_rect(&input_bounds.as_rect(), strip_generator);
+        }
+
+        let first_clip = frame.map_or(0, |frame| frame.first_clip);
+
+        for raw_clip in &self.raw_clips[first_clip..] {
             match raw_clip {
                 RawClip::Path {
                     elements,
@@ -836,7 +895,7 @@ mod tests {
         ClipContext, ClipShape, ClipState, PathDataRef, Region, RowIterator,
         first_strip_at_or_after, intersect,
     };
-    use crate::geometry::RectU16;
+    use crate::geometry::{PaddingU16, RectU16};
     use crate::kurbo::{Affine, BezPath, Rect};
     use crate::peniko::Fill;
     use crate::strip::Strip;
@@ -902,14 +961,131 @@ mod tests {
         let rect = Rect::new(10.25, 5.5, 80.75, 90.0);
 
         clips.push_clip_rect(&rect, &mut parent_generator);
-        clips.push_root_viewport((3, 7), &mut filter_generator);
+        clips.push_root_viewport(PaddingU16::new(3, 7, 0, 0), &mut filter_generator);
         assert_eq!(
             clips.get().unwrap().shape,
-            ClipShape::AxisAlignedRect(Rect::new(13.25, 12.5, 83.75, 97.0))
+            ClipShape::AxisAlignedRect(Rect::new(10.0, 5.0, 84.0, 97.0))
         );
 
         clips.pop_root_viewport(&mut parent_generator);
         assert_eq!(clips.get().unwrap().shape, ClipShape::AxisAlignedRect(rect));
+    }
+
+    #[test]
+    fn clip_path_becomes_expanded_bounds_in_filter_viewport() {
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut filter_generator = StripGenerator::new(116, 116, Level::baseline());
+        let mut clips = ClipState::new();
+        let mut triangle = BezPath::new();
+        triangle.move_to((20.0, 20.0));
+        triangle.line_to((60.0, 20.0));
+        triangle.line_to((40.0, 50.0));
+        triangle.close_path();
+
+        clips.push_clip_path(
+            &triangle,
+            &mut parent_generator,
+            Fill::NonZero,
+            Affine::IDENTITY,
+            None,
+        );
+        assert_eq!(clips.get().unwrap().shape, ClipShape::Path);
+
+        clips.push_root_viewport(PaddingU16::new(4, 8, 4, 8), &mut filter_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 72.0, 68.0))
+        );
+
+        clips.pop_root_viewport(&mut parent_generator);
+        assert_eq!(clips.get().unwrap().shape, ClipShape::Path);
+    }
+
+    #[test]
+    fn clips_expand_by_every_later_filter_viewport() {
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut outer_generator = StripGenerator::new(116, 116, Level::baseline());
+        let mut inner_generator = StripGenerator::new(132, 132, Level::baseline());
+        let mut clips = ClipState::new();
+        let padding = PaddingU16::new(4, 8, 4, 8);
+
+        clips.push_clip_rect(&Rect::new(20.0, 20.0, 40.0, 40.0), &mut parent_generator);
+        clips.push_root_viewport(padding, &mut outer_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 48.0, 56.0))
+        );
+
+        clips.push_clip_rect(&Rect::new(10.0, 10.0, 90.0, 90.0), &mut outer_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 48.0, 56.0))
+        );
+
+        clips.push_root_viewport(padding, &mut inner_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 56.0, 72.0))
+        );
+
+        clips.pop_root_viewport(&mut outer_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 48.0, 56.0))
+        );
+        clips.pop_clip();
+        clips.pop_root_viewport(&mut parent_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 40.0, 40.0))
+        );
+    }
+
+    #[test]
+    fn empty_clip_has_empty_bounds_in_filter_viewport() {
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut filter_generator = StripGenerator::new(116, 116, Level::baseline());
+        let mut clips = ClipState::new();
+
+        clips.push_clip_rect(&Rect::new(10.0, 10.0, 30.0, 30.0), &mut parent_generator);
+        clips.push_clip_rect(&Rect::new(50.0, 50.0, 70.0, 70.0), &mut parent_generator);
+        clips.push_root_viewport(PaddingU16::new(4, 8, 4, 8), &mut filter_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::ZERO)
+        );
+    }
+
+    // This test mainly pins down the current behavior, it's possible that we will want
+    // to change (or even disallow) this behavior in the future.
+    #[test]
+    fn clip_popped_inside_filter_viewport_applies_after_it() {
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut filter_generator = StripGenerator::new(116, 116, Level::baseline());
+        let mut clips = ClipState::new();
+        let outer = Rect::new(10.0, 10.0, 90.0, 90.0);
+
+        clips.push_clip_rect(&outer, &mut parent_generator);
+        clips.push_clip_rect(&Rect::new(20.0, 20.0, 40.0, 40.0), &mut parent_generator);
+        clips.push_root_viewport(PaddingU16::new(4, 8, 4, 8), &mut filter_generator);
+        clips.pop_clip();
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 48.0, 56.0))
+        );
+
+        clips.push_clip_rect(&Rect::new(0.0, 0.0, 30.0, 30.0), &mut filter_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(Rect::new(20.0, 20.0, 34.0, 38.0))
+        );
+        clips.pop_clip();
+
+        clips.pop_root_viewport(&mut parent_generator);
+        assert_eq!(
+            clips.get().unwrap().shape,
+            ClipShape::AxisAlignedRect(outer)
+        );
     }
 
     #[test]
