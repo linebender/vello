@@ -7,7 +7,7 @@ use crate::draw::{EXTERNAL_TEXTURE_SLOT_COUNT, ExternalTextureBindings, External
 use crate::render::wgpu::RenderTargetConfig;
 use crate::render::wgpu::bindings::TextureBinding;
 use crate::render::wgpu::passes::{Programs, RendererContext};
-use crate::render::wgpu::resources::GpuResources;
+use crate::render::wgpu::resources::{ExternalTextureBindGroup, GpuResources};
 use crate::util::RangedSlice;
 use crate::{
     GpuStrip,
@@ -396,9 +396,13 @@ impl RendererContext<'_> {
         let atlas_texture_views = &self.resources.atlas_texture_views;
         let placeholder = &self.resources.placeholder_external_texture_view;
         let texture_bindings = self.texture_bindings;
-        match self.external_texture_bind_groups.entry(bindings) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
+        match self.resources.external_texture_bind_groups.entry(bindings) {
+            // A hit is checked against the bindings: the sweep at the start of a render is for
+            // letting go of textures, and not every caller of `render_scene` runs it.
+            Entry::Occupied(entry) if entry.get().is_current(&bindings, texture_bindings) => {
+                &entry.into_mut().bind_group
+            }
+            entry => {
                 let texture_sources = bindings.as_array();
                 let slot_bindings = core::array::from_fn(|slot| match texture_sources[slot] {
                     Some(TextureSourceId::Atlas(atlas_id)) => TextureBinding::TextureView(
@@ -427,7 +431,17 @@ impl RendererContext<'_> {
                     &slot_bindings,
                     samplers.each_ref(),
                 );
-                entry.insert(bind_group)
+                let made_from = core::array::from_fn(|slot| {
+                    matches!(texture_sources[slot], Some(TextureSourceId::External(..)))
+                        .then(|| slot_bindings[slot].clone())
+                });
+                &entry
+                    .insert(ExternalTextureBindGroup {
+                        bind_group,
+                        bindings: made_from,
+                    })
+                    .into_mut()
+                    .bind_group
             }
         }
     }
@@ -566,10 +580,11 @@ impl RendererContext<'_> {
             // `run.strips_start` to the next run's `strips_start`; the last run goes to the end of
             // the strips buffer.
             for (i, run) in external_texture_runs.iter().enumerate() {
-                let external_texture_bind_group = self
+                let external_texture_bind_group = &resources
                     .external_texture_bind_groups
                     .get(&run.bindings)
-                    .unwrap();
+                    .unwrap()
+                    .bind_group;
                 render_pass.set_bind_group(1, external_texture_bind_group, &[]);
                 let start = u32::try_from(run.strips_start).unwrap();
                 let end = external_texture_runs

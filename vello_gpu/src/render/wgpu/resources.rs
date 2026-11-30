@@ -3,17 +3,18 @@
 
 //! Creation and growth of the renderer's GPU resources.
 
-use crate::draw::EXTERNAL_TEXTURE_SLOT_COUNT;
+use crate::draw::{EXTERNAL_TEXTURE_SLOT_COUNT, ExternalTextureBindings};
 use crate::render::wgpu::passes::Programs;
 use crate::render::wgpu::passes::filter::{
     FilterPairBindGroups, create_filter_original_texture_bind_group,
 };
 use crate::render::wgpu::passes::strip::StripTargetKind;
+use crate::render::wgpu::{TextureBinding, TextureBindings};
 use crate::{
     LayersConfig, RenderSize,
     filter::FilterContext,
     gradient_cache::GradientRampCache,
-    paint::{ExternalSampler, SamplerAddress, SamplerFilter},
+    paint::{ExternalSampler, SamplerAddress, SamplerFilter, TextureSourceId},
     render::{
         Config,
         common::{DataTexture, DataTextureFormat, GpuEncodedPaint, ScratchTexture},
@@ -235,6 +236,36 @@ impl<T: Borrow<Texture>> DataTexture<T> {
     }
 }
 
+/// A cached external texture bind group, with the texture bindings it was made from.
+#[derive(Debug)]
+pub(crate) struct ExternalTextureBindGroup {
+    pub(crate) bind_group: BindGroup,
+    /// For each slot, the texture binding bound there; `None` for an atlas page or an empty slot.
+    pub(crate) bindings: [Option<TextureBinding>; EXTERNAL_TEXTURE_SLOT_COUNT],
+}
+
+impl ExternalTextureBindGroup {
+    /// Whether `texture_bindings` still binds, under the texture IDs of `key`, the textures this
+    /// group was made from. One handle comparison per slot.
+    pub(crate) fn is_current(
+        &self,
+        key: &ExternalTextureBindings,
+        texture_bindings: &TextureBindings,
+    ) -> bool {
+        key.as_array()
+            .iter()
+            .zip(&self.bindings)
+            .all(|(source, made_from)| match (source, made_from) {
+                (Some(TextureSourceId::External(texture_id, _)), Some(made_from)) => {
+                    texture_bindings
+                        .get(*texture_id)
+                        .is_some_and(|binding| binding.is_same(made_from))
+                }
+                _ => true,
+            })
+    }
+}
+
 /// Contains all GPU resources needed for rendering
 #[derive(Debug)]
 pub(crate) struct GpuResources {
@@ -275,6 +306,14 @@ pub(crate) struct GpuResources {
     pub(crate) scratch_copy_bind_group: BindGroup,
     /// Native image samplers shared by external texture slots.
     pub(crate) external_samplers: HashMap<ExternalSampler, Sampler>,
+    /// External texture bind group cache, kept across renders.
+    ///
+    /// Atlas pages are only ever added while these resources live, so a bind group that samples
+    /// atlas pages stays valid. One that samples [texture bindings](`TextureBindings`) stays
+    /// valid while its textures stay bound under the same IDs; see
+    /// [`retain_external_texture_bind_groups`](Self::retain_external_texture_bind_groups).
+    pub(crate) external_texture_bind_groups:
+        HashMap<ExternalTextureBindings, ExternalTextureBindGroup>,
     /// Strip bind group cache.
     pub(crate) strip_layer_bind_groups:
         HashMap<(StripTargetKind, Option<LayerTextureId>), BindGroup>,
@@ -414,6 +453,7 @@ impl GpuResources {
             texture_size,
             view_config_buffer,
             external_samplers,
+            external_texture_bind_groups: HashMap::new(),
             strip_layer_bind_groups: HashMap::new(),
             blend_layer_bind_groups: HashMap::new(),
             filter_pair_bind_groups: HashMap::new(),
@@ -877,6 +917,20 @@ impl GpuResources {
             self.atlas_textures.push(texture);
             self.atlas_texture_views.push(texture_view);
         }
+    }
+
+    /// Drops the cached external texture bind groups that `texture_bindings` no longer describe:
+    /// those that bind a texture whose ID is now unbound, or bound to another texture view or
+    /// external texture. Bind groups of atlas pages stay.
+    ///
+    /// A render calls this first, before anything that can fail, so that a replaced or removed
+    /// texture is let go of even if the render fails.
+    pub(crate) fn retain_external_texture_bind_groups(
+        &mut self,
+        texture_bindings: &TextureBindings,
+    ) {
+        self.external_texture_bind_groups
+            .retain(|key, group| group.is_current(key, texture_bindings));
     }
 
     /// Upload alpha data to the texture.
