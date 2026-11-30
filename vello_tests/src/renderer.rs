@@ -403,9 +403,12 @@ pub fn shared_wgpu_device_queue() -> (wgpu::Device, wgpu::Queue) {
 ///
 /// Tests that drive wgpu directly instead of through [`GpuRenderer`] must hold the returned guard
 /// for as long as they use the GPU, including when they create their own device.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", feature = "webgl")))]
 pub fn lock_wgpu_tests() -> std::sync::MutexGuard<'static, ()> {
-    WGPU_TEST_MUTEX.lock().unwrap()
+    // The mutex guards no data, so a panic in another test must not poison every later GPU test.
+    WGPU_TEST_MUTEX
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(not(all(target_arch = "wasm32", feature = "webgl")))]
@@ -523,7 +526,7 @@ impl GpuRenderer {
 
     fn lock_gpu_test(&mut self) {
         if self.gpu_test_guard.is_none() {
-            self.gpu_test_guard = Some(WGPU_TEST_MUTEX.lock().unwrap());
+            self.gpu_test_guard = Some(lock_wgpu_tests());
         }
     }
 }
