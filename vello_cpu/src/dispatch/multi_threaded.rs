@@ -56,6 +56,8 @@ type RecordedCommandReceiver = ordered_channel::Receiver<RecordedCommandTask>;
 pub(crate) struct MultiThreadedDispatcher {
     bucketer: Mutex<CommandBucketer>,
     clip_context: ClipContext,
+    scissor: Option<Rect>,
+    clip_depth: usize,
     recorder: CommandRecorder<RecordedFill>,
     strip_storage: StripStorage,
     /// The thread pool that is used for dispatching tasks.
@@ -147,6 +149,8 @@ impl MultiThreadedDispatcher {
             flushed,
             workers,
             clip_context: ClipContext::new(),
+            scissor: None,
+            clip_depth: 0,
             recorder: CommandRecorder::new(width, height),
             task_sender: None,
             recorded_command_receiver: None,
@@ -552,8 +556,14 @@ impl Dispatcher for MultiThreadedDispatcher {
             (start..end, clip_transform)
         });
 
+        let scissor = if clip_path.is_none() && blend_mode.is_destructive() {
+            self.scissor
+        } else {
+            None
+        };
         self.register_task(RenderTaskType::PushLayer {
             clip_path,
+            scissor,
             blend_mode,
             opacity,
             mask,
@@ -576,6 +586,8 @@ impl Dispatcher for MultiThreadedDispatcher {
 
         // Bucketer will be reset lazily during rasterization with the active viewport.
         self.clip_context.reset();
+        self.scissor = None;
+        self.clip_depth = 0;
         self.recorder.reset(width, height);
         self.strip_storage.clear();
         self.allocation_group.clear();
@@ -691,6 +703,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         aliasing_threshold: Option<u8>,
     ) {
         self.flush_tasks();
+        self.clip_depth += 1;
         self.clip_context.push_clip_path(
             path.iter(),
             &mut self.strip_generator,
@@ -702,13 +715,29 @@ impl Dispatcher for MultiThreadedDispatcher {
 
     fn push_clip_rect(&mut self, rect: &Rect) {
         self.flush_tasks();
+        self.clip_depth += 1;
         self.clip_context
             .push_clip_rect(rect, &mut self.strip_generator);
     }
 
     fn pop_clip(&mut self) {
         self.flush_tasks();
+        self.clip_depth -= 1;
         self.clip_context.pop_clip();
+    }
+
+    fn set_scissor_rect(&mut self, rect: Option<Rect>) {
+        assert_eq!(
+            self.clip_depth, 0,
+            "the scissor rect can only be set without active layers or clips"
+        );
+        self.flush_tasks();
+        self.scissor = rect.map(|rect| rect.expand());
+        self.clip_context.reset();
+        if let Some(scissor) = self.scissor {
+            self.clip_context
+                .push_clip_rect(&scissor, &mut self.strip_generator);
+        }
     }
 
     fn is_multi_threaded(&self) -> bool {
@@ -861,6 +890,7 @@ pub(crate) enum RenderTaskType {
     },
     PushLayer {
         clip_path: Option<(Range<u32>, Affine)>,
+        scissor: Option<Rect>,
         blend_mode: BlendMode,
         opacity: f32,
         mask: Option<Mask>,

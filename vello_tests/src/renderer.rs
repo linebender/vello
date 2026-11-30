@@ -79,6 +79,7 @@ pub trait Renderer: Sized {
     fn push_clip_layer(&mut self, path: &BezPath);
     fn push_clip_path(&mut self, path: &BezPath);
     fn push_clip_rect(&mut self, rect: &Rect);
+    fn set_scissor_rect(&mut self, rect: Option<Rect>);
     fn push_blend_layer(&mut self, blend_mode: BlendMode);
     fn push_opacity_layer(&mut self, opacity: f32);
     fn push_mask_layer(&mut self, mask: Mask);
@@ -205,6 +206,10 @@ impl Renderer for CpuRenderer {
 
     fn push_clip_rect(&mut self, rect: &Rect) {
         self.ctx.push_clip_rect(rect);
+    }
+
+    fn set_scissor_rect(&mut self, rect: Option<Rect>) {
+        self.ctx.set_scissor_rect(rect);
     }
 
     fn push_blend_layer(&mut self, blend_mode: BlendMode) {
@@ -635,6 +640,10 @@ impl Renderer for GpuRenderer {
 
     fn push_clip_rect(&mut self, rect: &Rect) {
         self.scene.push_clip_rect(rect);
+    }
+
+    fn set_scissor_rect(&mut self, rect: Option<Rect>) {
+        self.scene.set_scissor_rect(rect);
     }
 
     fn push_blend_layer(&mut self, blend_mode: BlendMode) {
@@ -1163,6 +1172,10 @@ impl Renderer for GpuRenderer {
 
     fn push_clip_rect(&mut self, rect: &Rect) {
         self.scene.push_clip_rect(rect);
+    }
+
+    fn set_scissor_rect(&mut self, rect: Option<Rect>) {
+        self.scene.set_scissor_rect(rect);
     }
 
     fn push_layer(

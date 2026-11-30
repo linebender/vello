@@ -826,6 +826,22 @@ impl RenderContext {
         }
     }
 
+    /// Set the scissor rect in pixels, or remove it with `None`.
+    ///
+    /// The scissor rect clips everything that is drawn. Unlike a clip rect, filter layers see the
+    /// contents outside it that they need, and their output is clipped to it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any layers or clips are active.
+    pub fn set_scissor_rect(&mut self, rect: Option<Rect>) {
+        assert!(
+            !self.dispatcher.has_layers(),
+            "the scissor rect can only be set without active layers or clips"
+        );
+        self.dispatcher.set_scissor_rect(rect);
+    }
+
     /// Pop the most recently pushed clip path or clip rectangle from the clip stack.
     ///
     /// Note that unlike `push_clip_layer`, it is permissible to have pending

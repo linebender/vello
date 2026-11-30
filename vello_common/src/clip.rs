@@ -3,8 +3,8 @@
 
 //! Managing clipping state.
 
-use crate::geometry::RectU16;
-use crate::kurbo::{Affine, BezPath, PathEl, Rect};
+use crate::geometry::{PaddingU16, RectU16};
+use crate::kurbo::{Affine, BezPath, Insets, PathEl, Rect, Vec2};
 use crate::strip::Strip;
 use crate::strip_generator::{GenerationMode, StripGenerator, StripStorage};
 use crate::tile::Tile;
@@ -170,6 +170,8 @@ struct ClipFrame {
     parent_context: ClipContext,
     /// The accumulated source shift of the current layer.
     source_shift: Affine,
+    /// The scissor rect of the parent, expanded by the source padding of the filter layer.
+    scissor: Option<Rect>,
     /// The current revision of the clipping state.
     clip_revision: u64,
 }
@@ -196,6 +198,8 @@ pub struct ClipState {
     raw_clips: Vec<RawClip>,
     /// Stack of pushed clip frames.
     frames: Vec<ClipFrame>,
+    /// The scissor rect of the root viewport.
+    scissor: Option<Rect>,
     /// The current revision.
     revision: u64,
 }
@@ -221,6 +225,7 @@ impl ClipState {
             path_elements: Vec::new(),
             raw_clips: Vec::new(),
             frames: Vec::new(),
+            scissor: None,
             revision: 0,
         }
     }
@@ -230,19 +235,56 @@ impl ClipState {
         self.context.get()
     }
 
+    /// Set the scissor rect of the root viewport, snapped outwards to whole pixels.
+    ///
+    /// The scissor rect clips like a clip rect, but inside filter layers it is expanded by their
+    /// source padding, and the output of filter layers must be clipped to [`Self::active_scissor`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if any root viewports or clips are active.
+    pub fn set_scissor_rect(&mut self, rect: Option<Rect>, strip_generator: &mut StripGenerator) {
+        assert!(
+            self.frames.is_empty() && self.raw_clips.is_empty(),
+            "the scissor rect can only be set without active layers or clips"
+        );
+        self.scissor = rect.map(|rect| rect.expand());
+        self.revision = self.revision.wrapping_add(1);
+        self.rebuild_context(strip_generator);
+    }
+
+    /// The scissor rect in the coordinates of the active root viewport.
+    pub fn active_scissor(&self) -> Option<Rect> {
+        self.frames
+            .last()
+            .map_or(self.scissor, |frame| frame.scissor)
+    }
+
     /// Push a new root viewport.
     pub fn push_root_viewport(
         &mut self,
-        source_shift: (u16, u16),
+        source_padding: PaddingU16,
         strip_generator: &mut StripGenerator,
     ) {
+        let shift = (
+            f64::from(source_padding.left),
+            f64::from(source_padding.top),
+        );
+        let scissor = self.active_scissor().map(|scissor| {
+            let padding = Insets::new(
+                f64::from(source_padding.left),
+                f64::from(source_padding.top),
+                f64::from(source_padding.right),
+                f64::from(source_padding.bottom),
+            );
+            (scissor + padding) + Vec2::from(shift)
+        });
         let parent_context = core::mem::replace(&mut self.context, self.context_pool.take());
-        let source_shift =
-            Affine::translate((f64::from(source_shift.0), f64::from(source_shift.1)))
-                * self.active_shift();
+        let source_shift = Affine::translate(shift) * self.active_shift();
         self.frames.push(ClipFrame {
             parent_context,
             source_shift,
+            scissor,
             clip_revision: self.revision,
         });
         self.rebuild_context(strip_generator);
@@ -320,6 +362,7 @@ impl ClipState {
         }
         self.path_elements.clear();
         self.raw_clips.clear();
+        self.scissor = None;
         self.revision = 0;
     }
 
@@ -331,6 +374,9 @@ impl ClipState {
 
     fn rebuild_context(&mut self, strip_generator: &mut StripGenerator) {
         self.context.reset();
+        if let Some(scissor) = self.active_scissor() {
+            self.context.push_clip_rect(&scissor, strip_generator);
+        }
         let active_shift = self.active_shift();
         for raw_clip in &self.raw_clips {
             match raw_clip {
@@ -836,7 +882,7 @@ mod tests {
         ClipContext, ClipShape, ClipState, PathDataRef, Region, RowIterator,
         first_strip_at_or_after, intersect,
     };
-    use crate::geometry::RectU16;
+    use crate::geometry::{PaddingU16, RectU16};
     use crate::kurbo::{Affine, BezPath, Rect};
     use crate::peniko::Fill;
     use crate::strip::Strip;
@@ -902,7 +948,7 @@ mod tests {
         let rect = Rect::new(10.25, 5.5, 80.75, 90.0);
 
         clips.push_clip_rect(&rect, &mut parent_generator);
-        clips.push_root_viewport((3, 7), &mut filter_generator);
+        clips.push_root_viewport(PaddingU16::new(3, 7, 0, 0), &mut filter_generator);
         assert_eq!(
             clips.get().unwrap().shape,
             ClipShape::AxisAlignedRect(Rect::new(13.25, 12.5, 83.75, 97.0))

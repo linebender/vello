@@ -28,7 +28,7 @@ use vello_common::paint::{Paint, PaintType, PremulColor, Tint};
 use vello_common::peniko::FontData;
 use vello_common::peniko::color::palette::css::BLACK;
 use vello_common::peniko::{BlendMode, Fill, GradientKind};
-use vello_common::record::{CommandRecorder, Drawable, LayerClip, LayerProps, PoppedLayer};
+use vello_common::record::{CommandRecorder, Drawable, LayerProps, PoppedLayer};
 use vello_common::render_state::RenderState;
 use vello_common::reset::ResetOptions;
 use vello_common::strip::Strip;
@@ -440,6 +440,22 @@ impl Scene {
         }
     }
 
+    /// Set the scissor rect in pixels, or remove it with `None`.
+    ///
+    /// The scissor rect clips everything that is drawn. Unlike a clip rect, filter layers see the
+    /// contents outside it that they need, and their output is clipped to it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any layers or clips are active.
+    pub fn set_scissor_rect(&mut self, rect: Option<Rect>) {
+        assert!(
+            !self.recorder.has_layers(),
+            "the scissor rect can only be set without active layers or clips"
+        );
+        self.viewport_state.set_scissor_rect(rect);
+    }
+
     /// Pop the most recently pushed clip path or clip rectangle from the clip stack.
     ///
     /// Note that unlike `push_clip_layer`, it is permissible to have pending
@@ -780,33 +796,19 @@ impl Scene {
                     Affine::translate((f64::from(shift_x), f64::from(shift_y)))
                 });
         self.root_transforms.push_root(relative_root_transform);
-        if let Some(filter_plan) = &filter_data {
-            self.viewport_state.push_root_viewport(filter_plan);
-        }
-
-        let clip_path = clip_path.map(|path| {
-            let mut strip_storage = self.strip_storage.borrow_mut();
-            let strip_start = strip_storage.strips.len();
-            self.viewport_state
-                .with_generator_and_clip(|strip_generator, existing_clip| {
-                    strip_generator.generate_filled_path(
-                        path,
-                        self.render_state.fill_rule,
-                        layer_transform,
-                        self.aliasing_threshold,
-                        &mut strip_storage,
-                        existing_clip.map(|clip| clip.path),
-                    );
-
-                    let strip_range = strip_start..strip_storage.strips.len();
-                    LayerClip {
-                        bbox: strip_bbox(&strip_storage.strips[strip_range.clone()])
-                            .unwrap_or(RectU16::ZERO),
-                        strip_range,
-                        thread_idx: 0,
-                    }
-                })
-        });
+        let clip_path = self.viewport_state.push_layer(
+            clip_path.map(|path| {
+                (
+                    path,
+                    self.render_state.fill_rule,
+                    layer_transform,
+                    self.aliasing_threshold,
+                )
+            }),
+            blend_mode,
+            filter_data.as_ref(),
+            &mut self.strip_storage.borrow_mut(),
+        );
 
         self.recorder.push_layer(
             LayerProps {

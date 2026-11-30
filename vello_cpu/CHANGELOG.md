@@ -14,6 +14,7 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
+- `RenderContext::set_scissor_rect`, which clips everything drawn like a clip rect, but lets filter layers see the contents outside it that they need, and clips their output to it. It can only be set without active layers or clips. (by [@LaurenzV][])
 - `RenderContext::reset_with`, which resets a render context to a new size and can free the memory it grew in the same step, configured by `ResetOptions`. (by [@LaurenzV][])
 - Linear filter chains. (by [@LaurenzV][])
 - `Resources::with_hint_cache_config` and a re-export of `HintCacheConfig`, which set how many glyph hinting instances the resources cache. (by [@grebmeg][])

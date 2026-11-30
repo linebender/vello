@@ -166,6 +166,7 @@ impl Worker {
                 }
                 RenderTaskType::PushLayer {
                     clip_path,
+                    scissor,
                     blend_mode,
                     opacity,
                     mask,
@@ -194,6 +195,19 @@ impl Worker {
                         .unwrap_or(RectU16::ZERO);
 
                         (Some(range), Some(bbox))
+                    } else if let Some(scissor) = scissor {
+                        let start = self.strip_storage.strips.len() as u32;
+                        self.strip_generator.generate_filled_rect_fast(
+                            &scissor,
+                            &mut self.strip_storage,
+                            None,
+                        );
+                        let end = self.strip_storage.strips.len() as u32;
+                        let bbox =
+                            strip_bbox(&self.strip_storage.strips[start as usize..end as usize])
+                                .unwrap_or(RectU16::ZERO);
+
+                        (Some(start..end), Some(bbox))
                     } else {
                         (None, None)
                     };

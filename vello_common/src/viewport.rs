@@ -5,12 +5,14 @@
 
 use crate::clip::{ClipRef, ClipState};
 use crate::filter::FilterData;
-use crate::geometry::SizeU16;
+use crate::geometry::{RectU16, SizeU16};
 use crate::kurbo::{Affine, BezPath, Rect};
-use crate::strip_generator::StripGenerator;
+use crate::record::LayerClip;
+use crate::strip_generator::{StripGenerator, StripStorage};
+use crate::util::strip_bbox;
 use alloc::vec::Vec;
 use fearless_simd::Level;
-use peniko::Fill;
+use peniko::{BlendMode, Fill};
 
 /// Viewport state storing information about clip state and active strip generators in
 /// currently active root viewports.
@@ -86,13 +88,69 @@ impl ViewportState {
             .push_clip_rect(rect, &mut self.strip_generator);
     }
 
+    /// See [`ClipState::set_scissor_rect`].
+    pub fn set_scissor_rect(&mut self, rect: Option<Rect>) {
+        self.clip_state
+            .set_scissor_rect(rect, &mut self.strip_generator);
+    }
+
+    /// Generate the clip of a layer that is about to be pushed, and push its root viewport if it
+    /// is a filter layer.
+    pub fn push_layer(
+        &mut self,
+        clip_path: Option<(&BezPath, Fill, Affine, Option<u8>)>,
+        blend_mode: BlendMode,
+        filter_data: Option<&FilterData>,
+        strip_storage: &mut StripStorage,
+    ) -> Option<LayerClip> {
+        let strip_start = strip_storage.strips.len();
+        let has_clip = match clip_path {
+            Some((path, fill_rule, transform, aliasing_threshold)) => {
+                self.strip_generator.generate_filled_path(
+                    path,
+                    fill_rule,
+                    transform,
+                    aliasing_threshold,
+                    strip_storage,
+                    self.clip_state.get().map(|clip| clip.path),
+                );
+                true
+            }
+            None if filter_data.is_some() || blend_mode.is_destructive() => {
+                match self.clip_state.active_scissor() {
+                    Some(scissor) => {
+                        self.strip_generator.generate_filled_rect_fast(
+                            &scissor,
+                            strip_storage,
+                            None,
+                        );
+                        true
+                    }
+                    None => false,
+                }
+            }
+            None => false,
+        };
+        if let Some(filter_data) = filter_data {
+            self.push_root_viewport(filter_data);
+        }
+        has_clip.then(|| {
+            let strip_range = strip_start..strip_storage.strips.len();
+            LayerClip {
+                bbox: strip_bbox(&strip_storage.strips[strip_range.clone()])
+                    .unwrap_or(RectU16::ZERO),
+                strip_range,
+                thread_idx: 0,
+            }
+        })
+    }
+
     /// Pop the last clip path.
     pub fn pop_clip(&mut self) {
         self.clip_state.pop_clip();
     }
 
-    /// Push a new root viewport.
-    pub fn push_root_viewport(&mut self, filter_data: &FilterData) {
+    fn push_root_viewport(&mut self, filter_data: &FilterData) {
         let viewport = filter_data.source_viewport(SizeU16::from_wh(
             self.strip_generator.width(),
             self.strip_generator.height(),
@@ -103,7 +161,7 @@ impl ViewportState {
         self.strip_generator_stack.push(parent_generator);
 
         self.clip_state
-            .push_root_viewport(filter_data.source_shift(), &mut self.strip_generator);
+            .push_root_viewport(filter_data.source_padding, &mut self.strip_generator);
     }
 
     /// Pop the last root viewport.

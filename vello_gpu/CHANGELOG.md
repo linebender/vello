@@ -14,6 +14,7 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
+- `Scene::set_scissor_rect`, which clips everything drawn like a clip rect, but lets filter layers see the contents outside it that they need, and clips their output to it. It can only be set without active layers or clips. (by [@LaurenzV][])
 - `Scene::reset_with`, which resets a scene to a new size and can free the memory it grew in the same step, configured by `ResetOptions`. (by [@LaurenzV][])
 - `TextureBindings::get`, `TextureBindings::contains` and `WebGlTextureBindings::contains` for checking which textures are bound. ([#2082][] by [@nicoburns][])
 - Linear filter chains. (by [@LaurenzV][])

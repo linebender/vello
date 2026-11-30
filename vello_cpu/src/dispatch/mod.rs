@@ -54,6 +54,7 @@ pub(crate) trait Dispatcher: Debug + Send {
     );
     fn push_clip_rect(&mut self, rect: &Rect);
     fn pop_clip(&mut self);
+    fn set_scissor_rect(&mut self, rect: Option<Rect>);
     fn push_layer(
         &mut self,
         clip_path: Option<&BezPath>,
