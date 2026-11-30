@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Changed
+
+- Non-isolated clips (`push_clip_path` and `push_clip_rect`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
+
 ## [0.5.0][] - 2026-12-07
 
 This release has an [MSRV][] of 1.89.
@@ -400,6 +404,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2091]: https://github.com/linebender/vello/pull/2091
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2105]: https://github.com/linebender/vello/pull/2105
+[#2113]: https://github.com/linebender/vello/pull/2113
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

@@ -1887,10 +1887,8 @@ fn filter_nested_with_outer_clip_path(ctx: &mut impl Renderer) {
 )]
 fn filter_with_clip_rects_outside_of_viewport(ctx: &mut impl Renderer) {
     // This test draws 100x100 rectangles at the border of each viewport side, but
-    // clips them to a smaller 10x60 (or 60x10) rectangle. The drop shadow is drawn with such
-    // an offset that it becomes visible in the viewport. This test checks that only the parts
-    // visible in the clip rectangle of the drop shadow cast the shadow, instead of the whole
-    // rectangle.
+    // clips them to a smaller 10x60 (or 60x10) rectangle outside the viewport. The drop
+    // shadow moves them into the viewport, but not into the clip, so nothing is visible.
 
     for (i, color) in [GREEN, BLUE, RED, YELLOW].into_iter().enumerate() {
         let horizontal = i % 2 == 0;

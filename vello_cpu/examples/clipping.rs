@@ -95,9 +95,9 @@ fn main() {
     // the same result. So what is their difference and when should you use
     // which one? The answer should become clearer when explaining how they
     // differ conceptually.
-    // When creating a clip path using `push_clip_path`, every subsequent drawing
-    // operation will conceptually be stencil-masked through the intersection
-    // of all currently active clip paths before being drawn onto the screen.
+    // When creating a clip path using `push_clip_path`, the intersection of all
+    // currently active clip paths constrains the area in which subsequent
+    // drawing operations and layers can change pixels.
     // On the other hand, doing `push_clip_layer` will actually push a whole
     // new isolated layer, and once you call
     // `pop_layer`, the layer _as a whole_ will be clipped to the bounds of the

@@ -8,11 +8,12 @@ use crate::fearless_simd::Level;
 use crate::flatten::{FlattenCtx, Line};
 use crate::geometry::RectU16;
 use crate::kurbo::{Affine, PathEl, Rect, Stroke};
-use crate::peniko::Fill;
+use crate::peniko::{BlendMode, Fill};
 use crate::strip::Strip;
 use crate::tile::Tiles;
 use crate::{flatten, rect, strip};
 use alloc::vec::Vec;
+use core::ops::Range;
 use peniko::kurbo::StrokeCtx;
 
 /// A storage for storing strip-related data.
@@ -199,6 +200,34 @@ impl StripGenerator {
                 );
             },
         );
+    }
+
+    /// Generate the clip of a layer, or `None` if the layer doesn't need one.
+    pub fn generate_layer_clip(
+        &mut self,
+        clip_path: Option<(impl IntoIterator<Item = PathEl>, Fill, Affine, Option<u8>)>,
+        blend_mode: BlendMode,
+        is_filter_layer: bool,
+        active_clip: Option<ClipRef<'_>>,
+        strip_storage: &mut StripStorage,
+    ) -> Option<Range<usize>> {
+        let strip_start = strip_storage.strips.len();
+        match clip_path {
+            Some((path, fill_rule, transform, aliasing_threshold)) => self.generate_filled_path(
+                path,
+                fill_rule,
+                transform,
+                aliasing_threshold,
+                strip_storage,
+                active_clip.map(|clip| clip.path),
+            ),
+            None if is_filter_layer || blend_mode.is_destructive() => {
+                let viewport = Rect::new(0.0, 0.0, f64::from(self.width), f64::from(self.height));
+                self.generate_filled_rect_fast(&viewport, strip_storage, Some(active_clip?));
+            }
+            None => return None,
+        }
+        Some(strip_start..strip_storage.strips.len())
     }
 
     /// Generate strips directly for a pixel-aligned rectangle.

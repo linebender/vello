@@ -5,12 +5,14 @@
 
 use crate::clip::{ClipRef, ClipState};
 use crate::filter::FilterData;
-use crate::geometry::SizeU16;
+use crate::geometry::{RectU16, SizeU16};
 use crate::kurbo::{Affine, BezPath, Rect};
-use crate::strip_generator::StripGenerator;
+use crate::record::{LayerClip, PoppedLayer};
+use crate::strip_generator::{StripGenerator, StripStorage};
+use crate::util::strip_bbox;
 use alloc::vec::Vec;
 use fearless_simd::Level;
-use peniko::Fill;
+use peniko::{BlendMode, Fill};
 
 /// Viewport state storing information about clip state and active strip generators in
 /// currently active root viewports.
@@ -63,6 +65,35 @@ impl ViewportState {
         f(&mut self.strip_generator, clip)
     }
 
+    /// Push a layer, returning its clip if it needs one.
+    pub fn push_layer(
+        &mut self,
+        clip_path: Option<(&BezPath, Fill, Affine, Option<u8>)>,
+        blend_mode: BlendMode,
+        filter_data: Option<&FilterData>,
+        strip_storage: &mut StripStorage,
+    ) -> Option<LayerClip> {
+        let layer_clip = self
+            .strip_generator
+            .generate_layer_clip(
+                clip_path,
+                blend_mode,
+                filter_data.is_some(),
+                self.clip_state.get(),
+                strip_storage,
+            )
+            .map(|strip_range| LayerClip {
+                bbox: strip_bbox(&strip_storage.strips[strip_range.clone()])
+                    .unwrap_or(RectU16::ZERO),
+                strip_range,
+                thread_idx: 0,
+            });
+        if let Some(filter_data) = filter_data {
+            self.push_root_viewport(filter_data);
+        }
+        layer_clip
+    }
+
     /// Push a new clip path.
     pub fn push_clip_path(
         &mut self,
@@ -91,8 +122,7 @@ impl ViewportState {
         self.clip_state.pop_clip();
     }
 
-    /// Push a new root viewport.
-    pub fn push_root_viewport(&mut self, filter_data: &FilterData) {
+    fn push_root_viewport(&mut self, filter_data: &FilterData) {
         let viewport = filter_data.source_viewport(SizeU16::from_wh(
             self.strip_generator.width(),
             self.strip_generator.height(),
@@ -103,11 +133,17 @@ impl ViewportState {
         self.strip_generator_stack.push(parent_generator);
 
         self.clip_state
-            .push_root_viewport(filter_data.source_shift(), &mut self.strip_generator);
+            .push_root_viewport(filter_data.source_padding, &mut self.strip_generator);
     }
 
-    /// Pop the last root viewport.
-    pub fn pop_root_viewport(&mut self) {
+    /// Pop the layer last pushed with [`Self::push_layer`].
+    pub fn pop_layer(&mut self, popped: PoppedLayer) {
+        if popped == PoppedLayer::Filter {
+            self.pop_root_viewport();
+        }
+    }
+
+    fn pop_root_viewport(&mut self) {
         self.strip_generator = self
             .strip_generator_stack
             .pop()
