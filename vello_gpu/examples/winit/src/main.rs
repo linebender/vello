@@ -332,7 +332,6 @@ impl ApplicationHandler for App<'_> {
 
                 let render_start = Instant::now();
 
-                self.scene.set_transform(self.transform);
                 let (_, resources, ..) = self.renderers[surface.dev_id].as_mut().unwrap();
                 self.scenes[self.current_scene].render(&mut self.scene, resources, self.transform);
 

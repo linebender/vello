@@ -29,8 +29,10 @@ pub(crate) fn render_atlas_images() -> Pixmap {
     render_with(width, height, |scene, resources, _| {
         super::draw_pixmap_images(scene);
         for (transform, glyphs) in super::bitmap_glyph_runs() {
-            scene.set_transform(transform);
-            super::fill_bitmap_glyphs(scene.glyph_run(resources, &font), glyphs);
+            super::fill_bitmap_glyphs(
+                scene.glyph_run(resources, &font, css::BLACK, transform),
+                glyphs,
+            );
         }
     })
 }

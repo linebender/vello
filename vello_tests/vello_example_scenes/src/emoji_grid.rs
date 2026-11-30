@@ -11,6 +11,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::raw::FileRef;
 use skrifa::raw::TableProvider;
 use skrifa::{GlyphId, MetadataProvider};
+use vello_common::color::palette::css::BLACK;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::{Blob, FontData};
 
@@ -141,10 +142,9 @@ impl ExampleScene for EmojiGridScene {
         resources: &mut T::Resources,
         root_transform: Affine,
     ) {
-        ctx.set_transform(root_transform);
         let (font_size, glyphs) = self.build_glyphs(f32::from(ctx.width()));
         let _ = ctx
-            .glyph_run(resources, &self.font)
+            .glyph_run(resources, &self.font, BLACK, root_transform)
             .font_size(font_size)
             .hint(false)
             .atlas_cache(self.glyph_caching_enabled)

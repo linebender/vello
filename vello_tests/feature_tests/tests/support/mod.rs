@@ -4,12 +4,19 @@
 use glifo::{Glyph, GlyphRunBackend, GlyphRunBuilder};
 use std::sync::Arc;
 use vello_common::kurbo::{Affine, Rect};
-use vello_common::paint::{Image, ImageSource};
+use vello_common::paint::{Image, ImageSource, Paint};
 use vello_common::peniko::{Blob, Extend, FontData, ImageQuality, ImageSampler};
 use vello_common::pixmap::Pixmap;
 use vello_common::probe::{self, ProbeFeature, ProbeRenderer};
 #[cfg(not(target_arch = "wasm32"))]
-use vello_common::{filter_effects::Filter, kurbo::BezPath, paint::PaintType, peniko::BlendMode};
+use vello_common::{
+    blurred_rounded_rect::BlurredRoundedRect,
+    filter_effects::Filter,
+    kurbo::BezPath,
+    peniko::{BlendMode, Fill},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use vello_cpu::Layer;
 
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 pub(crate) mod webgl;
@@ -58,24 +65,19 @@ pub(crate) fn draw_pixmap_images(renderer: &mut impl ProbeRenderer) {
         ),
     ];
 
-    renderer.set_transform(Affine::IDENTITY);
     for (x, quality, alpha, paint_transform) in draws {
-        renderer.set_paint(
-            Image {
-                image: ImageSource::Pixmap(Arc::clone(&pixmap)),
-                sampler: ImageSampler {
-                    x_extend: Extend::Pad,
-                    y_extend: Extend::Pad,
-                    quality,
-                    alpha,
-                },
-            }
-            .into(),
-        );
-        renderer.set_paint_transform(Affine::translate((x + 9.3, 21.6)) * paint_transform);
-        renderer.fill_rect(&Rect::new(x, 4.0, x + 40.0, 60.0));
+        let paint = Paint::new_image(Image {
+            image: ImageSource::Pixmap(Arc::clone(&pixmap)),
+            sampler: ImageSampler {
+                x_extend: Extend::Pad,
+                y_extend: Extend::Pad,
+                quality,
+                alpha,
+            },
+        })
+        .with_transform(Affine::translate((x + 9.3, 21.6)) * paint_transform);
+        renderer.fill_rect(&Rect::new(x, 4.0, x + 40.0, 60.0), &paint, Affine::IDENTITY);
     }
-    renderer.reset_paint_transform();
 }
 
 pub(crate) fn bitmap_glyph_font() -> FontData {
@@ -163,44 +165,32 @@ struct CpuProbeContext<'a>(&'a mut vello_cpu::RenderContext);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ProbeRenderer for CpuProbeContext<'_> {
-    fn set_transform(&mut self, transform: Affine) {
-        self.0.set_transform(transform);
+    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
+        self.0
+            .fill_path(path, Fill::NonZero, paint, transform, None);
     }
 
-    fn set_paint(&mut self, paint: PaintType) {
-        self.0.set_paint(paint);
+    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
+        self.0.fill_rect(rect, paint, transform, None);
     }
 
-    fn fill_path(&mut self, path: &BezPath) {
-        self.0.fill_path(path);
+    fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect) {
+        self.0
+            .fill_blurred_rounded_rect(shape, BlendMode::default(), Affine::IDENTITY, None);
     }
 
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.0.fill_rect(rect);
-    }
-
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        self.0.fill_blurred_rounded_rect(rect, radius, std_dev);
-    }
-
-    fn push_layer(&mut self, blend_mode: Option<BlendMode>, opacity: Option<f32>) {
-        self.0.push_layer(None, blend_mode, opacity, None, None);
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        self.0.push_filter_layer(filter);
+    fn push_layer(&mut self, blend_mode: BlendMode, opacity: f32, filter: Option<Filter>) {
+        let layer = Layer {
+            blend_mode,
+            opacity,
+            filter,
+            ..Layer::default()
+        };
+        self.0.push_layer(layer, Affine::IDENTITY);
     }
 
     fn pop_layer(&mut self) {
         self.0.pop_layer();
-    }
-
-    fn set_paint_transform(&mut self, paint_transform: Affine) {
-        self.0.set_paint_transform(paint_transform);
-    }
-
-    fn reset_paint_transform(&mut self) {
-        self.0.reset_paint_transform();
     }
 }
 
@@ -218,13 +208,17 @@ pub(crate) fn render_cpu(elements: &[ProbeFeature]) -> Pixmap {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn render_cpu_atlas_images() -> Pixmap {
+    use vello_common::color::palette::css;
+
     let (width, height) = ATLAS_IMAGES_CANVAS_SIZE;
     let font = bitmap_glyph_font();
     render_cpu_with(width, height, |ctx, resources| {
         draw_pixmap_images(&mut CpuProbeContext(ctx));
         for (transform, glyphs) in bitmap_glyph_runs() {
-            ctx.set_transform(transform);
-            fill_bitmap_glyphs(ctx.glyph_run(resources, &font), glyphs);
+            fill_bitmap_glyphs(
+                ctx.glyph_run(resources, &font, css::BLACK, transform, None),
+                glyphs,
+            );
         }
     })
 }
@@ -246,6 +240,7 @@ fn render_cpu_with(
         RenderSettings {
             level: Level::baseline(),
             num_threads: 0,
+            aliasing_threshold: None,
         },
     );
     let mut resources = Resources::new();

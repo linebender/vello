@@ -10,6 +10,7 @@ use crate::{ExampleScene, RenderingContext};
 use vello_common::color::palette::css;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Circle, Shape};
+use vello_common::peniko::Fill;
 
 /// Blur standard deviation matching element `#0` of `FilterElementsScene`.
 const STD_DEVIATION: f32 = 190.;
@@ -44,17 +45,14 @@ impl ExampleScene for FilterBlurCircleScene {
         let cy = vh / 2.0;
         let radius = vw.min(vh) * 0.3;
 
-        ctx.set_transform(root_transform);
         let filter = Filter::from_primitive(FilterPrimitive::gaussian_blur(
             STD_DEVIATION,
             EdgeMode::None,
         ));
-        ctx.push_filter_layer(filter);
+        ctx.push_filter_layer(filter, root_transform);
 
-        ctx.set_transform(root_transform);
-        ctx.set_paint(css::DEEP_SKY_BLUE);
         let circle = Circle::new((cx, cy), radius).to_path(0.1);
-        ctx.fill_path(&circle);
+        ctx.fill_path(&circle, Fill::NonZero, css::DEEP_SKY_BLUE, root_transform);
 
         ctx.pop_layer();
     }

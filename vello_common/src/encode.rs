@@ -3,12 +3,12 @@
 
 //! Paints for drawing shapes.
 
-use crate::blurred_rounded_rect::BlurredRoundedRectangle;
+use crate::blurred_rounded_rect::BlurredRoundedRect;
 use crate::color::palette::css::BLACK;
 use crate::color::{ColorSpaceTag, HueDirection, Srgb, gradient};
 use crate::kurbo::{Affine, Point, Vec2};
 use crate::math::{FloatExt, compute_erf7};
-use crate::paint::{Image, ImageSource, IndexedPaint, Paint, PremulColor, Tint, TintMode};
+use crate::paint::{Image, ImageSource, IndexedPaint, PaintHandle, PremulColor, Tint, TintMode};
 use crate::peniko::{ColorStop, ColorStops, Extend, Gradient, GradientKind, ImageQuality};
 use crate::util::f32_to_u8;
 use alloc::borrow::Cow;
@@ -63,7 +63,7 @@ pub trait EncodeExt: private::Sealed {
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
         tint: Option<Tint>,
-    ) -> Option<Paint>;
+    ) -> Option<PaintHandle>;
 }
 
 impl EncodeExt for Gradient {
@@ -73,7 +73,7 @@ impl EncodeExt for Gradient {
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
         _tint: Option<Tint>,
-    ) -> Option<Paint> {
+    ) -> Option<PaintHandle> {
         let inverse_transform = invert_paint_transform(transform)?;
 
         // Make sure that the gradient is valid and not degenerate.
@@ -234,14 +234,14 @@ impl EncodeExt for Gradient {
         let idx = paints.len();
         paints.push(encoded.into());
 
-        Some(Paint::Indexed(IndexedPaint::new(idx)))
+        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
     }
 }
 
 /// Returns a fallback paint in case the gradient is invalid.
 ///
 /// The paint will be either black or contain the color of the first stop of the gradient.
-fn validate(gradient: &Gradient) -> Result<(), Paint> {
+fn validate(gradient: &Gradient) -> Result<(), PaintHandle> {
     let black = Err(BLACK.into());
 
     // Gradients need at least two stops.
@@ -482,7 +482,7 @@ impl EncodeExt for Image {
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
         mut tint: Option<Tint>,
-    ) -> Option<Paint> {
+    ) -> Option<PaintHandle> {
         let idx = paints.len();
 
         let mut sampler = self.sampler;
@@ -531,7 +531,7 @@ impl EncodeExt for Image {
 
         paints.push(EncodedPaint::Image(encoded));
 
-        Some(Paint::Indexed(IndexedPaint::new(idx)))
+        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
     }
 }
 
@@ -557,7 +557,7 @@ impl EncodedPaint {
     }
 }
 
-impl Paint {
+impl PaintHandle {
     /// Returns whether this paint may produce non-opaque pixels.
     pub fn may_have_transparency(&self, encoded_paints: &[EncodedPaint]) -> bool {
         match self {
@@ -924,15 +924,14 @@ pub struct EncodedBlurredRoundedRectangle {
     pub y_advance: Vec2,
 }
 
-impl private::Sealed for BlurredRoundedRectangle {}
-
-impl EncodeExt for BlurredRoundedRectangle {
-    fn encode_into(
+impl BlurredRoundedRect {
+    /// Encode the rectangle into `paints`.
+    pub fn encode_into(
         &self,
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
-        _tint: Option<Tint>,
-    ) -> Option<Paint> {
+        invert: bool,
+    ) -> Option<PaintHandle> {
         let rect = {
             // Ensure rectangle has positive width/height.
             let mut rect = self.rect;
@@ -989,7 +988,7 @@ impl EncodeExt for BlurredRoundedRectangle {
             r1,
             std_dev_inv,
             min_edge,
-            invert: self.invert,
+            invert,
             color: PremulColor::from_alpha_color(self.color),
             w,
             h,
@@ -1001,7 +1000,7 @@ impl EncodeExt for BlurredRoundedRectangle {
         let idx = paints.len();
         paints.push(encoded.into());
 
-        Some(Paint::Indexed(IndexedPaint::new(idx)))
+        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
     }
 }
 
@@ -1227,7 +1226,7 @@ mod private {
 mod tests {
     use super::{EncodeExt, EncodedPaint, Gradient};
     use crate::TextureId;
-    use crate::blurred_rounded_rect::BlurredRoundedRectangle;
+    use crate::blurred_rounded_rect::BlurredRoundedRect;
     use crate::color::DynamicColor;
     use crate::color::palette::css::{BLACK, BLUE, GREEN};
     use crate::kurbo::{Affine, Point, Rect};
@@ -1596,14 +1595,13 @@ mod tests {
                 "invalid gradient with {transform:?}"
             );
             assert_eq!(
-                BlurredRoundedRectangle {
+                BlurredRoundedRect {
                     rect: Rect::new(0.0, 0.0, 10.0, 10.0),
-                    color: GREEN,
                     radius: 2.0,
                     std_dev: 1.0,
-                    invert: false,
+                    color: GREEN,
                 }
-                .encode_into(&mut paints, transform, None),
+                .encode_into(&mut paints, transform, false),
                 None,
                 "blurred rect with {transform:?}"
             );

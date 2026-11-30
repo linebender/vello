@@ -74,9 +74,8 @@
 //!
 //! Vello GPU remains under active development. Known limitations include:
 //!
-//! - The following features are not yet supported and will panic: Mask layers,
-//!   complex filter graphs as well as certain blend modes for non-isolated
-//!   blending.
+//! - Masks are not yet supported. Complex filter graphs as well as certain
+//!   blend modes for non-isolated blending are not yet supported and will panic.
 //! - Parts of the API and its documentation are still suboptimal, for example the
 //!   lifecycle and ownership of external resources through [`Resources`][].
 //! - Some exposed features remain experimental and are not recommended for use,
@@ -146,7 +145,7 @@ pub use render::{WebGlPendingProbe, WebGlProbeError, WebGlProbeOperation, WebGlP
 #[cfg(all(feature = "wgpu", feature = "probe"))]
 pub use render::{WgpuPendingProbe, WgpuProbeError, WgpuProbeStatus};
 pub use resources::Resources;
-pub use scene::{LayersConfig, MemorySettings, RenderSettings, Scene};
+pub use scene::{Layer, LayersConfig, MemorySettings, RenderSettings, Scene, SceneSettings};
 #[cfg(feature = "text")]
 pub use text::{GlyphRunBuilder, GpuGlyphRunBackend};
 pub use util::DimensionConstraints;

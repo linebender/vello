@@ -5,12 +5,13 @@
 
 use crate::TextureId;
 use crate::geometry::RectU16;
+use crate::kurbo::Affine;
 use crate::pixmap::{PixelMetadata, Pixmap};
 use alloc::sync::Arc;
 pub use peniko::Color;
 use peniko::{
-    Gradient,
-    color::{AlphaColor, PremulRgba8, Srgb},
+    BlendMode, Gradient,
+    color::{AlphaColor, ColorSpace, DynamicColor, OpaqueColor, PremulRgba8, Srgb},
 };
 
 /// A paint that needs to be resolved via its index.
@@ -41,14 +42,14 @@ impl IndexedPaint {
 ///    determined by the frontend. The intended way of using this is to store a vector
 ///    of paints and store its index inside `IndexedPaint`.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Paint {
+pub enum PaintHandle {
     /// A premultiplied RGBA8 color.
     Solid(PremulColor),
     /// A paint that needs to be resolved via an index.
     Indexed(IndexedPaint),
 }
 
-impl From<AlphaColor<Srgb>> for Paint {
+impl From<AlphaColor<Srgb>> for PaintHandle {
     fn from(value: AlphaColor<Srgb>) -> Self {
         Self::Solid(PremulColor::from_alpha_color(value))
     }
@@ -279,8 +280,134 @@ pub struct Tint {
     pub mode: TintMode,
 }
 
+/// An image brush with an optional tint.
+#[derive(Debug, Clone)]
+pub struct ImageBrush {
+    /// The image to paint with.
+    pub image: Image,
+    /// The tint to apply to the image.
+    pub tint: Option<Tint>,
+}
+
+impl From<Image> for ImageBrush {
+    fn from(image: Image) -> Self {
+        Self { image, tint: None }
+    }
+}
+
+impl From<ImageBrush> for Brush {
+    fn from(image: ImageBrush) -> Self {
+        Self::Image(image)
+    }
+}
+
 /// A kind of paint that can be used for filling and stroking shapes.
-pub type PaintType = peniko::Brush<Image, Gradient>;
+pub type Brush = peniko::Brush<ImageBrush, Gradient>;
+
+/// How to paint a filled or stroked shape.
+#[derive(Debug, Clone)]
+pub struct Paint {
+    /// The color, gradient or image to paint with.
+    pub brush: Brush,
+    /// The transform of the brush relative to the shape, applied before the transform of the shape.
+    pub transform: Affine,
+    /// The blend mode used to composite the shape.
+    pub blend_mode: BlendMode,
+}
+
+impl Paint {
+    /// Create a paint from a brush.
+    pub fn new(brush: impl Into<Brush>) -> Self {
+        Self {
+            brush: brush.into(),
+            transform: Affine::IDENTITY,
+            blend_mode: BlendMode::default(),
+        }
+    }
+
+    /// Create a solid color paint.
+    pub fn new_color(color: Color) -> Self {
+        Self::new(color)
+    }
+
+    /// Create a gradient paint.
+    pub fn new_gradient(gradient: Gradient) -> Self {
+        Self::new(gradient)
+    }
+
+    /// Create an image paint.
+    pub fn new_image(image: impl Into<ImageBrush>) -> Self {
+        Self::new(Brush::Image(image.into()))
+    }
+
+    /// Set the transform of the brush.
+    #[must_use]
+    pub fn with_transform(mut self, transform: Affine) -> Self {
+        self.transform = transform;
+        self
+    }
+
+    /// Set the blend mode.
+    #[must_use]
+    pub fn with_blend_mode(mut self, blend_mode: BlendMode) -> Self {
+        self.blend_mode = blend_mode;
+        self
+    }
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self::new_color(peniko::color::palette::css::BLACK)
+    }
+}
+
+impl<T: Clone + Into<Self>> From<&T> for Paint {
+    fn from(paint: &T) -> Self {
+        paint.clone().into()
+    }
+}
+
+impl<CS: ColorSpace> From<AlphaColor<CS>> for Paint {
+    fn from(color: AlphaColor<CS>) -> Self {
+        Self::new(color)
+    }
+}
+
+impl<CS: ColorSpace> From<OpaqueColor<CS>> for Paint {
+    fn from(color: OpaqueColor<CS>) -> Self {
+        Self::new(color)
+    }
+}
+
+impl From<DynamicColor> for Paint {
+    fn from(color: DynamicColor) -> Self {
+        Self::new(color)
+    }
+}
+
+impl From<Gradient> for Paint {
+    fn from(gradient: Gradient) -> Self {
+        Self::new_gradient(gradient)
+    }
+}
+
+impl From<Image> for Paint {
+    fn from(image: Image) -> Self {
+        Self::new_image(image)
+    }
+}
+
+impl From<ImageBrush> for Paint {
+    fn from(image: ImageBrush) -> Self {
+        Self::new_image(image)
+    }
+}
+
+impl From<Brush> for Paint {
+    fn from(brush: Brush) -> Self {
+        Self::new(brush)
+    }
+}
 
 #[cfg(test)]
 mod tests {

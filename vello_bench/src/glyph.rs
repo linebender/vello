@@ -8,6 +8,8 @@ use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamily, GlyphRun, Layout, LayoutContext,
     PositionedLayoutItem,
 };
+use vello_common::color::palette::css::BLACK;
+use vello_common::kurbo::Affine;
 use vello_common::pixmap::Pixmap;
 use vello_cpu::{Glyph, RenderContext, RenderSettings, Resources};
 
@@ -143,7 +145,13 @@ fn render_glyph_run(
     let run = glyph_run.run();
     renderer
         .ctx
-        .glyph_run(&mut renderer.resources, run.font())
+        .glyph_run(
+            &mut renderer.resources,
+            run.font(),
+            BLACK,
+            Affine::IDENTITY,
+            None,
+        )
         .font_size(run.font_size())
         .hint(hint)
         .atlas_cache(atlas_cache)

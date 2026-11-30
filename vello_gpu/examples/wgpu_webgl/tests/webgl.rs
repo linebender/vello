@@ -5,7 +5,11 @@
 #![cfg(target_arch = "wasm32")]
 
 mod wasm {
-    use vello_common::peniko::{color::palette, kurbo::BezPath};
+    use vello_common::peniko::{
+        Fill,
+        color::palette,
+        kurbo::{Affine, BezPath},
+    };
     use vello_gpu::Scene;
     use wasm_bindgen_test::*;
     use wgpu_webgl::render_scene;
@@ -25,8 +29,7 @@ mod wasm {
         path.line_to((50.0, 20.0));
         path.line_to((70.0, 40.0));
         path.close_path();
-        scene.set_paint(palette::css::BLUE);
-        scene.fill_path(&path);
+        scene.fill_path(&path, Fill::NonZero, palette::css::BLUE, Affine::IDENTITY);
 
         render_scene(scene, 100, 100).await;
     }

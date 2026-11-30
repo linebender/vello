@@ -4,6 +4,8 @@
 //! Image rendering example scene.
 use std::f64::consts::PI;
 use std::io::Cursor;
+use vello_common::paint::Paint;
+use vello_common::peniko::Fill;
 
 use vello_common::kurbo::{BezPath, Point, Shape, Vec2};
 use vello_common::peniko::{ImageAlphaType, ImageFormat, ImageSampler};
@@ -45,57 +47,50 @@ impl ExampleScene for ImageScene {
         let splash_flower_id = self.img_sources[0].clone();
         let cowboy_id = self.img_sources[1].clone();
 
-        ctx.set_transform(
-            root_transform
-                * Affine::translate((200.0, 50.0))
-                * Affine::rotate(PI / 4.0)
-                * Affine::scale(0.5),
+        let transform = root_transform
+            * Affine::translate((200.0, 50.0))
+            * Affine::rotate(PI / 4.0)
+            * Affine::scale(0.5);
+        let paint = Paint::from(Image {
+            image: splash_flower_id.clone(),
+            sampler: ImageSampler {
+                x_extend: Extend::Pad,
+                y_extend: Extend::Pad,
+                quality: ImageQuality::Low,
+                alpha: 1.0,
+            },
+        })
+        .with_transform(Affine::translate((0.0, 0.0)));
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+
+        let transform = root_transform
+            * Affine::translate((500.0, 50.0))
+            * Affine::skew(0.5, 0.5)
+            * Affine::scale(0.5);
+        let paint = Image {
+            image: splash_flower_id.clone(),
+            sampler: ImageSampler {
+                x_extend: Extend::Pad,
+                y_extend: Extend::Pad,
+                quality: ImageQuality::Low,
+                alpha: 1.0,
+            },
+        };
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+
+        ctx.fill_path(
+            &heart_shape(),
+            Fill::NonZero,
+            &paint,
+            root_transform * Affine::translate((0.0, 500.0)),
         );
-        ctx.set_paint_transform(Affine::translate((0.0, 0.0)));
-        ctx.set_paint(Image {
-            image: splash_flower_id.clone(),
-            sampler: ImageSampler {
-                x_extend: Extend::Pad,
-                y_extend: Extend::Pad,
-                quality: ImageQuality::Low,
-                alpha: 1.0,
-            },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0));
 
-        ctx.set_transform(
-            root_transform
-                * Affine::translate((500.0, 50.0))
-                * Affine::skew(0.5, 0.5)
-                * Affine::scale(0.5),
+        let transform = root_transform * Affine::translate((400.0, 480.0));
+        ctx.push_clip_layer(
+            &circular_star(Point::new(300.0, 220.0), 5, 100.0, 150.0).to_path(0.1),
+            transform,
         );
-        ctx.set_paint(Image {
-            image: splash_flower_id.clone(),
-            sampler: ImageSampler {
-                x_extend: Extend::Pad,
-                y_extend: Extend::Pad,
-                quality: ImageQuality::Low,
-                alpha: 1.0,
-            },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0));
-
-        ctx.set_transform(root_transform * Affine::translate((0.0, 500.0)));
-        ctx.set_paint(Image {
-            image: splash_flower_id.clone(),
-            sampler: ImageSampler {
-                x_extend: Extend::Pad,
-                y_extend: Extend::Pad,
-                quality: ImageQuality::Low,
-                alpha: 1.0,
-            },
-        });
-        ctx.fill_path(&heart_shape());
-
-        ctx.set_transform(root_transform * Affine::translate((400.0, 480.0)));
-        ctx.push_clip_layer(&circular_star(Point::new(300.0, 220.0), 5, 100.0, 150.0).to_path(0.1));
-        ctx.set_paint_transform(Affine::IDENTITY);
-        ctx.set_paint(Image {
+        let paint = Image {
             image: splash_flower_id.clone(),
             sampler: ImageSampler {
                 x_extend: Extend::Repeat,
@@ -103,13 +98,12 @@ impl ExampleScene for ImageScene {
                 quality: ImageQuality::Low,
                 alpha: 1.0,
             },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0));
+        };
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
         ctx.pop_layer();
 
-        ctx.set_transform(root_transform * Affine::translate((1000.0, 50.0)));
-        ctx.set_paint_transform(Affine::scale(0.25));
-        ctx.set_paint(Image {
+        let transform = root_transform * Affine::translate((1000.0, 50.0));
+        let paint = Paint::from(Image {
             image: splash_flower_id.clone(),
             sampler: ImageSampler {
                 x_extend: Extend::Repeat,
@@ -117,12 +111,12 @@ impl ExampleScene for ImageScene {
                 quality: ImageQuality::Low,
                 alpha: 1.0,
             },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0));
+        })
+        .with_transform(Affine::scale(0.25));
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
 
-        ctx.set_transform(root_transform * Affine::translate((1000.0, 600.0)));
-        ctx.set_paint_transform(Affine::scale(0.25));
-        ctx.set_paint(Image {
+        let transform = root_transform * Affine::translate((1000.0, 600.0));
+        let paint = Paint::from(Image {
             image: splash_flower_id.clone(),
             sampler: ImageSampler {
                 x_extend: Extend::Reflect,
@@ -130,12 +124,12 @@ impl ExampleScene for ImageScene {
                 quality: ImageQuality::Low,
                 alpha: 1.0,
             },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0));
+        })
+        .with_transform(Affine::scale(0.25));
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
 
-        ctx.set_transform(root_transform * Affine::translate((1000.0, 1200.0)));
-        ctx.set_paint_transform(Affine::scale(0.25));
-        ctx.set_paint(Image {
+        let transform = root_transform * Affine::translate((1000.0, 1200.0));
+        let paint = Paint::from(Image {
             image: splash_flower_id.clone(),
             sampler: ImageSampler {
                 x_extend: Extend::Pad,
@@ -143,12 +137,12 @@ impl ExampleScene for ImageScene {
                 quality: ImageQuality::Low,
                 alpha: 1.0,
             },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0));
+        })
+        .with_transform(Affine::scale(0.25));
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
 
-        ctx.set_transform(root_transform * Affine::translate((100.0, 1000.0)));
-        ctx.set_paint_transform(Affine::IDENTITY);
-        ctx.set_paint(Image {
+        let transform = root_transform * Affine::translate((100.0, 1000.0));
+        let paint = Image {
             image: cowboy_id,
             sampler: ImageSampler {
                 x_extend: Extend::Repeat,
@@ -156,17 +150,14 @@ impl ExampleScene for ImageScene {
                 quality: ImageQuality::High,
                 alpha: 1.0,
             },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 800.0, 160.0));
+        };
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 800.0, 160.0), &paint, transform);
 
-        ctx.set_transform(
-            root_transform
-                * Affine::translate((200.0, 1200.0))
-                * Affine::rotate(PI / 4.0)
-                * Affine::scale(0.5),
-        );
-        ctx.set_paint_transform(Affine::scale(0.25));
-        ctx.set_paint(Image {
+        let transform = root_transform
+            * Affine::translate((200.0, 1200.0))
+            * Affine::rotate(PI / 4.0)
+            * Affine::scale(0.5);
+        let paint = Paint::from(Image {
             image: splash_flower_id.clone(),
             sampler: ImageSampler {
                 x_extend: Extend::Repeat,
@@ -174,8 +165,9 @@ impl ExampleScene for ImageScene {
                 quality: ImageQuality::Low,
                 alpha: 1.0,
             },
-        });
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0));
+        })
+        .with_transform(Affine::scale(0.25));
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
     }
 }
 

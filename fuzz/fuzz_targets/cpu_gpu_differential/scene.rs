@@ -13,7 +13,7 @@ use arbitrary::{Arbitrary, Unstructured};
 use std::f64::consts::TAU;
 use vello_common::color::{AlphaColor, ColorSpaceTag, DynamicColor, Srgb};
 use vello_common::kurbo::{Affine, BezPath, Cap, Dashes, Join, Point, Rect, Shape, Stroke};
-use vello_common::paint::{Image, PaintType};
+use vello_common::paint::{Brush, Image};
 use vello_common::peniko::{
     BlendMode, ColorStop, ColorStops, Compose, Extend, Fill, Gradient, GradientKind, ImageQuality,
     ImageSampler, LinearGradientPosition, Mix, RadialGradientPosition, SweepGradientPosition,
@@ -122,7 +122,7 @@ impl NestingStack {
     }
 }
 
-/// `push_clip_rect` / `push_clip_path`, which use the transform and fill rule current at the call.
+/// A clip shape with its fill rule and transform.
 #[derive(Arbitrary, Debug)]
 pub(crate) struct ClipCommand {
     pub(crate) shape: FuzzShape,
@@ -260,11 +260,11 @@ pub(crate) enum FuzzPaint {
 }
 
 impl FuzzPaint {
-    pub(crate) fn to_paint(&self, images: &ImageTable) -> PaintType {
+    pub(crate) fn to_paint(&self, images: &ImageTable) -> Brush {
         match self {
             Self::Solid(color) => color.to_color().into(),
             Self::Gradient(gradient) => gradient.to_gradient().into(),
-            Self::Image(image) => image.to_image(images).into(),
+            Self::Image(image) => Brush::Image(image.to_image(images).into()),
         }
     }
 
@@ -541,7 +541,7 @@ impl FuzzColorStop {
 
 #[derive(Arbitrary, Debug)]
 pub(crate) enum LayerKind {
-    Clip(FuzzShape),
+    Clip(ClipCommand),
     Opacity(u8),
     Blend(FuzzMix),
 }

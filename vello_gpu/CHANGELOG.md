@@ -21,6 +21,11 @@ This release has an [MSRV][] of 1.89.
 
 - Non-isolated clips (`push_clip_path` and `push_clip_rect`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
 - Breaking change: `pop_clip` panics for a clip pushed outside the current layer, and `pop_layer` panics while clips pushed inside the layer are still active. ([#2113][] by [@LaurenzV][])
+- Breaking change: `Scene` no longer keeps drawing state. The drawing methods take the paint and transform as arguments, layers are pushed with `push_layer` and a `Layer`, and the state setters and getters, `set_filter_effect`, the `push_*_layer` shortcuts and `save_current_state`, `take_current_state` and `restore_state` have been removed. Unsupported paints and destructive blend modes now panic when drawing instead of when set. ([#2121][] by [@LaurenzV][])
+- Breaking change: `Scene` no longer implements `glifo::DrawSink` and `glifo::GlyphRenderer`. Use `Scene::glyph_run` to draw glyphs. ([#2121][] by [@LaurenzV][])
+- Breaking change: `Scene::new_with` takes `SceneSettings`, which also disables anti-aliasing for the whole scene with `aliasing_threshold` instead of `set_aliasing_threshold`, so the threshold is kept across resets. ([#2121][] by [@LaurenzV][])
+- Breaking change: `Scene::fill_blurred_rounded_rect` and `Scene::fill_blurred_rounded_rect_in` take a `BlurredRoundedRect`, which holds the color, and a blend mode. No paint transform is applied to them. ([#2121][] by [@LaurenzV][])
+- Breaking change: Strokes are passed to `stroke_path` and `stroke_rect`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. ([#2121][] by [@LaurenzV][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -517,6 +522,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2108]: https://github.com/linebender/vello/pull/2108
 [#2113]: https://github.com/linebender/vello/pull/2113
+[#2121]: https://github.com/linebender/vello/pull/2121
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

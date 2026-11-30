@@ -3,11 +3,9 @@
 
 //! Applying clip paths using Vello CPU.
 
-use vello_cpu::Pixmap;
-use vello_cpu::RenderContext;
-use vello_cpu::Resources;
 use vello_cpu::color::palette::css::{BLUE, RED, WHITE};
-use vello_cpu::kurbo::{Circle, Rect, Shape};
+use vello_cpu::kurbo::{Affine, Circle, Rect, Shape};
+use vello_cpu::{Layer, Pixmap, RenderContext, Resources};
 
 fn main() {
     // Clip-paths are a fundamental operation in 2D rendering and allow you
@@ -22,13 +20,13 @@ fn main() {
     // an ellipse.
     let clip_1 = Circle::new((75.0, 75.0), 50.0).to_path(0.1);
     let clip_2 = Circle::new((125.0, 75.0), 50.0).to_path(0.1);
+    let viewport = Rect::new(0.0, 0.0, 200.0, 200.0);
 
     // Method 1: Non-isolated clipping using the `push_clip_path` and
     // `pop_clip` methods:
     {
         // Let's first create a white background.
-        ctx.set_paint(WHITE);
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 200.0, 200.0));
+        ctx.fill_rect(&viewport, WHITE, Affine::IDENTITY, None);
 
         // As mentioned, clip paths contain the area that will be affected by
         // our drawing operations. By default, drawing operations will be
@@ -36,23 +34,21 @@ fn main() {
 
         // After this first `push_clip_path`, all drawing operations will be
         // constrained to the area of the first circle.
-        ctx.push_clip_path(&clip_1.to_path(0.1));
+        ctx.push_clip_path(&clip_1, Affine::IDENTITY);
         // Clip paths can be nested/stacked to arbitrary depths. By
         // nesting clip paths, the drawing area will be further reduced to
         // the _intersection_ of all clip paths that are currently in-place.
         // Thus, after this second `push_clip_path` call, only the pixels
         // that lie in the intersection of both circles will be painted.
-        ctx.push_clip_path(&clip_2.to_path(0.1));
-        ctx.set_paint(RED);
+        ctx.push_clip_path(&clip_2, Affine::IDENTITY);
         // Even though the rectangle covers the whole viewport, only the parts
         // that lie in the intersection of both circles will be painted.
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 200.0, 200.0));
+        ctx.fill_rect(&viewport, RED, Affine::IDENTITY, None);
         // By popping a clip path, the top clip-path on the element (in this case
         // `clip_2`) will be removed. Thus, only `clip_1` remains in-place.
         ctx.pop_clip();
-        ctx.set_paint(BLUE.with_alpha(0.2));
         // This rectangle will only be constrained by the area of `clip_1`.
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 200.0, 200.0));
+        ctx.fill_rect(&viewport, BLUE.with_alpha(0.2), Affine::IDENTITY, None);
 
         // This is optional. You don't strictly have to pop all clip paths
         // currently in-place before rasterizing to the pixmap.
@@ -63,24 +59,20 @@ fn main() {
         save_pixmap(&ctx, "example_clipping1");
     }
 
-    // Method 2: Isolated clipping using the `push_clip_layer` and `pop_layer`
-    // methods:
+    // Method 2: Isolated clipping using layers with a clip and the `pop_layer`
+    // method:
     {
         // Overall, this method works exactly the same as the previous
         // one, just that the method calls are different. Instead of
-        // `push_clip_path`, we have `push_clip_layer`, and instead of
-        // `pop_clip`, we have `pop_clip_layer`.
+        // `push_clip_path`, we push a layer with a clip, and instead of
+        // `pop_clip`, we have `pop_layer`.
+        ctx.fill_rect(&viewport, WHITE, Affine::IDENTITY, None);
 
-        ctx.set_paint(WHITE);
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 200.0, 200.0));
-
-        ctx.push_clip_layer(&clip_1.to_path(0.1));
-        ctx.push_clip_layer(&clip_2.to_path(0.1));
-        ctx.set_paint(RED);
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 200.0, 200.0));
+        ctx.push_layer(Layer::default().with_clip(&clip_1), Affine::IDENTITY);
+        ctx.push_layer(Layer::default().with_clip(&clip_2), Affine::IDENTITY);
+        ctx.fill_rect(&viewport, RED, Affine::IDENTITY, None);
         ctx.pop_layer();
-        ctx.set_paint(BLUE.with_alpha(0.2));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 200.0, 200.0));
+        ctx.fill_rect(&viewport, BLUE.with_alpha(0.2), Affine::IDENTITY, None);
 
         // Unlike the first method, THIS PART IS NOT OPTIONAL! Before
         // rasterizing, you need to make sure that all previously pushed layers
@@ -98,7 +90,7 @@ fn main() {
     // When creating a clip path using `push_clip_path`, the intersection of all
     // currently active clip paths constrains the area in which subsequent
     // drawing operations and layers can change pixels.
-    // On the other hand, doing `push_clip_layer` will actually push a whole
+    // On the other hand, pushing a layer with a clip will actually push a whole
     // new isolated layer, and once you call
     // `pop_layer`, the layer _as a whole_ will be clipped to the bounds of the
     // paths and composited back into the previous layer.

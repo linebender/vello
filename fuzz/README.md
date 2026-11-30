@@ -21,7 +21,7 @@ The scene model covers:
   luma-alpha images from 2x2 to 16x16) with per-axis extend modes and a sampler alpha. Sampling
   quality is `Low` (nearest) unless `--image-quality=all` is passed, because `Medium` and `High`
   are known to differ between the backends and would drown other findings.
-- A paint transform (`set_paint_transform`) for gradient and image paints.
+- A paint transform (`Paint::transform`) for gradient and image paints.
 - Clip layers, opacity layers, and supported `SrcOver` blend modes.
 - Non-isolated clip paths (`push_clip_rect`/`push_clip_path`), interleaved with layers in nested
   order.
@@ -103,8 +103,8 @@ cargo +nightly fuzz run cpu_gpu_differential fuzz/artifacts/cpu_gpu_differential
 ```
 
 This writes `<artifact>.rs` beside the input. The file is a complete `vello_test` function that
-replays the scene through the same `Renderer` calls the fuzz target used (`set_transform`,
-`set_paint`, `fill_path`, `push_clip_layer`, ...), with the fuzz target's tolerances encoded in the
+replays the scene through the same `Renderer` calls the fuzz target used (`fill_path`,
+`stroke_path`, `push_clip_layer`, ...), with the fuzz target's tolerances encoded in the
 attribute. Image paints load their asset with the suite's `load_image!` macro. Like the tolerances,
 the sampling quality depends on the target flags, so pass the same `--image-quality` when decoding
 an artifact found with it.

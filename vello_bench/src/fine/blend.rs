@@ -5,7 +5,7 @@ use crate::fine::{BENCH_WIDTH, fill_single};
 use criterion::{Bencher, Criterion};
 use vello_common::color::palette::css::ROYAL_BLUE;
 use vello_common::fearless_simd::Simd;
-use vello_common::paint::{Paint, PremulColor};
+use vello_common::paint::{PaintHandle, PremulColor};
 use vello_common::peniko::{BlendMode, Compose, Mix};
 use vello_cpu::fine::{Fine, FineKernel};
 use vello_dev_macros::vello_bench;
@@ -197,7 +197,7 @@ fn base<S: Simd, T: FineKernel<S>>(
     fine: &mut Fine<S, T>,
     blend_mode: BlendMode,
 ) {
-    let paint = Paint::Solid(PremulColor::from_alpha_color(ROYAL_BLUE));
+    let paint = PaintHandle::Solid(PremulColor::from_alpha_color(ROYAL_BLUE));
     let width = BENCH_WIDTH;
 
     fill_single(&paint, &[], width, b, blend_mode, fine);

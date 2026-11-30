@@ -12,10 +12,21 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Added
+
+- `Paint`, `ImageBrush`, `Clip` and `BlurredRoundedRect`, which describe drawing operations for the stateless scene APIs. A `Paint` can be created from a reference to anything that converts into one, such as `&Gradient`. ([#2121][] by [@LaurenzV][])
+
 ### Changed
 
 - `Pixmap::from_parts` no longer panics when the capacity of `data` is not a multiple of 4. ([#2133][] by [@LaurenzV][])
 - Breaking change: `ClipState::push_root_viewport` takes the source padding of the filter layer instead of its source shift, and replaces the active clip with its bounds expanded by that padding. `ViewportState::push_root_viewport` and `ViewportState::pop_root_viewport` are replaced by `ViewportState::push_layer`, which also generates the layer's clip, and `ViewportState::pop_layer`. `ClipState::pop_root_viewport` no longer takes a strip generator. ([#2113][] by [@LaurenzV][])
+- Breaking change: `paint::Paint` has been renamed to `PaintHandle`. ([#2121][] by [@LaurenzV][])
+- Breaking change: `paint::PaintType` has been renamed to `Brush`. ([#2121][] by [@LaurenzV][])
+- Breaking change: `Brush::Image` holds an `ImageBrush`, which carries the tint of the image. ([#2121][] by [@LaurenzV][])
+- Breaking change: `BlurredRoundedRectangle` has been replaced by `BlurredRoundedRect`, whose `encode_into` takes whether to invert the coverage. ([#2121][] by [@LaurenzV][])
+- Breaking change: The `transforms` and `render_state` modules have been removed. `ViewportState::root_transform` returns the shift that filter layers apply to their contents. ([#2121][] by [@LaurenzV][])
+- Breaking change: `StripGenerator::new` and `ViewportState::new` take the aliasing threshold, which the methods for generating strips and pushing clips no longer take. ([#2121][] by [@LaurenzV][])
+- Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. Its drawing methods take the paint and transform as arguments. ([#2121][] by [@LaurenzV][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -441,6 +452,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2104]: https://github.com/linebender/vello/pull/2104
 [#2107]: https://github.com/linebender/vello/pull/2107
 [#2113]: https://github.com/linebender/vello/pull/2113
+[#2121]: https://github.com/linebender/vello/pull/2121
 [#2133]: https://github.com/linebender/vello/pull/2133
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD

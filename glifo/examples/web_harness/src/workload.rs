@@ -128,10 +128,15 @@ pub(crate) struct Run {
 
 /// Receives the drawing commands of a frame. Implemented by each renderer backend.
 pub(crate) trait TextSink {
-    fn set_transform(&mut self, transform: Affine);
-    fn set_color(&mut self, color: AlphaColor<Srgb>);
-    fn fill_rect(&mut self, rect: &Rect);
-    fn fill_glyphs(&mut self, fonts: &Fonts, run: &Run, hint: bool, atlas_cache: bool);
+    fn fill_rect(&mut self, rect: &Rect, color: AlphaColor<Srgb>, transform: Affine);
+    fn fill_glyphs(
+        &mut self,
+        fonts: &Fonts,
+        run: &Run,
+        transform: Affine,
+        hint: bool,
+        atlas_cache: bool,
+    );
 }
 
 pub(crate) struct Workload {
@@ -193,14 +198,11 @@ impl Workload {
         let Some(params) = self.prepared else {
             return 0;
         };
-        sink.set_transform(Affine::IDENTITY);
-        sink.set_color(BACKGROUND);
-        sink.fill_rect(&Rect::new(
-            0.0,
-            0.0,
-            f64::from(params.width),
-            f64::from(params.height),
-        ));
+        sink.fill_rect(
+            &Rect::new(0.0, 0.0, f64::from(params.width), f64::from(params.height)),
+            BACKGROUND,
+            Affine::IDENTITY,
+        );
 
         let scene = match self.kind {
             Kind::Scroll => {
@@ -235,9 +237,7 @@ impl Workload {
                     continue;
                 }
             }
-            sink.set_transform(run_transform);
-            sink.set_color(run.color);
-            sink.fill_glyphs(fonts, run, hint, atlas_cache);
+            sink.fill_glyphs(fonts, run, run_transform, hint, atlas_cache);
             glyphs += run.glyphs.len();
         }
         glyphs
