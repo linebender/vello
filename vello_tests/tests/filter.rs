@@ -2243,3 +2243,79 @@ fn filter_chain_transformed(ctx: &mut impl Renderer) {
     ctx.fill_rect(&Rect::new(-16.0, -12.0, 16.0, 12.0));
     ctx.pop_layer();
 }
+
+#[vello_test(skip_multithreaded, gpu_tolerance = 1)]
+fn filter_in_clip_rect_drop_shadow_of_outside_source(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(40.0, 40.0, 80.0, 80.0));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::DropShadow {
+        dx: 40.0,
+        dy: 40.0,
+        std_deviation: 2.0,
+        color: ROYAL_BLUE,
+        edge_mode: EdgeMode::None,
+    }));
+    ctx.set_paint(TOMATO);
+    ctx.fill_rect(&Rect::new(5.0, 5.0, 25.0, 25.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded, gpu_tolerance = 2)]
+fn filter_layer_with_clip_path_in_clip_rect(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(0.0, 0.0, 60.0, 100.0));
+    ctx.push_layer(
+        Some(&Circle::new((50.0, 50.0), 35.0).to_path(0.1)),
+        None,
+        None,
+        None,
+        Some(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+            3.0,
+            EdgeMode::None,
+        ))),
+    );
+    ctx.set_paint(REBECCA_PURPLE);
+    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_in_fractional_clip_rect(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(10.5, 10.5, 50.5, 50.5));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::Offset {
+        dx: 8.0,
+        dy: 8.0,
+    }));
+    ctx.set_paint(REBECCA_PURPLE);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_in_clip_rect_partly_outside_viewport(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(-50.0, 20.0, 50.0, 80.0));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::Offset {
+        dx: 32.0,
+        dy: 0.0,
+    }));
+    ctx.set_paint(TOMATO);
+    ctx.fill_rect(&Rect::new(-40.0, 30.0, 10.0, 70.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded, gpu_tolerance = 2)]
+fn filter_transformed_in_clip_path(ctx: &mut impl Renderer) {
+    ctx.push_clip_path(&Circle::new((50.0, 50.0), 35.0).to_path(0.1));
+    ctx.set_transform(Affine::scale(1.5));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+        2.0,
+        EdgeMode::None,
+    )));
+    ctx.set_paint(REBECCA_PURPLE);
+    ctx.fill_rect(&Rect::new(10.0, 10.0, 50.0, 50.0));
+    ctx.pop_layer();
+    ctx.set_transform(Affine::IDENTITY);
+    ctx.pop_clip();
+}
