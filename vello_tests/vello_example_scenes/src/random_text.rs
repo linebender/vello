@@ -145,11 +145,11 @@ impl ExampleScene for RandomTextScene {
         resources: &mut T::Resources,
         root_transform: Affine,
     ) {
-        ctx.set_transform(root_transform);
         for segment in &self.segments {
             render_segment(
                 ctx,
                 resources,
+                root_transform,
                 &segment.layout,
                 segment.x,
                 segment.y,
@@ -260,6 +260,7 @@ fn random_color(rng: &mut Lcg) -> AlphaColor<Srgb> {
 fn render_segment<T: RenderingContext>(
     ctx: &mut T,
     resources: &mut T::Resources,
+    transform: Affine,
     layout: &Layout<ColorBrush>,
     offset_x: f32,
     offset_y: f32,
@@ -272,6 +273,7 @@ fn render_segment<T: RenderingContext>(
                 render_glyph_run(
                     ctx,
                     resources,
+                    transform,
                     &glyph_run,
                     offset_x,
                     offset_y,
@@ -286,6 +288,7 @@ fn render_segment<T: RenderingContext>(
 fn render_glyph_run<T: RenderingContext>(
     ctx: &mut T,
     resources: &mut T::Resources,
+    transform: Affine,
     glyph_run: &GlyphRun<'_, ColorBrush>,
     offset_x: f32,
     offset_y: f32,
@@ -308,9 +311,8 @@ fn render_glyph_run<T: RenderingContext>(
 
     let run = glyph_run.run();
     let style = glyph_run.style();
-    ctx.set_paint(style.brush.color);
     let _ = ctx
-        .glyph_run(resources, run.font())
+        .glyph_run(resources, run.font(), style.brush.color, transform)
         .font_size(run.font_size())
         .hint(hinting_enabled)
         .atlas_cache(glyph_caching_enabled)

@@ -8,7 +8,7 @@ use crate::{ExampleScene, RenderingContext};
 use std::fmt::{Debug, Formatter, Result};
 use vello_common::color::palette::css::WHITE;
 use vello_common::kurbo::{Affine, Rect, Vec2};
-use vello_common::paint::{Image, ImageSource};
+use vello_common::paint::{Image, ImageSource, Paint};
 use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
 
 const BATCH_SIZE: usize = 50;
@@ -88,9 +88,8 @@ impl ExampleScene for MultiImageScene {
             let w = (IMG_W * p.scale).round();
             let h = (IMG_H * p.scale).round();
 
-            ctx.set_transform(snapped_root * Affine::translate((x, y)));
-            ctx.set_paint_transform(Affine::scale(p.scale));
-            ctx.set_paint(Image {
+            let transform = snapped_root * Affine::translate((x, y));
+            let paint = Paint::from(Image {
                 image: self.img_source.clone(),
                 sampler: ImageSampler {
                     x_extend: Extend::Pad,
@@ -98,13 +97,12 @@ impl ExampleScene for MultiImageScene {
                     quality: ImageQuality::Medium,
                     alpha: 1.0,
                 },
-            });
-            ctx.fill_rect(&Rect::new(0.0, 0.0, w, h));
+            })
+            .with_transform(Affine::scale(p.scale));
+            ctx.fill_rect(&Rect::new(0.0, 0.0, w, h), &paint, transform);
         }
 
-        ctx.set_transform(Affine::IDENTITY);
-        ctx.set_paint(WHITE);
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 1.0, 1.0));
+        ctx.fill_rect(&Rect::new(0.0, 0.0, 1.0, 1.0), WHITE, Affine::IDENTITY);
     }
 
     fn handle_key(&mut self, key: &str) -> bool {

@@ -184,22 +184,27 @@ struct CpuSink<'a> {
 }
 
 impl TextSink for CpuSink<'_> {
-    fn set_transform(&mut self, transform: Affine) {
-        self.ctx.set_transform(transform);
+    fn fill_rect(&mut self, rect: &Rect, color: AlphaColor<Srgb>, transform: Affine) {
+        self.ctx.fill_rect(rect, color, transform, None);
     }
 
-    fn set_color(&mut self, color: AlphaColor<Srgb>) {
-        self.ctx.set_paint(color);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.ctx.fill_rect(rect);
-    }
-
-    fn fill_glyphs(&mut self, fonts: &Fonts, run: &Run, hint: bool, atlas_cache: bool) {
+    fn fill_glyphs(
+        &mut self,
+        fonts: &Fonts,
+        run: &Run,
+        transform: Affine,
+        hint: bool,
+        atlas_cache: bool,
+    ) {
         let _ = self
             .ctx
-            .glyph_run(self.resources, &fonts.face(run.face).data)
+            .glyph_run(
+                self.resources,
+                &fonts.face(run.face).data,
+                run.color,
+                transform,
+                None,
+            )
             .font_size(run.size)
             .hint(hint)
             .atlas_cache(atlas_cache)
@@ -348,22 +353,26 @@ struct GpuSink<'a> {
 }
 
 impl TextSink for GpuSink<'_> {
-    fn set_transform(&mut self, transform: Affine) {
-        self.scene.set_transform(transform);
+    fn fill_rect(&mut self, rect: &Rect, color: AlphaColor<Srgb>, transform: Affine) {
+        self.scene.fill_rect(rect, color, transform);
     }
 
-    fn set_color(&mut self, color: AlphaColor<Srgb>) {
-        self.scene.set_paint(color);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.scene.fill_rect(rect);
-    }
-
-    fn fill_glyphs(&mut self, fonts: &Fonts, run: &Run, hint: bool, atlas_cache: bool) {
+    fn fill_glyphs(
+        &mut self,
+        fonts: &Fonts,
+        run: &Run,
+        transform: Affine,
+        hint: bool,
+        atlas_cache: bool,
+    ) {
         let _ = self
             .scene
-            .glyph_run(self.resources, &fonts.face(run.face).data)
+            .glyph_run(
+                self.resources,
+                &fonts.face(run.face).data,
+                run.color,
+                transform,
+            )
             .font_size(run.size)
             .hint(hint)
             .atlas_cache(atlas_cache)

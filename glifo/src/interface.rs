@@ -3,31 +3,24 @@
 
 //! Traits for rendering glyphs and replaying them.
 
-use crate::atlas::{AtlasPaint, AtlasSlot};
-use crate::color::{AlphaColor, Srgb};
-use crate::kurbo::{Affine, BezPath, Rect, Shape};
+use crate::atlas::AtlasSlot;
+use crate::kurbo::{Affine, BezPath, Rect, Shape, Stroke};
 use crate::peniko::BlendMode;
-use vello_common::paint::{Image, ImageSource, PaintType, Tint};
+use vello_common::paint::{ImageSource, Paint};
 
 // TODO: This trait is only temporary and will hopefully be replaced once we have a better
 // unifying imaging API.
 /// A sink for low-level glyph drawing commands.
 pub trait DrawSink {
-    /// Set the current transform.
-    fn set_transform(&mut self, t: Affine);
-    /// Set the current paint.
-    fn set_paint(&mut self, paint: AtlasPaint);
-    /// Set the paint transform.
-    fn set_paint_transform(&mut self, t: Affine);
-    /// Fill a path with the current paint and transform.
-    fn fill_path(&mut self, path: &BezPath);
-    /// Fill a rectangle with the current paint and transform.
-    fn fill_rect(&mut self, rect: &Rect);
+    /// Fill a path.
+    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine);
+    /// Fill a rectangle.
+    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine);
     // TODO: `push/pop_clip_layer` are only needed temporarily for Vello renderers so the impact of
     // destructive blend modes can be limited to a smaller area. Once the limitation is lifted,
     // we can remove this method and just use `push_clip_path` and `push_blend_layer`.
     /// Push a clip layer defined by a path.
-    fn push_clip_layer(&mut self, clip: &BezPath);
+    fn push_clip_layer(&mut self, clip: &BezPath, transform: Affine);
     /// Push a clip path.
     ///
     /// This method _can_ be implemented in terms of `push_clip_layer` without losing correctness.
@@ -36,12 +29,12 @@ pub trait DrawSink {
     ///
     /// When providing a custom implementation of this method, the `pop_clip_path` method also
     /// needs to be overridden correspondingly.
-    fn push_clip_path(&mut self, clip: &BezPath) {
-        self.push_clip_layer(clip);
+    fn push_clip_path(&mut self, clip: &BezPath, transform: Affine) {
+        self.push_clip_layer(clip, transform);
     }
     /// Push a rectangular clip path.
-    fn push_clip_rect(&mut self, clip: &Rect) {
-        self.push_clip_path(&clip.to_path(0.1));
+    fn push_clip_rect(&mut self, clip: &Rect, transform: Affine) {
+        self.push_clip_path(&clip.to_path(0.1), transform);
     }
     /// Push a blend/compositing layer.
     fn push_blend_layer(&mut self, blend_mode: BlendMode);
@@ -59,32 +52,10 @@ pub trait DrawSink {
     fn height(&self) -> u16;
 }
 
-/// A stateful renderer that can draw sequences of cached and uncached glyphs.
+/// A renderer that can draw sequences of cached and uncached glyphs.
 pub trait GlyphRenderer: DrawSink {
-    /// The type of state used by the renderer.
-    type SavedState;
-
-    /// Save the current state.
-    fn save_state(&mut self) -> Self::SavedState;
-
-    /// Restore the current state.
-    fn restore_state(&mut self, state: Self::SavedState);
-
-    /// Stroke a path with the current paint and stroke settings.
-    fn stroke_path(&mut self, path: &BezPath);
-
-    /// Set the current paint to an image.
-    fn set_paint_image(&mut self, image: Image);
-
-    /// Set the tint for subsequent image draws.
-    fn set_tint(&mut self, tint: Option<Tint>);
-
-    /// Get the context color from the renderer's current paint, used for resolving the
-    /// context-dependent colors of COLR glyphs.
-    fn get_context_color(&self) -> AlphaColor<Srgb>;
-
-    /// Get the currently active paint.
-    fn current_paint(&self) -> &PaintType;
+    /// Stroke a path.
+    fn stroke_path(&mut self, path: &BezPath, stroke: &Stroke, paint: &Paint, transform: Affine);
 
     // Hopefully we can get rid of those below in the future.
 

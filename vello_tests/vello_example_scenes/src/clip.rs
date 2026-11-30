@@ -76,11 +76,8 @@ impl Default for ClipScene {
     }
 }
 
-fn draw_clipping_outline(ctx: &mut impl RenderingContext, path: &BezPath) {
-    let stroke = Stroke::new(1.0);
-    ctx.set_paint(DARK_BLUE);
-    ctx.set_stroke(stroke);
-    ctx.stroke_path(path);
+fn draw_clipping_outline(ctx: &mut impl RenderingContext, path: &BezPath, transform: Affine) {
+    ctx.stroke_path(path, &Stroke::new(1.0), DARK_BLUE, transform);
 }
 
 /// Draws a deeply nested clip of circles.
@@ -113,8 +110,6 @@ pub fn render(
     const BASE_X: f64 = 50.0;
     const BASE_Y: f64 = 50.0;
 
-    ctx.set_transform(root_transform);
-
     // Draw multiple circles in a checkerboard pattern
     for circle_idx in 0..num_circles {
         // Calculate checkerboard position
@@ -138,15 +133,14 @@ pub fn render(
         for _ in 0..outer_count {
             for color in COLORS.iter() {
                 let clip_circle = Circle::new(center, radius).to_path(0.1);
-                draw_clipping_outline(ctx, &clip_circle);
+                draw_clipping_outline(ctx, &clip_circle, root_transform);
                 if use_clip_path {
-                    ctx.push_clip_path(&clip_circle);
+                    ctx.push_clip_path(&clip_circle, root_transform);
                 } else {
-                    ctx.push_clip_layer(&clip_circle);
+                    ctx.push_clip_layer(&clip_circle, root_transform);
                 }
 
-                ctx.set_paint(*color);
-                ctx.fill_rect(&cover_rect);
+                ctx.fill_rect(&cover_rect, *color, root_transform);
 
                 radius -= RADIUS_DECREMENT;
             }

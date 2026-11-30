@@ -8,7 +8,7 @@ use crate::peniko::BlendMode;
 use crate::span::TileAlignedSpan;
 use core::num::NonZeroU32;
 use vello_common::mask::Mask;
-use vello_common::paint::Paint;
+use vello_common::paint::PaintHandle;
 
 // TODO: If we wanted to, we could likely reduce the memory footprint from 16 bytes to 8 bytes
 // by using 4 bits from a span (since tile size is 4, for `x` and `width` we can always store
@@ -113,7 +113,7 @@ impl AlphaIdx {
 #[doc(hidden)]
 #[derive(Debug, Clone)]
 pub struct PaintFillAttrs {
-    pub paint: Paint,
+    pub paint: PaintHandle,
     pub blend_mode: BlendMode,
     pub mask: Option<Mask>,
     pub draw_id: u32,

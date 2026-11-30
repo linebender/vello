@@ -32,7 +32,7 @@ Demuxer (AVAssetReader, compressed CMSampleBuffers)
   -> MetalImporter (CVMetalTextureCache, one wgpu::Texture per plane)
   -> VideoFrame { external_texture, pts_ns, color_space, ... }
   -> VideoFileSource (reorders to display order, paces by timestamp)
-  -> Scene::set_paint (ImageSource::external_texture) + TextureBindings::insert_wgpu_external_texture
+  -> Scene::fill_rect (ImageSource::external_texture) + TextureBindings::insert_wgpu_external_texture
 ```
 
 Each frame's `wgpu::ExternalTexture` is created from two plane views — a

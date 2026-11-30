@@ -5,6 +5,7 @@
 
 use std::fmt;
 use vello_common::kurbo::{Affine, Stroke};
+use vello_common::peniko::Fill;
 use vello_common::pico_svg::{Item, PicoSvg};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -71,22 +72,17 @@ impl SvgScene {
 }
 
 fn render_svg(ctx: &mut impl RenderingContext, items: &[Item], transform: Affine) {
-    ctx.set_transform(transform);
     for item in items {
         match item {
             Item::Fill(fill_item) => {
-                ctx.set_paint(fill_item.color);
-                ctx.fill_path(&fill_item.path);
+                ctx.fill_path(&fill_item.path, Fill::NonZero, fill_item.color, transform);
             }
             Item::Stroke(stroke_item) => {
                 let style = Stroke::new(stroke_item.width);
-                ctx.set_stroke(style);
-                ctx.set_paint(stroke_item.color);
-                ctx.stroke_path(&stroke_item.path);
+                ctx.stroke_path(&stroke_item.path, &style, stroke_item.color, transform);
             }
             Item::Group(group_item) => {
                 render_svg(ctx, &group_item.children, transform * group_item.affine);
-                ctx.set_transform(transform);
             }
         }
     }

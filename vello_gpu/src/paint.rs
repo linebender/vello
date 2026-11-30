@@ -9,7 +9,7 @@ use vello_common::TextureId;
 use vello_common::encode::{EncodedKind, EncodedPaint};
 use vello_common::image_cache::ImageCache;
 use vello_common::multi_atlas::AtlasId;
-use vello_common::paint::{ImageSource, Paint, TextureRegion, Tint, TintMode};
+use vello_common::paint::{ImageSource, PaintHandle, TextureRegion, Tint, TintMode};
 use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
 
 const COLOR_SOURCE_PAYLOAD: u32 = 0;
@@ -145,7 +145,7 @@ enum PaintPayload {
 /// Resolves recorded paints to their encoded GPU offsets.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PaintResolver<'a> {
-    /// Encoded non-solid paints indexed by [`Paint`].
+    /// Encoded non-solid paints indexed by [`PaintHandle`].
     encoded: &'a [EncodedPaint],
     /// GPU data offset corresponding to each encoded paint.
     gpu_offsets: &'a [u32],
@@ -182,16 +182,16 @@ impl<'a> PaintResolver<'a> {
     }
 
     #[inline]
-    pub(crate) fn pack(self, paint: &Paint) -> PackedPaint {
+    pub(crate) fn pack(self, paint: &PaintHandle) -> PackedPaint {
         match paint {
-            Paint::Solid(color) => PackedPaint {
+            PaintHandle::Solid(color) => PackedPaint {
                 payload: PaintPayload::Solid(color.as_premul_rgba8().to_u32()),
                 paint: (COLOR_SOURCE_PAYLOAD << COLOR_SOURCE_SHIFT)
                     | (PAINT_TYPE_SOLID << PAINT_TYPE_SHIFT),
                 texture_source: None,
                 opaque: color.is_opaque(),
             },
-            Paint::Indexed(indexed_paint) => {
+            PaintHandle::Indexed(indexed_paint) => {
                 let paint_id = indexed_paint.index();
                 let gpu_offset = self.gpu_offsets[paint_id];
                 let encoded_paint = &self.encoded[paint_id];

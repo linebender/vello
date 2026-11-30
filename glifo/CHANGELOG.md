@@ -16,6 +16,11 @@ This release has an [MSRV][] of 1.89.
 
 - `HintCacheConfig`, which sets how many hinting instances a `HintCache` keeps. Set it with `HintCache::with_config` or `GlyphPrepCache::with_hint_cache_config`, and read it with `HintCache::config` or `GlyphPrepCache::hint_cache_config`. The default stays at 16; raise it when a frame draws more combinations of font, size, and variation setting, or every hinted run rebuilds its hinting data. (by [@grebmeg][])
 
+### Changed
+
+- Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. (by [@LaurenzV][])
+- Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. Their methods take the paint and transform as arguments, `GlyphRunBuilder::new` takes the `Paint` of the run, `AtlasPaint` has been removed, and `AtlasCommand` records the paint and transform of each command. (by [@LaurenzV][])
+
 ### Removed
 
 - Breaking change: `GlyphCaches`, which nothing could use outside Glifo. Renderers keep a `GlyphPrepCache` and a `GlyphAtlas` themselves. (by [@grebmeg][])

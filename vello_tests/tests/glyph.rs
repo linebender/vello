@@ -4,6 +4,7 @@
 //! Tests for glyph rendering.
 
 use crate::renderer::Renderer;
+use crate::util::default_stroke;
 #[cfg(target_os = "macos")]
 use crate::util::layout_glyphs_apple_color_emoji;
 use crate::util::{
@@ -17,7 +18,7 @@ use std::sync::Arc;
 use vello_common::color::Srgb;
 use vello_common::color::palette::css::{BLACK, BLUE, GREEN, REBECCA_PURPLE, WHITE};
 use vello_common::kurbo::{Affine, Diagonal2, Point, Rect, Stroke};
-use vello_common::paint::{Image, PaintType, PremulColor};
+use vello_common::paint::{Brush, Image, Paint, PremulColor};
 use vello_common::peniko::{
     Blob, Color, Extend, FontData, Gradient, ImageQuality, ImageSampler, LinearGradientPosition,
 };
@@ -29,7 +30,7 @@ fn render_transform_composition_rows(
     enable_caching: bool,
     hint: bool,
     reverse_x_shift: f64,
-    paint: impl Into<PaintType>,
+    paint: impl Into<Paint>,
     layout: impl Fn(f32) -> (FontData, Vec<Glyph>),
 ) {
     let rows = [
@@ -90,13 +91,13 @@ fn render_transform_composition_rows(
         ),
     ];
 
-    ctx.set_paint(paint);
+    let paint: Paint = paint.into();
 
     let mut y = 28.35;
     for (run_scale_transform, font_size, glyph_transform) in rows {
         let (font, glyphs) = layout(font_size);
-        ctx.set_transform(Affine::translate((16.0, y)) * run_scale_transform);
-        ctx.glyph_run(&font)
+        let transform = Affine::translate((16.0, y)) * run_scale_transform;
+        ctx.glyph_run(&font, &paint, transform)
             .font_size(font_size)
             .atlas_cache(enable_caching)
             .glyph_transform(glyph_transform)
@@ -112,9 +113,8 @@ fn glyphs_filled(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(true)
@@ -127,9 +127,8 @@ fn glyphs_filled_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false)
@@ -144,10 +143,9 @@ fn glyphs_invalid_id_does_not_stop_run(ctx: &mut impl Renderer) {
     let invalid_index = glyphs.len() / 2;
     glyphs[invalid_index].id = u32::MAX;
 
-    ctx.set_transform(Affine::translate((0.0, f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
+    let transform = Affine::translate((0.0, f64::from(font_size)));
     let result = ctx
-        .glyph_run(&font)
+        .glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(false)
         .hint(false)
@@ -179,9 +177,8 @@ fn glyphs_emboldened(ctx: &mut impl Renderer) {
     let font_size: f32 = 44_f32;
     let (font, glyphs) = layout_glyphs_roboto("this is regular and emboldened text", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .hint(true)
         .fill_glyphs(glyphs.into_iter())
@@ -189,8 +186,8 @@ fn glyphs_emboldened(ctx: &mut impl Renderer) {
 
     let (font, glyphs) = layout_glyphs_roboto("this is regular and emboldened text", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size) + 58.0)));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size) + 58.0));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .font_embolden(FontEmbolden::new(Diagonal2::new(1.0, 1.0)))
         .hint(true)
@@ -210,9 +207,8 @@ fn glyphs_emboldened_unhinted(ctx: &mut impl Renderer) {
     let font_size: f32 = 44_f32;
     let (font, glyphs) = layout_glyphs_roboto("this is regular and emboldened text", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .hint(false)
         .fill_glyphs(glyphs.into_iter())
@@ -220,8 +216,8 @@ fn glyphs_emboldened_unhinted(ctx: &mut impl Renderer) {
 
     let (font, glyphs) = layout_glyphs_roboto("this is regular and emboldened text", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size) + 58.0)));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size) + 58.0));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .font_embolden(FontEmbolden::new(Diagonal2::new(1.0, 1.0)))
         .hint(false)
@@ -234,13 +230,12 @@ fn glyphs_stroked(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(true)
-        .stroke_glyphs(glyphs.into_iter())
+        .stroke_glyphs(&default_stroke(), glyphs.into_iter())
         .unwrap();
 }
 
@@ -249,13 +244,12 @@ fn glyphs_stroked_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false)
-        .stroke_glyphs(glyphs.into_iter())
+        .stroke_glyphs(&default_stroke(), glyphs.into_iter())
         .unwrap();
 }
 
@@ -264,17 +258,16 @@ fn glyphs_stroked_scaled_up(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 5_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))).then_scale(10.0));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.set_stroke(Stroke {
+    let transform = Affine::translate((0., f64::from(font_size))).then_scale(10.0);
+    let stroke = Stroke {
         width: 0.3,
         ..Stroke::default()
-    });
-    ctx.glyph_run(&font)
+    };
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false)
-        .stroke_glyphs(glyphs.into_iter())
+        .stroke_glyphs(&stroke, glyphs.into_iter())
         .unwrap();
 }
 
@@ -283,16 +276,15 @@ fn glyphs_large_stroke_width(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.set_stroke(Stroke {
+    let transform = Affine::translate((0., f64::from(font_size)));
+    let stroke = Stroke {
         width: 3.0,
         ..Stroke::default()
-    });
-    ctx.glyph_run(&font)
+    };
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
-        .stroke_glyphs(glyphs.into_iter())
+        .stroke_glyphs(&stroke, glyphs.into_iter())
         .unwrap();
 }
 
@@ -347,9 +339,8 @@ fn glyphs_skewed(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::skew(-20_f64.to_radians().tan(), 0.))
@@ -363,9 +354,8 @@ fn glyphs_skewed_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::skew(-20_f64.to_radians().tan(), 0.))
@@ -382,9 +372,8 @@ fn glyphs_skewed_long(ctx: &mut impl Renderer, enable_caching: bool) {
         font_size,
     );
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE);
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::skew(-10_f64.to_radians().tan(), 0.))
@@ -401,9 +390,8 @@ fn glyphs_skewed_long_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
         font_size,
     );
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE);
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::skew(-10_f64.to_radians().tan(), 0.))
@@ -417,12 +405,9 @@ fn glyphs_skewed_unskewed(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello,\nworld!", font_size);
 
-    ctx.set_transform(
-        Affine::translate((0., f64::from(font_size)))
-            * Affine::skew(-20_f64.to_radians().tan(), 0.),
-    );
-    ctx.set_paint(REBECCA_PURPLE);
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)))
+        * Affine::skew(-20_f64.to_radians().tan(), 0.);
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::skew(20_f64.to_radians().tan(), 0.))
@@ -436,12 +421,9 @@ fn glyphs_skewed_unskewed_unhinted(ctx: &mut impl Renderer, enable_caching: bool
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello,\nworld!", font_size);
 
-    ctx.set_transform(
-        Affine::translate((0., f64::from(font_size)))
-            * Affine::skew(-20_f64.to_radians().tan(), 0.),
-    );
-    ctx.set_paint(REBECCA_PURPLE);
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)))
+        * Affine::skew(-20_f64.to_radians().tan(), 0.);
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::skew(20_f64.to_radians().tan(), 0.))
@@ -455,9 +437,8 @@ fn glyphs_scaled(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 25_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello,\nworld!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))).then_scale(2.0));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size))).then_scale(2.0);
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(true)
@@ -470,9 +451,8 @@ fn glyphs_scaled_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 25_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello,\nworld!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))).then_scale(2.0));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size))).then_scale(2.0);
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false)
@@ -485,9 +465,8 @@ fn glyphs_glyph_transform(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 25_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello,\nworld!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))).then_scale(2.0));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size))).then_scale(2.0);
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::translate((10., 10.)))
@@ -501,9 +480,8 @@ fn glyphs_glyph_transform_unhinted(ctx: &mut impl Renderer, enable_caching: bool
     let font_size: f32 = 25_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello,\nworld!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))).then_scale(2.0));
-    ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size))).then_scale(2.0);
+    ctx.glyph_run(&font, REBECCA_PURPLE.with_alpha(0.5), transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .glyph_transform(Affine::translate((10., 10.)))
@@ -534,8 +512,8 @@ fn glyphs_with_transformed_paint_inner(
         .last()
         .map_or(0.0, |glyph| f64::from(glyph.x) + f64::from(font_size) * 0.6);
     let centered_x = ((SCENE_WIDTH - text_width) / 2.0) as f32;
-    let paint = match glyph_paint {
-        GlyphPaint::Gradient => PaintType::from(Gradient {
+    let brush = match glyph_paint {
+        GlyphPaint::Gradient => Brush::from(Gradient {
             kind: LinearGradientPosition {
                 start: Point::new(0.0, 0.0),
                 end: Point::new(GRADIENT_WIDTH, 0.0),
@@ -561,25 +539,27 @@ fn glyphs_with_transformed_paint_inner(
                 1,
                 PixelMetadata::default(),
             )));
-            PaintType::from(Image {
-                image,
-                sampler: ImageSampler {
-                    x_extend: Extend::Pad,
-                    y_extend: Extend::Pad,
-                    // TODO: There seems to be a mismatch when using `Medium` here between GPU and CPU,
-                    // so let's use `Low` for now.
-                    quality: ImageQuality::Low,
-                    alpha: 1.0,
-                },
-            })
+            Brush::Image(
+                Image {
+                    image,
+                    sampler: ImageSampler {
+                        x_extend: Extend::Pad,
+                        y_extend: Extend::Pad,
+                        // TODO: There seems to be a mismatch when using `Medium` here between GPU and CPU,
+                        // so let's use `Low` for now.
+                        quality: ImageQuality::Low,
+                        alpha: 1.0,
+                    },
+                }
+                .into(),
+            )
         }
     };
 
-    ctx.set_paint(paint);
-    ctx.set_stroke(Stroke {
+    let stroke = Stroke {
         width: 1.5,
         ..Stroke::default()
-    });
+    };
 
     let mut baseline_y = 42.0;
     // 1) Visible gradient starts at green since we only translate the
@@ -621,17 +601,16 @@ fn glyphs_with_transformed_paint_inner(
             y: glyph.y,
         });
 
-        ctx.set_transform(transform);
-        ctx.set_paint_transform(paint_transform);
+        let paint = Paint::new(brush.clone()).with_transform(paint_transform);
         let builder = ctx
-            .glyph_run(&font)
+            .glyph_run(&font, paint, transform)
             .font_size(font_size)
             .atlas_cache(enable_caching)
             .hint(false);
 
         match mode {
             DrawMode::Fill => builder.fill_glyphs(row_glyphs),
-            DrawMode::Stroke => builder.stroke_glyphs(row_glyphs),
+            DrawMode::Stroke => builder.stroke_glyphs(&stroke, row_glyphs),
         }
         .unwrap();
 
@@ -733,9 +712,8 @@ fn glyphs_small(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 10_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE);
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(true)
@@ -748,9 +726,8 @@ fn glyphs_small_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 10_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.set_paint(REBECCA_PURPLE);
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false)
@@ -763,8 +740,8 @@ fn glyphs_bitmap_noto(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, BLACK, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .fill_glyphs(glyphs.into_iter())
@@ -785,20 +762,20 @@ fn render_roboto_with_mode(
     transform: Affine,
     mode: DrawMode,
 ) {
-    ctx.set_transform(transform);
-    ctx.set_paint(REBECCA_PURPLE);
-    ctx.set_stroke(Stroke {
+    let stroke = Stroke {
         width: 3.0,
         ..Stroke::default()
-    });
-    let builder = ctx.glyph_run(font).font_size(font_size);
+    };
+    let builder = ctx
+        .glyph_run(font, REBECCA_PURPLE, transform)
+        .font_size(font_size);
 
     match mode {
         DrawMode::Fill => {
             builder.fill_glyphs(glyphs).unwrap();
         }
         DrawMode::Stroke => {
-            builder.stroke_glyphs(glyphs).unwrap();
+            builder.stroke_glyphs(&stroke, glyphs).unwrap();
         }
     }
 }
@@ -847,7 +824,7 @@ fn glyphs_colr_noto_overflow_centered(ctx: &mut impl Renderer, enable_caching: b
         y: 125.0,
     };
 
-    ctx.glyph_run(&font)
+    ctx.glyph_run(&font, BLACK, Affine::IDENTITY)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false)
@@ -965,8 +942,8 @@ fn glyphs_colr_twemoji_edge_aliasing(ctx: &mut impl Renderer, enable_caching: bo
     let font_size: f32 = 12_f32;
     let (font, glyphs) = layout_glyphs_twemoji_colr("✅👀🎉🤠", font_size);
 
-    ctx.set_transform(Affine::translate((0., 13.)));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., 13.));
+    ctx.glyph_run(&font, BLACK, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false)
@@ -979,10 +956,10 @@ fn glyphs_bitmap_noto_stroked(ctx: &mut impl Renderer) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, BLACK, transform)
         .font_size(font_size)
-        .stroke_glyphs(glyphs.into_iter())
+        .stroke_glyphs(&default_stroke(), glyphs.into_iter())
         .unwrap();
 }
 
@@ -992,8 +969,8 @@ fn glyphs_bitmap_apple(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_apple_color_emoji("✅👀🎉🤠", font_size);
 
-    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
-    ctx.glyph_run(&font)
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, BLACK, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .fill_glyphs(glyphs.into_iter())
@@ -1021,16 +998,23 @@ fn glyphs_bitmap_sbix_cff(ctx: &mut impl Renderer, enable_caching: bool) {
 fn draw_sbix_grid(ctx: &mut impl Renderer, enable_caching: bool, font_data: &'static [u8]) {
     let font = FontData::new(Blob::new(Arc::new(font_data)), 0);
 
-    ctx.set_paint(WHITE);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 288.0, 240.0));
-    ctx.set_paint(Color::from_rgb8(219, 226, 237));
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 288.0, 240.0), WHITE, Affine::IDENTITY);
+    let grid_color = Color::from_rgb8(219, 226, 237);
     for column in 0..=6 {
         let x = (f64::from(column) * 48.0).min(287.0);
-        ctx.fill_rect(&Rect::new(x, 0.0, x + 1.0, 240.0));
+        ctx.fill_rect(
+            &Rect::new(x, 0.0, x + 1.0, 240.0),
+            grid_color,
+            Affine::IDENTITY,
+        );
     }
     for row in 0..=5 {
         let y = (f64::from(row) * 48.0).min(239.0);
-        ctx.fill_rect(&Rect::new(0.0, y, 288.0, y + 1.0));
+        ctx.fill_rect(
+            &Rect::new(0.0, y, 288.0, y + 1.0),
+            grid_color,
+            Affine::IDENTITY,
+        );
     }
 
     let glyphs = (0..28).map(|i| Glyph {
@@ -1038,9 +1022,8 @@ fn draw_sbix_grid(ctx: &mut impl Renderer, enable_caching: bool, font_data: &'st
         x: (i % 6) as f32 * 48.0 - 34.0,
         y: (i / 6) as f32 * 48.0 + 106.0,
     });
-    ctx.set_paint(BLACK);
     let _ = ctx
-        .glyph_run(&font)
+        .glyph_run(&font, BLACK, Affine::IDENTITY)
         .font_size(64.0)
         .hint(false)
         .atlas_cache(enable_caching)
@@ -1059,8 +1042,6 @@ fn glyphs_colr_test_glyphs(ctx: &mut impl Renderer, enable_caching: bool) {
     let cols = 10.0;
 
     let width = (font_size * cols) as u16;
-
-    ctx.set_paint(BLACK);
 
     let mut cur_x = 0.0;
     let mut cur_y = font_size;
@@ -1081,8 +1062,8 @@ fn glyphs_colr_test_glyphs(ctx: &mut impl Renderer, enable_caching: bool) {
 
         let glyph_iter = iter::once(Glyph { id, x: 0.0, y: 0.0 });
 
-        ctx.set_transform(Affine::translate((cur_x, cur_y)));
-        ctx.glyph_run(&font)
+        let transform = Affine::translate((cur_x, cur_y));
+        ctx.glyph_run(&font, BLACK, transform)
             .font_size(font_size as f32)
             .atlas_cache(enable_caching)
             .fill_glyphs(glyph_iter)
@@ -1097,8 +1078,6 @@ fn glyphs_colr_test_glyphs(ctx: &mut impl Renderer, enable_caching: bool) {
         cur_x = 0.0;
         cur_y += font_size;
 
-        ctx.set_paint(color);
-
         for g in 148..=153 {
             let glyph_iter = iter::once(Glyph {
                 id: g,
@@ -1106,8 +1085,8 @@ fn glyphs_colr_test_glyphs(ctx: &mut impl Renderer, enable_caching: bool) {
                 y: 0.0,
             });
 
-            ctx.set_transform(Affine::translate((cur_x, cur_y)));
-            ctx.glyph_run(&font)
+            let transform = Affine::translate((cur_x, cur_y));
+            ctx.glyph_run(&font, color, transform)
                 .font_size(font_size as f32)
                 .atlas_cache(enable_caching)
                 .fill_glyphs(glyph_iter)
@@ -1128,15 +1107,15 @@ fn render_colr_noto_with_transform(
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_colr("✅👀🎉🤠", font_size);
 
-    ctx.set_transform(transform);
     let run = ctx
-        .glyph_run(&font)
+        .glyph_run(&font, BLACK, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false);
 
     if mode == DrawMode::Stroke {
-        run.stroke_glyphs(glyphs.into_iter()).unwrap();
+        run.stroke_glyphs(&default_stroke(), glyphs.into_iter())
+            .unwrap();
     } else {
         run.fill_glyphs(glyphs.into_iter()).unwrap();
     }
@@ -1144,6 +1123,7 @@ fn render_colr_noto_with_transform(
 
 fn render_decorated_text(
     ctx: &mut impl Renderer,
+    transform: Affine,
     text: &str,
     font_size: f32,
     enable_caching: bool,
@@ -1154,10 +1134,8 @@ fn render_decorated_text(
 ) {
     let (font, glyphs) = layout_glyphs_roboto(text, font_size);
 
-    ctx.set_paint(REBECCA_PURPLE);
-
     let mut fill_builder = ctx
-        .glyph_run(&font)
+        .glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(false);
@@ -1168,7 +1146,7 @@ fn render_decorated_text(
 
     let x_end = glyphs.last().map_or(0.0, |g| g.x + font_size * 0.6);
     let mut deco_builder = ctx
-        .glyph_run(&font)
+        .glyph_run(&font, REBECCA_PURPLE, transform)
         .font_size(font_size)
         .atlas_cache(enable_caching)
         .hint(glyph_transform.is_none());
@@ -1183,9 +1161,10 @@ fn glyphs_decoration_offset_values(ctx: &mut impl Renderer, enable_caching: bool
     let font_size = 30.0_f32;
     for (i, offset) in [-6.0_f32, -2.0, 0.0, 8.0, 15.0].iter().enumerate() {
         let y = 30.0 + (i as f64) * 32.0;
-        ctx.set_transform(Affine::translate((0., y)));
+        let transform = Affine::translate((0., y));
         render_decorated_text(
             ctx,
+            transform,
             "Happy joyful",
             font_size,
             enable_caching,
@@ -1202,9 +1181,10 @@ fn glyphs_decoration_size_values(ctx: &mut impl Renderer, enable_caching: bool) 
     let font_size = 30.0_f32;
     for (i, size) in [0.5_f32, 1.0, 2.0, 4.0].iter().enumerate() {
         let y = 30.0 + (i as f64) * 38.0;
-        ctx.set_transform(Affine::translate((0., y)));
+        let transform = Affine::translate((0., y));
         render_decorated_text(
             ctx,
+            transform,
             "Happy joyful",
             font_size,
             enable_caching,
@@ -1218,8 +1198,18 @@ fn glyphs_decoration_size_values(ctx: &mut impl Renderer, enable_caching: bool) 
 
 #[vello_test(width = 180, height = 70, glyph)]
 fn glyphs_decoration_no_descenders(ctx: &mut impl Renderer, enable_caching: bool) {
-    ctx.set_transform(Affine::translate((0., 50.)));
-    render_decorated_text(ctx, "HELLO", 50.0, enable_caching, None, -2.0, 2.0, 1.5);
+    let transform = Affine::translate((0., 50.));
+    render_decorated_text(
+        ctx,
+        transform,
+        "HELLO",
+        50.0,
+        enable_caching,
+        None,
+        -2.0,
+        2.0,
+        1.5,
+    );
 }
 
 #[vello_test(width = 100, height = 150, glyph, gpu_tolerance = 1)]
@@ -1243,9 +1233,10 @@ fn glyphs_decoration_transformed(ctx: &mut impl Renderer, enable_caching: bool) 
 
     let mut y = 30.0;
     for (run_transform, font_size, glyph_transform, buffer) in rows {
-        ctx.set_transform(Affine::translate((16.0, y)) * run_transform);
+        let transform = Affine::translate((16.0, y)) * run_transform;
         render_decorated_text(
             ctx,
+            transform,
             text,
             font_size,
             enable_caching,

@@ -12,7 +12,7 @@ use core::fmt::Debug;
 use vello_common::encode::EncodedPaint;
 use vello_common::filter::FilterData;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, Paint};
+use vello_common::paint::{ImageResolver, PaintHandle};
 use vello_common::pixmap::PixmapMut;
 
 pub(crate) trait Dispatcher: Debug + Send {
@@ -22,9 +22,8 @@ pub(crate) trait Dispatcher: Debug + Send {
         path: &BezPath,
         fill_rule: Fill,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     );
     fn stroke_path(
@@ -32,26 +31,19 @@ pub(crate) trait Dispatcher: Debug + Send {
         path: &BezPath,
         stroke: &Stroke,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     );
-    /// Fill a pixel-aligned rectangle with the current paint.
+    /// Fill a pixel-aligned rectangle with `paint`.
     fn fill_rect_fast(
         &mut self,
         rect: &Rect,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
         mask: Option<Mask>,
     );
-    fn push_clip_path(
-        &mut self,
-        path: &BezPath,
-        fill_rule: Fill,
-        transform: Affine,
-        aliasing_threshold: Option<u8>,
-    );
+    fn push_clip_path(&mut self, path: &BezPath, fill_rule: Fill, transform: Affine);
     fn push_clip_rect(&mut self, rect: &Rect);
     fn pop_clip(&mut self);
     fn push_layer(
@@ -61,7 +53,6 @@ pub(crate) trait Dispatcher: Debug + Send {
         clip_transform: Affine,
         blend_mode: BlendMode,
         opacity: f32,
-        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
         filter_data: Option<FilterData>,
     );
@@ -78,4 +69,5 @@ pub(crate) trait Dispatcher: Debug + Send {
         image_resolver: &dyn ImageResolver,
     );
     fn is_multi_threaded(&self) -> bool;
+    fn root_transform(&self) -> Affine;
 }

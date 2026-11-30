@@ -9,7 +9,7 @@
 
 use vello_common::color::palette::css::BLACK;
 use vello_common::kurbo::{Affine, Rect};
-use vello_common::paint::{Image, ImageSource, TextureRegion};
+use vello_common::paint::{Image, ImageSource, Paint, TextureRegion};
 use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
 use vello_cpu::{Level, RenderMode};
 
@@ -128,9 +128,8 @@ fn check_nv12(
     );
     let texture_id = ctx.register_wgpu_external_texture(external_texture, 4, 2);
     let canvas = Rect::new(0., 0., f64::from(width), f64::from(height));
-    ctx.set_paint(BLACK);
-    ctx.fill_rect(&canvas);
-    ctx.set_paint(Image {
+    ctx.fill_rect(&canvas, BLACK, Affine::IDENTITY);
+    let paint = Paint::from(Image {
         image: ImageSource::external_texture(texture_id, TextureRegion::Full, false),
         sampler: ImageSampler {
             x_extend: Extend::Pad,
@@ -138,9 +137,9 @@ fn check_nv12(
             quality,
             alpha,
         },
-    });
-    ctx.set_paint_transform(Affine::scale(f64::from(SCALE)));
-    ctx.fill_rect(&canvas);
+    })
+    .with_transform(Affine::scale(f64::from(SCALE)));
+    ctx.fill_rect(&canvas, paint, Affine::IDENTITY);
     check_ref(&mut ctx, name, name, 1, 0, true, &[]);
 }
 
