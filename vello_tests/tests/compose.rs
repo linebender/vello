@@ -67,6 +67,43 @@ fn compose_copy(ctx: &mut impl Renderer) {
     compose(ctx, Compose::Copy);
 }
 
+fn compose_src_in_in_non_isolated_clip<R: Renderer>(ctx: &mut R, push_clip: impl FnOnce(&mut R)) {
+    ctx.set_paint(YELLOW);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+
+    push_clip(ctx);
+    ctx.push_blend_layer(BlendMode::new(Mix::Normal, Compose::SrcIn));
+    ctx.set_paint(BLUE);
+    ctx.fill_rect(&Rect::new(35.0, 35.0, 65.0, 65.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test]
+fn compose_src_in_in_clip_rect(ctx: &mut impl Renderer) {
+    compose_src_in_in_non_isolated_clip(ctx, |ctx| {
+        ctx.push_clip_rect(&Rect::new(20.0, 20.0, 80.0, 80.0));
+    });
+}
+
+#[vello_test]
+fn compose_src_in_in_clip_path(ctx: &mut impl Renderer) {
+    compose_src_in_in_non_isolated_clip(ctx, |ctx| {
+        ctx.push_clip_path(&Circle::new((50.0, 50.0), 30.0).to_path(0.1));
+    });
+}
+
+#[vello_test]
+fn compose_clear_empty_layer_in_clip_rect(ctx: &mut impl Renderer) {
+    ctx.set_paint(YELLOW);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+
+    ctx.push_clip_rect(&Rect::new(20.0, 20.0, 80.0, 80.0));
+    ctx.push_blend_layer(BlendMode::new(Mix::Normal, Compose::Clear));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
 #[vello_test]
 fn compose_dest(ctx: &mut impl Renderer) {
     compose(ctx, Compose::Dest);
@@ -497,5 +534,57 @@ fn compose_clear_empty_filter_layer(ctx: &mut impl Renderer) {
         })),
     );
     ctx.pop_layer();
+    ctx.pop_layer();
+}
+
+#[vello_test(skip_multithreaded, gpu_tolerance = 2)]
+fn compose_src_in_filter_layer_in_clip_rect(ctx: &mut impl Renderer) {
+    ctx.set_paint(YELLOW);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+
+    ctx.push_clip_rect(&Rect::new(20.0, 20.0, 80.0, 80.0));
+    ctx.push_layer(
+        None,
+        Some(BlendMode::new(Mix::Normal, Compose::SrcIn)),
+        None,
+        None,
+        Some(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+            3.0,
+            vello_common::filter_effects::EdgeMode::None,
+        ))),
+    );
+    ctx.set_paint(BLUE);
+    ctx.fill_rect(&Rect::new(10.0, 35.0, 65.0, 65.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded)]
+fn compose_src_in_layer_in_filter_in_clip_rect(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(20.0, 20.0, 80.0, 80.0));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::Offset {
+        dx: 20.0,
+        dy: 20.0,
+    }));
+    ctx.set_paint(GREEN);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+    ctx.push_blend_layer(BlendMode::new(Mix::Normal, Compose::SrcIn));
+    ctx.set_paint(BLUE);
+    ctx.fill_rect(&Rect::new(20.0, 20.0, 40.0, 40.0));
+    ctx.pop_layer();
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test]
+fn compose_copy_layer_with_clip_popped_inside(ctx: &mut impl Renderer) {
+    ctx.set_paint(YELLOW);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+
+    ctx.push_clip_rect(&Rect::new(20.0, 20.0, 80.0, 80.0));
+    ctx.push_blend_layer(BlendMode::new(Mix::Normal, Compose::Copy));
+    ctx.pop_clip();
+    ctx.set_paint(BLUE);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
     ctx.pop_layer();
 }
