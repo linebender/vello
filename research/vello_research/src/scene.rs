@@ -615,6 +615,8 @@ impl<'a> DrawGlyphs<'a> {
     ///
     /// This supports emoji fonts in COLR and bitmap formats.
     /// `style` is ignored for these fonts.
+    /// Grayscale and monochrome bitmaps aren't supported; glyphs that have them are drawn from
+    /// their outlines.
     ///
     /// For these glyphs, the given [brush](Self::brush) is used as the "foreground color", and should
     /// be [`Solid`](Brush::Solid) for maximum compatibility.
@@ -622,7 +624,8 @@ impl<'a> DrawGlyphs<'a> {
         let font_index = self.run.font.index;
         let font = skrifa::FontRef::from_index(self.run.font.data.as_ref(), font_index).unwrap();
         let bitmaps = font.bitmap_strikes();
-        if font.colr().is_ok() && font.cpal().is_ok() || !bitmaps.is_empty() {
+        let has_color_bitmaps = !bitmaps.is_empty() && bitmaps.format() != Some(BitmapFormat::Ebdt);
+        if font.colr().is_ok() && font.cpal().is_ok() || has_color_bitmaps {
             self.try_draw_colr(style.into(), glyphs);
         } else {
             // Shortcut path - no need to test each glyph for a colr outline
@@ -697,11 +700,14 @@ impl<'a> DrawGlyphs<'a> {
                         false
                     }
                     None => match bitmaps.glyph_for_size(Size::new(ppem), glyph_id) {
-                        Some(bitmap) => {
+                        // Grayscale and monochrome masks aren't supported, so those glyphs are
+                        // drawn from their outlines, as in glifo. In a font with outlines, such as
+                        // Calibri, mask strikes are only meant for their exact sizes anyway.
+                        Some(bitmap) if !matches!(bitmap.data, bitmap::BitmapData::Mask(_)) => {
                             final_glyph = Some((EmojiLikeGlyph::Bitmap(bitmap), *glyph));
                             false
                         }
-                        None => true,
+                        _ => true,
                     },
                 }
             });
@@ -774,37 +780,8 @@ impl<'a> DrawGlyphs<'a> {
                                 height: bitmap.height,
                             }
                         }
-                        bitmap::BitmapData::Mask(mask) => {
-                            // TODO: Is this code worth having?
-                            let Some(masks) = bitmap_masks(mask.bpp) else {
-                                // TODO: Error once?
-                                log::warn!("Invalid bpp in bitmap glyph");
-                                continue;
-                            };
-
-                            if !mask.is_packed {
-                                // TODO: Error once?
-                                log::warn!("Unpacked mask data in font not yet supported");
-                                // TODO: How do we get the font name here?
-                                continue;
-                            }
-                            let alphas = mask.data.iter().flat_map(|it| {
-                                masks
-                                    .iter()
-                                    .map(move |mask| (it & mask.mask) >> mask.right_shift)
-                            });
-                            let data: Box<[u8]> = alphas
-                                .flat_map(|alpha| [u8::MAX, u8::MAX, u8::MAX, alpha])
-                                .collect();
-
-                            ImageData {
-                                // TODO: The design of the Blob type forces the double boxing
-                                data: Blob::new(Arc::new(data)),
-                                format: peniko::ImageFormat::Rgba8,
-                                alpha_type: peniko::ImageAlphaType::Alpha,
-                                width: bitmap.width,
-                                height: bitmap.height,
-                            }
+                        bitmap::BitmapData::Mask(_) => {
+                            unreachable!("glyphs with masks are drawn from their outlines")
                         }
                     };
                     let image = ImageBrush::new(image).multiply_alpha(self.brush_alpha);
@@ -885,59 +862,6 @@ impl<'a> DrawGlyphs<'a> {
                 .normalized_coords
                 .truncate(self.run.normalized_coords.start);
         }
-    }
-}
-
-struct BitmapMask {
-    mask: u8,
-    right_shift: u8,
-}
-
-fn bitmap_masks(bpp: u8) -> Option<&'static [BitmapMask]> {
-    const fn m(mask: u8, right_shift: u8) -> BitmapMask {
-        BitmapMask { mask, right_shift }
-    }
-    const fn byte(value: u8) -> BitmapMask {
-        BitmapMask {
-            mask: 1 << value,
-            right_shift: value,
-        }
-    }
-    match bpp {
-        1 => {
-            const BPP_1_MASK: &[BitmapMask] = &[
-                byte(0),
-                byte(1),
-                byte(2),
-                byte(3),
-                byte(4),
-                byte(5),
-                byte(6),
-                byte(7),
-            ];
-            Some(BPP_1_MASK)
-        }
-
-        2 => {
-            const BPP_2_MASK: &[BitmapMask] = {
-                &[
-                    m(0b0000_0011, 0),
-                    m(0b0000_1100, 2),
-                    m(0b0011_0000, 4),
-                    m(0b1100_0000, 6),
-                ]
-            };
-            Some(BPP_2_MASK)
-        }
-        4 => {
-            const BPP_4_MASK: &[BitmapMask] = &[m(0b0000_1111, 0), m(0b1111_0000, 4)];
-            Some(BPP_4_MASK)
-        }
-        8 => {
-            const BPP_8_MASK: &[BitmapMask] = &[m(u8::MAX, 0)];
-            Some(BPP_8_MASK)
-        }
-        _ => None,
     }
 }
 
