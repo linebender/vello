@@ -169,6 +169,18 @@ fn compare_radial_gradient_concentric() {
     assert_cpu_matches_gpu_closely(scene, params);
 }
 
+/// The radii differ by exactly `GRADIENT_EPSILON`, which should draw a strip gradient.
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn compare_radial_gradient_strip_epsilon() {
+    let scene = fill_with_gradient(
+        Gradient::new_two_point_radial((64., 128.), 0., (192., 128.), 1. / 4096.),
+        None,
+    );
+    let params = TestParams::new("compare_radial_gradient_strip_epsilon", 256, 256);
+    assert_cpu_matches_gpu_closely(scene, params);
+}
+
 /// The first control handle is short (2e-4), but long enough to be used as the start tangent.
 #[test]
 #[cfg_attr(skip_gpu_tests, ignore)]

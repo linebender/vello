@@ -94,7 +94,7 @@ fn draw_leaf_main(
                         let radius;
                         let mut kind;
                         let mut flags = 0;
-                        if (r0 - r1).abs() < GRADIENT_EPSILON {
+                        if (r0 - r1).abs() <= GRADIENT_EPSILON {
                             // When the radii are the same, emit a strip gradient
                             kind = RAD_GRAD_KIND_STRIP;
                             let scaled = r0 / p0.distance(p1);
