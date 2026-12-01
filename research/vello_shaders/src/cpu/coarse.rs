@@ -21,6 +21,9 @@ const N_TILE: usize = N_TILE_X * N_TILE_Y;
 // If changing also change in config.wgsl
 const BLEND_STACK_SPLIT: u32 = 4;
 
+// If changing also change in bump.wgsl
+const STAGE_COARSE: u32 = 0x10;
+
 // Pixels per tile
 const TILE_WIDTH: u32 = 16;
 const TILE_HEIGHT: u32 = 16;
@@ -380,10 +383,17 @@ fn coarse_main(
 
             if bin_tile_x + tile_x < width_in_tiles && bin_tile_y + tile_y < height_in_tiles {
                 ptcl[tile_state.cmd_offset as usize] = CMD_END;
-                let scratch_size =
-                    (max_blend_depth.saturating_sub(BLEND_STACK_SPLIT)) * TILE_WIDTH * TILE_HEIGHT;
-                ptcl[blend_offset as usize] = bump.blend;
-                bump.blend += scratch_size;
+                let mut blend_ix = 0;
+                if max_blend_depth > BLEND_STACK_SPLIT {
+                    let scratch_size =
+                        (max_blend_depth - BLEND_STACK_SPLIT) * TILE_WIDTH * TILE_HEIGHT;
+                    blend_ix = bump.blend;
+                    bump.blend += scratch_size;
+                    if blend_ix + scratch_size > config.blend_size {
+                        bump.failed |= STAGE_COARSE;
+                    }
+                }
+                ptcl[blend_offset as usize] = blend_ix;
             }
         }
     }
