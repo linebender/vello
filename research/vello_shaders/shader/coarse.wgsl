@@ -166,13 +166,18 @@ fn main(
         if atomicLoad(&bump.seg_counts) > config.seg_counts_size {
             failed |= STAGE_PATH_COUNT;
         }
+        // The initial allocations for all tiles come before the dynamic ones, and alloc_cmd only
+        // checks the dynamic ones. If the initial allocations don't fit, no tile can be written.
+        if config.width_in_tiles * config.height_in_tiles * PTCL_INITIAL_ALLOC > config.ptcl_size {
+            failed |= STAGE_COARSE;
+        }
         // Reuse sh_part_count to hold failed flag, shmem is tight
         sh_part_count[0] = u32(failed);
     }
     let failed = workgroupUniformLoad(&sh_part_count[0]);
     if failed != 0u {
         if wg_id.x == 0u && local_id.x == 0u {
-            // propagate PATH_COUNT failure to path_tiling_setup so it doesn't need to bind config
+            // propagate PATH_COUNT and COARSE failures to path_tiling_setup so it doesn't need to bind config
             atomicOr(&bump.failed, failed);
         }
         return;

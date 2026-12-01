@@ -196,6 +196,12 @@ fn coarse_main(
 ) {
     let width_in_tiles = config.width_in_tiles;
     let height_in_tiles = config.height_in_tiles;
+    // The initial allocations for all tiles come before the dynamic ones. If they don't fit, no
+    // tile can be written.
+    if width_in_tiles * height_in_tiles * PTCL_INITIAL_ALLOC > config.ptcl_size {
+        bump.failed |= STAGE_COARSE;
+        return;
+    }
     let width_in_bins = width_in_tiles.div_ceil(N_TILE_X as u32);
     let height_in_bins = height_in_tiles.div_ceil(N_TILE_Y as u32);
     let n_bins = width_in_bins * height_in_bins;

@@ -499,3 +499,40 @@ fn blend_spill_overflow_gpu() {
 fn blend_spill_overflow_cpu() {
     blend_spill_overflow(true);
 }
+
+/// A target with more than 2^17 tiles, whose initial allocations alone overflow `ptcl` (2^23 words,
+/// 64 reserved for each tile). Coarse rasterization should report that, so that fine rasterization
+/// skips the frame instead of reading command lists past the end of the buffer.
+fn ptcl_initial_alloc_overflow(use_cpu: bool) {
+    // 384 x 342 tiles.
+    let (width, height) = (6144, 5472);
+    let mut scene = Scene::new();
+    scene.fill(
+        vello::peniko::Fill::NonZero,
+        Affine::IDENTITY,
+        palette::css::RED,
+        None,
+        &Rect::new(10., 10., 100., 100.),
+    );
+    let params = TestParams {
+        use_cpu,
+        ..TestParams::new("ptcl_initial_alloc_overflow", width, height)
+    };
+    let image = vello_research_tests::render_then_debug_sync(&scene, &params).unwrap();
+    assert!(
+        image.data.data().iter().all(|&byte| byte == 0),
+        "fine rasterization should have skipped the frame"
+    );
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn ptcl_initial_alloc_overflow_gpu() {
+    ptcl_initial_alloc_overflow(false);
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn ptcl_initial_alloc_overflow_cpu() {
+    ptcl_initial_alloc_overflow(true);
+}
