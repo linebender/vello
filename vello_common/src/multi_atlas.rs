@@ -13,14 +13,6 @@
 use alloc::vec::Vec;
 use thiserror::Error;
 
-/// Minimum shelf height produced by etagere, which rounds requested heights up to multiples of 8
-/// and only splits a shelf when the remainder is taller than 8 texels.
-const MIN_SHELF_HEIGHT: u32 = 8;
-
-/// Number of item slots etagere can address: indices are `u16` with `u16::MAX` reserved as a
-/// sentinel, and exceeding this silently wraps.
-const MAX_SHELF_ITEMS: u32 = u16::MAX as u32;
-
 /// Opaque handle identifying an allocation within its [`Atlas`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AllocId(u32);
@@ -53,17 +45,14 @@ pub enum AtlasPacking {
     ///
     /// Rounds heights up to shelf sizes and wastes a little space, but allocation cost scales with
     /// the number of shelves, so it stays cheap under heavy churn of many small rectangles such as
-    /// cached glyphs. Each atlas holds at most roughly 32k live allocations.
+    /// cached glyphs. etagere addresses items with 16-bit indices, so each atlas holds fewer than
+    /// 64k live allocations.
     Shelf,
 }
 
 enum Allocator {
     Guillotine(guillotiere::AtlasAllocator),
-    Shelf {
-        allocator: etagere::AtlasAllocator,
-        /// Live allocations above which etagere could run out of item indices.
-        max_allocations: u32,
-    },
+    Shelf(etagere::AtlasAllocator),
 }
 
 /// Represents a single atlas in the multi-atlas system.
@@ -91,16 +80,9 @@ impl Atlas {
             AtlasPacking::Guillotine => Allocator::Guillotine(guillotiere::AtlasAllocator::new(
                 guillotiere::size2(width_i32, height_i32),
             )),
-            AtlasPacking::Shelf => {
-                // Free items are always coalesced with their neighbors, so each shelf holds at
-                // most one more free item than allocated ones. Peak item usage is therefore
-                // bounded by twice the live allocations plus the shelf count.
-                let max_shelves = u32::from(height).div_ceil(MIN_SHELF_HEIGHT);
-                Allocator::Shelf {
-                    allocator: etagere::AtlasAllocator::new(etagere::size2(width_i32, height_i32)),
-                    max_allocations: MAX_SHELF_ITEMS.saturating_sub(max_shelves) / 2,
-                }
-            }
+            AtlasPacking::Shelf => Allocator::Shelf(etagere::AtlasAllocator::new(etagere::size2(
+                width_i32, height_i32,
+            ))),
         };
         Self {
             id,
@@ -126,13 +108,7 @@ impl Atlas {
                     alloc.rectangle.min.y,
                 )
             }
-            Allocator::Shelf {
-                allocator,
-                max_allocations,
-            } => {
-                if self.stats.allocated_count >= *max_allocations {
-                    return None;
-                }
+            Allocator::Shelf(allocator) => {
                 let alloc = allocator.allocate(etagere::size2(width_i32, height_i32))?;
                 (
                     alloc.id.serialize(),
@@ -157,7 +133,7 @@ impl Atlas {
             Allocator::Guillotine(allocator) => {
                 allocator.deallocate(guillotiere::AllocId::deserialize(alloc_id.0));
             }
-            Allocator::Shelf { allocator, .. } => {
+            Allocator::Shelf(allocator) => {
                 allocator.deallocate(etagere::AllocId::deserialize(alloc_id.0));
             }
         }
@@ -184,7 +160,7 @@ impl Atlas {
                     f(to_u16(rect.width()), to_u16(rect.height()));
                 });
             }
-            Allocator::Shelf { allocator, .. } => {
+            Allocator::Shelf(allocator) => {
                 for_each_free_shelf_rectangle(allocator, |w, h| f(to_u16(w), to_u16(h)));
             }
         }
@@ -931,23 +907,19 @@ mod tests {
     }
 
     #[test]
-    fn test_shelf_allocation_cap_prevents_item_index_overflow() {
+    fn test_shelf_allocation_fails_before_item_index_overflow() {
         let mut atlas = Atlas::with_packing(AtlasId::new(0), 4096, 4096, AtlasPacking::Shelf);
         let mut ids = Vec::new();
         while let Some(allocation) = atlas.allocate(1, 1) {
             ids.push(allocation.id);
         }
-        let Allocator::Shelf {
-            allocator,
-            max_allocations,
-        } = &atlas.allocator
-        else {
+        let Allocator::Shelf(allocator) = &atlas.allocator else {
             unreachable!();
         };
-        assert_eq!(ids.len() as u32, *max_allocations);
+        assert!(ids.len() < usize::from(u16::MAX));
         assert!(
             allocator.free_space() > 0,
-            "the cap, not space, must stop allocation"
+            "the item index limit, not space, must stop allocation"
         );
 
         atlas.deallocate(ids.pop().unwrap(), 1, 1);
@@ -968,7 +940,7 @@ mod tests {
             free_area += u32::from(w) * u32::from(h);
             count += 1;
         });
-        let Allocator::Shelf { allocator, .. } = &atlas.allocator else {
+        let Allocator::Shelf(allocator) = &atlas.allocator else {
             unreachable!();
         };
         let allocated: u32 = allocator.iter().map(|a| a.rectangle.area() as u32).sum();
