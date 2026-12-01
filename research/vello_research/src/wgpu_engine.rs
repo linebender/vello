@@ -667,6 +667,15 @@ impl WgpuEngine {
                         &shader.bind_group_layout,
                         &draw_params.resources,
                     );
+                    if let Some(proxy) = &draw_params.vertex_buffer {
+                        transient_map.materialize_gpu_buf_for_indirect(
+                            &mut self.bind_map,
+                            &mut self.pool,
+                            device,
+                            queue,
+                            proxy,
+                        );
+                    }
                     let render_target = transient_map
                         .materialize_external_image_for_render_pass(&draw_params.target);
                     let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -702,8 +711,6 @@ impl WgpuEngine {
                     };
                     rpass.set_pipeline(pipeline);
                     if let Some(proxy) = draw_params.vertex_buffer {
-                        // TODO: need a way to materialize a CPU initialized buffer. For now assume
-                        // buffer exists? Also, need to materialize this buffer with vertex usage
                         let buf = self
                             .bind_map
                             .get_gpu_buf(proxy.id)
@@ -1025,10 +1032,14 @@ impl BindMapBuffer {
         pool: &mut ResourcePool,
     ) {
         if let MaterializedBuffer::Cpu(cpu_buf) = &self.buffer {
-            let usage = BufferUsages::COPY_SRC
+            let mut usage = BufferUsages::COPY_SRC
                 | BufferUsages::COPY_DST
                 | BufferUsages::STORAGE
                 | BufferUsages::INDIRECT;
+            // Debug layers draw from captured buffers as vertex buffers.
+            if cfg!(feature = "debug_layers") {
+                usage |= BufferUsages::VERTEX;
+            }
             let buf = pool.get_buf(proxy.size, proxy.name, usage, device);
             queue.write_buffer(&buf, 0, &cpu_buf.borrow());
             self.buffer = MaterializedBuffer::Gpu(buf);
