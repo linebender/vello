@@ -528,7 +528,7 @@ impl ExampleScene for RobustPathsScene {
         // Fill with NonZero rule
         ctx.fill_path(
             &path,
-            Fill::EvenOdd,
+            Fill::NonZero,
             YELLOW,
             root_transform * Affine::translate((0.0, 100.0)),
         );
