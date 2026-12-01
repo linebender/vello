@@ -13,8 +13,8 @@
 use scenes::{ExampleScene, test_scenes};
 use vello::{
     Scene,
-    kurbo::{Affine, BezPath, Stroke},
-    peniko::Color,
+    kurbo::{Affine, BezPath, Rect, Stroke},
+    peniko::{Color, Fill, Gradient},
 };
 use vello_research_tests::{TestParams, compare_gpu_cpu_sync, encode_test_scene};
 
@@ -140,6 +140,33 @@ fn assert_cpu_matches_gpu_closely(scene: Scene, params: TestParams) {
         over, 0,
         "{over} pixels differ by more than {TOLERANCE} between CPU and GPU (by up to {max})"
     );
+}
+
+fn fill_with_gradient(gradient: Gradient, brush_transform: Option<Affine>) -> Scene {
+    let mut scene = Scene::new();
+    let gradient = gradient.with_stops([Color::from_rgb8(255, 0, 0), Color::from_rgb8(0, 0, 255)]);
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        &gradient,
+        brush_transform,
+        &Rect::new(0., 0., 256., 256.),
+    );
+    scene
+}
+
+/// Equal centers make `draw_leaf` nudge the start center by `GRADIENT_EPSILON` in gradient space.
+/// Scaling a tiny gradient up turns that into a shift of a fraction of a pixel, and the narrow ramp
+/// turns the shift into a large change in color.
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn compare_radial_gradient_concentric() {
+    let scene = fill_with_gradient(
+        Gradient::new_two_point_radial((0.128, 0.128), 0.064, (0.128, 0.128), 0.065),
+        Some(Affine::scale(1000.)),
+    );
+    let params = TestParams::new("compare_radial_gradient_concentric", 256, 256);
+    assert_cpu_matches_gpu_closely(scene, params);
 }
 
 /// The first control handle is short (2e-4), but long enough to be used as the start tangent.

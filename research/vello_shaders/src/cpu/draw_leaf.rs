@@ -108,6 +108,7 @@ fn draw_leaf_main(
                                 kind = RAD_GRAD_KIND_CIRCULAR;
                                 // Nudge p0 a bit to avoid denormals.
                                 p0.x += GRADIENT_EPSILON;
+                                p0.y += GRADIENT_EPSILON;
                             }
                             if r1 == 0.0 {
                                 // If r1 == 0.0, swap the points and radii
