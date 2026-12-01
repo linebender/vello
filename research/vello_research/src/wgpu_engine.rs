@@ -716,13 +716,36 @@ impl WgpuEngine {
                     profiler.end_query(&mut rpass, query);
                 }
                 Command::Download(proxy) => {
-                    let src_buf = self
-                        .bind_map
-                        .get_gpu_buf(proxy.id)
-                        .ok_or(Error::UnavailableBufferUsed(proxy.name, "download"))?;
                     let usage = BufferUsages::MAP_READ | BufferUsages::COPY_DST;
-                    let buf = self.pool.get_buf(proxy.size, "download", usage, device);
-                    encoder.copy_buffer_to_buffer(src_buf, 0, &buf, 0, proxy.size);
+                    let buf = if let Some(BindMapBuffer {
+                        buffer: MaterializedBuffer::Cpu(cpu_buf),
+                        ..
+                    }) = self.bind_map.buf_map.get(&proxy.id)
+                    {
+                        // CPU shaders run as they are recorded, so these are the contents a GPU
+                        // copy would see at this point. Copying them directly keeps the buffer
+                        // on the CPU for any later CPU shaders.
+                        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("download"),
+                            size: proxy.size,
+                            usage,
+                            mapped_at_creation: true,
+                        });
+                        buf.slice(..)
+                            .get_mapped_range_mut()
+                            .unwrap()
+                            .copy_from_slice(&cpu_buf.borrow());
+                        buf.unmap();
+                        buf
+                    } else {
+                        let src_buf = self
+                            .bind_map
+                            .get_gpu_buf(proxy.id)
+                            .ok_or(Error::UnavailableBufferUsed(proxy.name, "download"))?;
+                        let buf = self.pool.get_buf(proxy.size, "download", usage, device);
+                        encoder.copy_buffer_to_buffer(src_buf, 0, &buf, 0, proxy.size);
+                        buf
+                    };
                     self.downloads.insert(proxy.id, buf);
                 }
                 Command::Clear(proxy, offset, size) => {
