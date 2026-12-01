@@ -11,6 +11,11 @@
 //! not handled very well by git.
 
 use scenes::{ExampleScene, test_scenes};
+use vello::{
+    Scene,
+    kurbo::{Affine, BezPath, Stroke},
+    peniko::Color,
+};
 use vello_research_tests::{TestParams, compare_gpu_cpu_sync, encode_test_scene};
 
 /// Make sure the CPU and GPU renderers match on the test scenes
@@ -106,4 +111,52 @@ fn compare_large_bin_count() {
     let test_scene = test_scenes::funky_paths();
     let params = TestParams::new("compare_large_bin_count", 8192, 2304);
     compare_test_scene(test_scene, params);
+}
+
+/// Make sure no pixel of `scene` differs by more than a few levels between the CPU and GPU
+/// renderers.
+///
+/// Fine rasterization runs on the GPU in both cases, so when the CPU shaders compute the same
+/// inputs to it as the GPU shaders, the images only differ by floating-point rounding, which
+/// varies between GPUs and drivers. Unlike the mean in [`compare_test_scene`], this catches
+/// differences confined to a few pixels.
+fn assert_cpu_matches_gpu_closely(scene: Scene, params: TestParams) {
+    const TOLERANCE: u8 = 16;
+    let comparison = compare_gpu_cpu_sync(scene, params).unwrap();
+    let cpu = comparison.cpu_rendered.data.data();
+    let gpu = comparison.gpu_rendered.data.data();
+    let differences = cpu
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(gpu.as_chunks::<4>().0)
+        .map(|(cpu, gpu)| cpu.iter().zip(gpu).map(|(c, g)| c.abs_diff(*g)).max());
+    let (mut over, mut max) = (0, 0);
+    for difference in differences.flatten() {
+        over += usize::from(difference > TOLERANCE);
+        max = max.max(difference);
+    }
+    assert_eq!(
+        over, 0,
+        "{over} pixels differ by more than {TOLERANCE} between CPU and GPU (by up to {max})"
+    );
+}
+
+/// The first control handle is short (2e-4), but long enough to be used as the start tangent.
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn compare_stroke_short_handle() {
+    let mut scene = Scene::new();
+    let mut path = BezPath::new();
+    path.move_to((40., 40.));
+    path.curve_to((40.0002, 40.), (40., 200.), (200., 200.));
+    scene.stroke(
+        &Stroke::new(30.),
+        Affine::IDENTITY,
+        Color::from_rgb8(255, 255, 255),
+        None,
+        &path,
+    );
+    let params = TestParams::new("compare_stroke_short_handle", 256, 256);
+    assert_cpu_matches_gpu_closely(scene, params);
 }
