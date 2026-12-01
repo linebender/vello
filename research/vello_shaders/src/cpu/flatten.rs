@@ -629,6 +629,28 @@ fn read_path_segment(tag: &PathTagData, is_stroke: bool, pathdata: &[u32]) -> Cu
     CubicPoints { p0, p1, p2, p3 }
 }
 
+/// See `segment_start_tangent` in `flatten.wgsl`.
+fn segment_start_tangent(tag: &PathTagData, pts: &CubicPoints, pathdata: &[u32]) -> Vec2 {
+    match tag.tag_byte & PATH_TAG_SEG_TYPE {
+        PATH_TAG_LINETO => pts.p3 - pts.p0,
+        PATH_TAG_QUADTO => {
+            let control = if (tag.tag_byte & PATH_TAG_F32) != 0 {
+                read_f32_point(tag.monoid.pathseg_offset + 2, pathdata)
+            } else {
+                read_i16_point(tag.monoid.pathseg_offset + 1, pathdata)
+            };
+            // Matches the zero-length test in `PathEncoder::start_tangent_for_quad`.
+            let d01 = control - pts.p0;
+            if d01.x.abs() > 1e-12 || d01.y.abs() > 1e-12 {
+                d01
+            } else {
+                pts.p3 - pts.p0
+            }
+        }
+        _ => cubic_start_tangent(pts.p0, pts.p1, pts.p2, pts.p3),
+    }
+}
+
 struct NeighboringSegment {
     do_join: bool,
     tangent: Vec2,
@@ -649,7 +671,7 @@ fn read_neighboring_segment(
     let tangent = if is_stroke_cap_marker {
         pts.p3 - pts.p0
     } else {
-        cubic_start_tangent(pts.p0, pts.p1, pts.p2, pts.p3)
+        segment_start_tangent(&tag, &pts, pathdata)
     };
     NeighboringSegment { do_join, tangent }
 }
@@ -733,7 +755,7 @@ fn flatten_main(
                         read_neighboring_segment(ix + 1, pathtags, pathdata, tag_monoids);
                     let tan_prev = cubic_end_tangent(pts.p0, pts.p1, pts.p2, pts.p3);
                     let tan_next = neighbor.tangent;
-                    let tan_start = cubic_start_tangent(pts.p0, pts.p1, pts.p2, pts.p3);
+                    let tan_start = segment_start_tangent(&tag, &pts, pathdata);
                     // TODO: be consistent w/ robustness here
 
                     // TODO: add NaN assertions to CPU shaders PR (when writing lines)

@@ -783,32 +783,31 @@ impl<'a> PathEncoder<'a> {
     }
 
     /// Similar to [`Self::start_tangent_for_curve`] but for a line.
+    ///
+    /// This returns the line's end point, rather than a point on the degree-raised cubic, because
+    /// the GPU stroker computes the line's own start tangent from its end point too
+    /// (`segment_start_tangent` in `flatten.wgsl`). The join that closes the subpath must use
+    /// bit-for-bit the same tangent, or the stroke outline can have a gap.
     fn start_tangent_for_line(&self, p1: (f32, f32)) -> Option<(f32, f32)> {
         let p0 = (self.first_point[0], self.first_point[1]);
         let pt = if (p1.0 - p0.0).abs() > EPSILON || (p1.1 - p0.1).abs() > EPSILON {
-            (
-                p0.0 + 1. / 3. * (p1.0 - p0.0),
-                p0.1 + 1. / 3. * (p1.1 - p0.1),
-            )
+            p1
         } else {
             return None;
         };
         Some(pt)
     }
 
-    // Similar to `start_tangent_for_curve` but for a quadratic Bézier.
+    /// Similar to [`Self::start_tangent_for_curve`] but for a quadratic Bézier.
+    ///
+    /// Like [`Self::start_tangent_for_line`], this returns one of the encoded points, for the
+    /// GPU stroker to compute the same tangent from.
     fn start_tangent_for_quad(&self, p1: (f32, f32), p2: (f32, f32)) -> Option<(f32, f32)> {
         let p0 = (self.first_point[0], self.first_point[1]);
         let pt = if (p1.0 - p0.0).abs() > EPSILON || (p1.1 - p0.1).abs() > EPSILON {
-            (
-                p1.0 + 1. / 3. * (p0.0 - p1.0),
-                p1.1 + 1. / 3. * (p0.1 - p1.1),
-            )
+            p1
         } else if (p2.0 - p0.0).abs() > EPSILON || (p2.1 - p0.1).abs() > EPSILON {
-            (
-                p1.0 + 1. / 3. * (p2.0 - p1.0),
-                p1.1 + 1. / 3. * (p2.1 - p1.1),
-            )
+            p2
         } else {
             return None;
         };

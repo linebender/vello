@@ -20,6 +20,7 @@ This release has an [MSRV][] of 1.89.
 
 - Prefix-sum lookups no longer index workgroup arrays with an underflowed index in the discarded arm of a `select`, which caused a device loss on Mali GPUs for any scene containing a path. ([#1817][] by [@lexoliu][])
 - Images rendering as transparent on every frame after a frame with no image, gradient or glyph content. ([#2090][] by [@waywardmonkeys][])
+- Strokes whose outer edge lies on the top of the target no longer fill a run of tiles in the top tile row on some GPUs. `PathEncoder` now stores an encoded point in the stroke cap marker of a subpath that starts with a line or quad, so `vello_encoding` and `vello_shaders` must be updated together. ([#2123][] by [@waywardmonkeys][])
 
 ## [0.12.0][] - 2026-11-11
 
@@ -516,6 +517,7 @@ This release has an [MSRV][] of 1.75.
 [#1996]: https://github.com/linebender/vello/pull/1996
 [#2000]: https://github.com/linebender/vello/pull/2000
 [#2090]: https://github.com/linebender/vello/pull/2090
+[#2123]: https://github.com/linebender/vello/pull/2123
 [#2124]: https://github.com/linebender/vello/pull/2124
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
