@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Changed
+
+- Glyph cache lookups hash keys with foldhash instead of SipHash, reducing CPU time per frame for scenes with a lot of text. ([#2124][] by [@waywardmonkeys][])
+
 ### Fixed
 
 - Prefix-sum lookups no longer index workgroup arrays with an underflowed index in the discarded arm of a `select`, which caused a device loss on Mali GPUs for any scene containing a path. ([#1817][] by [@lexoliu][])
@@ -510,6 +514,7 @@ This release has an [MSRV][] of 1.75.
 [#1992]: https://github.com/linebender/vello/pull/1992
 [#1996]: https://github.com/linebender/vello/pull/1996
 [#2000]: https://github.com/linebender/vello/pull/2000
+[#2124]: https://github.com/linebender/vello/pull/2124
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
 [0.12.0]: https://github.com/linebender/vello/compare/v0.11.0...v0.12.0
