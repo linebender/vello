@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+## [0.6.0][] - 2026-12-05
+
+This release has an [MSRV][] of 1.89.
+
 ### Added
 
 - `HintCacheConfig`, which sets how many hinting instances a `HintCache` keeps. Set it with `HintCache::with_config` or `GlyphPrepCache::with_hint_cache_config`, and read it with `HintCache::config` or `GlyphPrepCache::hint_cache_config`. The default stays at 16; raise it when a frame draws more combinations of font, size, and variation setting, or every hinted run rebuilds its hinting data. ([#2102][] by [@grebmeg][])
@@ -119,7 +123,8 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2127]: https://github.com/linebender/vello/pull/2127
 
-[Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.5.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.6.0...HEAD
+[0.6.0]: https://github.com/linebender/vello/compare/glifo-v0.5.0...glifo-v0.6.0
 [0.5.0]: https://github.com/linebender/vello/compare/glifo-v0.4.0...glifo-v0.5.0
 [0.4.0]: https://github.com/linebender/vello/compare/glifo-v0.3.0...glifo-v0.4.0
 [0.3.0]: https://github.com/linebender/vello/compare/glifo-v0.2.0...glifo-v0.3.0

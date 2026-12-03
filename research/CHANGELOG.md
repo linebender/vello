@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+## [0.12.1][] - 2026-12-05
+
+This release has an [MSRV][] of 1.89.
+
 ### Changed
 
 - Glyph cache lookups hash keys with foldhash instead of SipHash, reducing CPU time per frame for scenes with a lot of text. ([#2124][] by [@waywardmonkeys][])
@@ -529,7 +533,8 @@ This release has an [MSRV][] of 1.75.
 [#2124]: https://github.com/linebender/vello/pull/2124
 [#2127]: https://github.com/linebender/vello/pull/2127
 
-[Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/linebender/vello/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/linebender/vello/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/linebender/vello/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/linebender/vello/compare/v0.9.0...v0.10.0
