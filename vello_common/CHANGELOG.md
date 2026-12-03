@@ -14,26 +14,27 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- `ResetOptions`, the options for `vello_cpu::RenderContext::reset_with` and `vello_gpu::Scene::reset_with`. (by [@LaurenzV][])
-- `PreparedFilter::chain`, which replaces `PreparedFilter::new`. (by [@LaurenzV][])
-- `AtlasPacking` and `Atlas::with_packing` to choose between guillotine and shelf ([etagere](https://github.com/nical/etagere)) rectangle packing. (by [@grebmeg][])
+- `ResetOptions`, the options for `vello_cpu::RenderContext::reset_with` and `vello_gpu::Scene::reset_with`. ([#2083][] by [@LaurenzV][])
+- `PreparedFilter::chain`, which replaces `PreparedFilter::new`. ([#2092][] by [@LaurenzV][])
+- `AtlasPacking` and `Atlas::with_packing` to choose between guillotine and shelf ([etagere](https://github.com/nical/etagere)) rectangle packing. ([#2107][] by [@grebmeg][])
 
 ### Changed
 
-- `FilterGraph::add` and `FilterGraph::set_output` panic unless the graph stays a linear chain. (by [@LaurenzV][])
-- Breaking change: `FilterGraph::primitives` and `FilterGraph::output` are private; use the accessor methods of the same name. (by [@LaurenzV][])
-- Breaking change: `ProbeFeature::Filter` is renamed to `ProbeFeature::GaussianBlur`. (by [@LaurenzV][])
-- `MultiAtlasManager`, and therefore `ImageCache` and the glyph cache, uses shelf packing. Allocation cost no longer grows with fragmentation, which removes the slowdown when many glyphs are cached and evicted. Heights are rounded up to shelf sizes, so large images pack less densely, and each atlas holds fewer than 64k live allocations. (by [@grebmeg][])
-- Breaking change: `multi_atlas::AllocId` is an opaque Vello type instead of a re-export of `guillotiere::AllocId`. (by [@grebmeg][])
+- `FilterGraph::add` and `FilterGraph::set_output` panic unless the graph stays a linear chain. ([#2091][] by [@LaurenzV][])
+- Breaking change: `FilterGraph::primitives` and `FilterGraph::output` are private; use the accessor methods of the same name. ([#2091][] by [@LaurenzV][])
+- Breaking change: `ProbeFeature::Filter` is renamed to `ProbeFeature::GaussianBlur`. ([#2103][] by [@LaurenzV][])
+- `MultiAtlasManager`, and therefore `ImageCache` and the glyph cache, uses shelf packing. Allocation cost no longer grows with fragmentation, which removes the slowdown when many glyphs are cached and evicted. Heights are rounded up to shelf sizes, so large images pack less densely, and each atlas holds fewer than 64k live allocations. ([#2107][] by [@grebmeg][])
+- Breaking change: `multi_atlas::AllocId` is an opaque Vello type instead of a re-export of `guillotiere::AllocId`. ([#2107][] by [@grebmeg][])
+- Filter layers are clipped to the area that can still reach the visible part of the scene, so zoomed-in content with large blurs no longer allocates and filters its whole off-screen extent. ([#2094][] by [@LaurenzV][])
 
 ### Removed
 
-- `PreparedFilter::new`. (by [@LaurenzV][])
+- Breaking change: `PreparedFilter::new`. ([#2092][] by [@LaurenzV][])
 
 ### Fixed
 
 - A `FilterGraph` with several primitives sums their expansions instead of taking their union, so a chain of primitives no longer underestimates how far its output and source extend. ([#2087][] by [@LaurenzV][])
-- A path with a cubic that is almost straight in places is no longer dropped (flattening could put a `NaN` point in the straight segment). (by [@taj-p][])
+- A path with a cubic that is almost straight in places is no longer dropped (flattening could put a `NaN` point in the straight segment). ([#2104][] by [@taj-p][])
 
 ## [0.4.0][] - 2026-11-11
 
@@ -422,7 +423,14 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2039]: https://github.com/linebender/vello/pull/2039
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2083]: https://github.com/linebender/vello/pull/2083
 [#2087]: https://github.com/linebender/vello/pull/2087
+[#2091]: https://github.com/linebender/vello/pull/2091
+[#2092]: https://github.com/linebender/vello/pull/2092
+[#2094]: https://github.com/linebender/vello/pull/2094
+[#2103]: https://github.com/linebender/vello/pull/2103
+[#2104]: https://github.com/linebender/vello/pull/2104
+[#2107]: https://github.com/linebender/vello/pull/2107
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...HEAD
 [0.4.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.3.0...sparse-strips-v0.4.0
