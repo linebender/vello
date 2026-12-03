@@ -25,6 +25,10 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `Scene::reset_and_resize` and `Scene::reset_and_shrink` have been removed in favor of `Scene::reset_with`. (by [@LaurenzV][])
 - The WebGL bootstrap module in `webgl_bootstrap::JS_MODULE` uses computed keys (`["gl"]`) for the property names the renderer reads, so formatters and lint fixes that drop redundant quotes can't expose them to minifiers that rename properties. ([#2086][] by [@grebmeg][])
 
+### Fixed
+
+- `Scene::fill_blurred_rounded_rect` and `fill_blurred_rounded_rect_in` blurring with `std_dev / √2` instead of `std_dev`; `fill_blurred_rounded_rect` now paints up to `3 * std_dev` beyond the rectangle, and a negative `std_dev` draws it unblurred instead of shrinking it. ([#2062][] by [@YevheniiKotyrlo][])
+
 ## [0.4.0][] - 2026-11-11
 
 This release has an [MSRV][] of 1.89.
@@ -333,6 +337,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [@upsuper]: https://github.com/upsuper
 [@waywardmonkeys]: https://github.com/waywardmonkeys
 [@xStrom]: https://github.com/xStrom
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@zlstringham]: https://github.com/zlstringham
 
 [#1203]: https://github.com/linebender/vello/pull/1203
@@ -494,6 +499,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2051]: https://github.com/linebender/vello/pull/2051
 [#2058]: https://github.com/linebender/vello/pull/2058
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2062]: https://github.com/linebender/vello/pull/2062
 [#2070]: https://github.com/linebender/vello/pull/2070
 [#2078]: https://github.com/linebender/vello/pull/2078
 [#2082]: https://github.com/linebender/vello/pull/2082

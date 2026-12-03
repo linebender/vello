@@ -17,6 +17,7 @@ This release has an [MSRV][] of 1.89.
 - `ResetOptions`, the options for `vello_cpu::RenderContext::reset_with` and `vello_gpu::Scene::reset_with`. (by [@LaurenzV][])
 - `PreparedFilter::chain`, which replaces `PreparedFilter::new`. (by [@LaurenzV][])
 - `AtlasPacking` and `Atlas::with_packing` to choose between guillotine and shelf ([etagere](https://github.com/nical/etagere)) rectangle packing. (by [@grebmeg][])
+- `blurred_rounded_rect::painted_rect`, the rectangle a blurred rounded rectangle is painted in. ([#2062][] by [@YevheniiKotyrlo][])
 
 ### Changed
 
@@ -25,6 +26,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `ProbeFeature::Filter` is renamed to `ProbeFeature::GaussianBlur`. (by [@LaurenzV][])
 - `MultiAtlasManager`, and therefore `ImageCache` and the glyph cache, uses shelf packing. Allocation cost no longer grows with fragmentation, which removes the slowdown when many glyphs are cached and evicted. Heights are rounded up to shelf sizes, so large images pack less densely, and each atlas holds fewer than 64k live allocations. (by [@grebmeg][])
 - Breaking change: `multi_atlas::AllocId` is an opaque Vello type instead of a re-export of `guillotiere::AllocId`. (by [@grebmeg][])
+- Breaking change: `EncodedBlurredRoundedRectangle::std_dev_inv` is now `recip_erf_scale`, `1 / (std_dev * √2)`. ([#2062][] by [@YevheniiKotyrlo][])
 
 ### Removed
 
@@ -34,6 +36,7 @@ This release has an [MSRV][] of 1.89.
 
 - A `FilterGraph` with several primitives sums their expansions instead of taking their union, so a chain of primitives no longer underestimates how far its output and source extend. ([#2087][] by [@LaurenzV][])
 - A path with a cubic that is almost straight in places is no longer dropped (flattening could put a `NaN` point in the straight segment). (by [@taj-p][])
+- `BlurredRoundedRectangle`'s encoding blurring with `std_dev / √2` instead of `std_dev`. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.4.0][] - 2026-11-11
 
@@ -323,6 +326,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [@upsuper]: https://github.com/upsuper
 [@valadaptive]: https://github.com/valadaptive
 [@waywardmonkeys]: https://github.com/waywardmonkeys
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 
 [#1159]: https://github.com/linebender/vello/pull/1159
 [#1203]: https://github.com/linebender/vello/pull/1203
@@ -422,6 +426,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2039]: https://github.com/linebender/vello/pull/2039
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2062]: https://github.com/linebender/vello/pull/2062
 [#2087]: https://github.com/linebender/vello/pull/2087
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...HEAD

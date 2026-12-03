@@ -15,6 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Fixed
 
 - Prefix-sum lookups no longer index workgroup arrays with an underflowed index in the discarded arm of a `select`, which caused a device loss on Mali GPUs for any scene containing a path. ([#1817][] by [@lexoliu][])
+- `Scene::draw_blurred_rounded_rect` and `draw_blurred_rounded_rect_in` blurring with `std_dev / √2` instead of `std_dev`; `draw_blurred_rounded_rect` now paints up to `3 * std_dev` beyond the rectangle, and draws it unblurred for a negative or NaN `std_dev`, where a negative one shrank it. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.12.0][] - 2026-11-11
 
@@ -390,6 +391,7 @@ This release has an [MSRV][] of 1.75.
 [@TrueDoctor]: https://github.com/TrueDoctor
 [@waywardmonkeys]: https://github.com/waywardmonkeys
 [@xStrom]: https://github.com/xStrom
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@yutannihilation]: https://github.com/yutannihilation
 [@zlstringham]: https://github.com/zlstringham
 
@@ -510,6 +512,7 @@ This release has an [MSRV][] of 1.75.
 [#1992]: https://github.com/linebender/vello/pull/1992
 [#1996]: https://github.com/linebender/vello/pull/1996
 [#2000]: https://github.com/linebender/vello/pull/2000
+[#2062]: https://github.com/linebender/vello/pull/2062
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
 [0.12.0]: https://github.com/linebender/vello/compare/v0.11.0...v0.12.0
