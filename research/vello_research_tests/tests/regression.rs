@@ -9,7 +9,7 @@ use scenes::ImageCache;
 use scenes::SimpleText;
 use vello::{
     AaConfig, RendererOptions, Scene,
-    kurbo::{Affine, Rect, RoundedRect, Stroke},
+    kurbo::{Affine, BezPath, Rect, RoundedRect, Stroke},
     peniko::{
         Blob, Brush, Color, ColorStop, Extend, Gradient, ImageAlphaType, ImageBrush, ImageData,
         ImageFormat, ImageQuality, InterpolationAlphaSpace, color::palette,
@@ -450,4 +450,47 @@ fn many_bins_gpu() {
 #[cfg_attr(skip_gpu_tests, ignore)]
 fn many_bins_cpu() {
     many_bins(true);
+}
+
+/// Test for <https://github.com/linebender/vello/issues/1483>
+///
+/// A stroke whose outer edge lies on the target's top edge must not fill the top row of tiles.
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn stroke_rect_on_top_edge() {
+    let mut scene = Scene::new();
+    scene.stroke(
+        &Stroke::new(1.0),
+        Affine::IDENTITY,
+        palette::css::RED,
+        None,
+        &Rect::from_origin_size((113.5, 0.5), (103.0, 61.0)),
+    );
+    let params = TestParams::new("stroke_rect_on_top_edge", 240, 72);
+    snapshot_test_sync(scene, &params)
+        .unwrap()
+        .assert_mean_less_than(0.001);
+}
+
+/// Like [`stroke_rect_on_top_edge`], for a closed path that starts with a quad.
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn stroke_quad_on_top_edge() {
+    let mut path = BezPath::new();
+    path.move_to((20.5, 0.5));
+    path.quad_to((183.5, 0.5), (183.5, 61.0));
+    path.line_to((20.5, 61.0));
+    path.close_path();
+    let mut scene = Scene::new();
+    scene.stroke(
+        &Stroke::new(1.0),
+        Affine::IDENTITY,
+        palette::css::RED,
+        None,
+        &path,
+    );
+    let params = TestParams::new("stroke_quad_on_top_edge", 200, 72);
+    snapshot_test_sync(scene, &params)
+        .unwrap()
+        .assert_mean_less_than(0.001);
 }
