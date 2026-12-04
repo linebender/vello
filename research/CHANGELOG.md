@@ -20,6 +20,7 @@ This release has an [MSRV][] of 1.89.
 
 - Prefix-sum lookups no longer index workgroup arrays with an underflowed index in the discarded arm of a `select`, which caused a device loss on Mali GPUs for any scene containing a path. ([#1817][] by [@lexoliu][])
 - Images rendering as transparent on every frame after a frame with no image, gradient or glyph content. ([#2090][] by [@waywardmonkeys][])
+- Circles, ellipses, arcs and rounded rects drawn with a large scale in their transform are approximated within 0.1 px after the transform, rather than within 0.1 in their own coordinates. ([#2132][] by [@waywardmonkeys][])
 
 ## [0.12.0][] - 2026-11-11
 
@@ -517,6 +518,7 @@ This release has an [MSRV][] of 1.75.
 [#2000]: https://github.com/linebender/vello/pull/2000
 [#2090]: https://github.com/linebender/vello/pull/2090
 [#2124]: https://github.com/linebender/vello/pull/2124
+[#2132]: https://github.com/linebender/vello/pull/2132
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
 [0.12.0]: https://github.com/linebender/vello/compare/v0.11.0...v0.12.0

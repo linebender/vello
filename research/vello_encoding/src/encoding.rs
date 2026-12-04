@@ -243,9 +243,16 @@ impl Encoding {
 
     /// Encodes a shape. If `is_fill` is true, all subpaths will be automatically closed.
     /// Returns `true` if a non-zero number of segments were encoded.
+    ///
+    /// Curves that aren't Bézier segments, such as arcs, are approximated to within 0.1 after the
+    /// current transform (the last one given to [`Self::encode_transform`]) is applied; see
+    /// [`shape_tolerance`](crate::shape_tolerance). A transform applied later, by
+    /// [`Self::append`], isn't accounted for.
     pub fn encode_shape(&mut self, shape: &impl Shape, is_fill: bool) -> bool {
+        let tolerance =
+            crate::shape_tolerance(self.transforms.last().unwrap_or(&Transform::IDENTITY));
         let mut encoder = self.encode_path(is_fill);
-        encoder.shape(shape);
+        encoder.path_elements(shape.path_elements(tolerance));
         encoder.finish(true) != 0
     }
 
@@ -627,7 +634,31 @@ impl StreamOffsets {
 
 #[cfg(test)]
 mod tests {
+    use peniko::kurbo::{Affine, Circle};
     use peniko::{Extend, ImageQuality};
+
+    use super::{Encoding, Transform};
+
+    fn circle_segments(circle: Circle, transform: Affine) -> u32 {
+        let mut encoding = Encoding::new();
+        encoding.encode_transform(Transform::from_kurbo(&transform));
+        encoding.encode_shape(&circle, true);
+        encoding.n_path_segments
+    }
+
+    #[test]
+    fn shape_tolerance_follows_transform() {
+        let unscaled = circle_segments(Circle::new((0., 0.), 20_000.), Affine::IDENTITY);
+        let scaled = circle_segments(Circle::new((0., 0.), 1.), Affine::scale(20_000.));
+        let rotated = circle_segments(
+            Circle::new((0., 0.), 1.),
+            Affine::rotate(1.0).then_scale(20_000.),
+        );
+        let small = circle_segments(Circle::new((0., 0.), 1.), Affine::IDENTITY);
+        assert!(unscaled > small);
+        assert_eq!(scaled, unscaled);
+        assert_eq!(rotated, unscaled);
+    }
 
     #[test]
     fn ensure_image_quality_values() {
