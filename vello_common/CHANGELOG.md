@@ -25,6 +25,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `ProbeFeature::Filter` is renamed to `ProbeFeature::GaussianBlur`. (by [@LaurenzV][])
 - `MultiAtlasManager`, and therefore `ImageCache` and the glyph cache, uses shelf packing. Allocation cost no longer grows with fragmentation, which removes the slowdown when many glyphs are cached and evicted. Heights are rounded up to shelf sizes, so large images pack less densely, and each atlas holds fewer than 64k live allocations. (by [@grebmeg][])
 - Breaking change: `multi_atlas::AllocId` is an opaque Vello type instead of a re-export of `guillotiere::AllocId`. (by [@grebmeg][])
+- `Pixmap::from_parts` no longer panics when the capacity of `data` is not a multiple of 4. (by [@LaurenzV][])
 
 ### Removed
 
