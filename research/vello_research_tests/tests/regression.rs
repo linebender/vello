@@ -11,8 +11,8 @@ use vello::{
     AaConfig, RendererOptions, Scene,
     kurbo::{Affine, BezPath, Rect, RoundedRect, Stroke},
     peniko::{
-        Blob, Brush, Color, ColorStop, Extend, Gradient, ImageAlphaType, ImageBrush, ImageData,
-        ImageFormat, ImageQuality, InterpolationAlphaSpace, color::palette,
+        Blob, Brush, Color, ColorStop, Extend, FontData, Gradient, ImageAlphaType, ImageBrush,
+        ImageData, ImageFormat, ImageQuality, InterpolationAlphaSpace, color::palette,
     },
     util::{RenderContext, block_on_wgpu},
     wgpu::{
@@ -490,6 +490,35 @@ fn stroke_quad_on_top_edge() {
         &path,
     );
     let params = TestParams::new("stroke_quad_on_top_edge", 200, 72);
+    snapshot_test_sync(scene, &params)
+        .unwrap()
+        .assert_mean_less_than(0.001);
+}
+
+/// Test for <https://github.com/linebender/vello/issues/2019>
+///
+/// Glyphs that also have an `EBDT` mask strike should be drawn from their outlines.
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn ebdt_glyphs_with_outlines() {
+    const FONT: &[u8] = include_bytes!("../../../assets/ebdt/ebdt.ttf");
+    let font = FontData::new(Blob::new(Arc::new(FONT)), 0);
+    let font_size = 48.;
+    let mut scene = Scene::new();
+    SimpleText::new().add_var_run(
+        &mut scene,
+        Some(&font),
+        font_size,
+        &[],
+        palette::css::ORANGE,
+        Affine::translate((4., f64::from(font_size))),
+        None,
+        None,
+        vello::peniko::Fill::NonZero,
+        "AB",
+        false,
+    );
+    let params = TestParams::new("ebdt_glyphs_with_outlines", 80, 56);
     snapshot_test_sync(scene, &params)
         .unwrap()
         .assert_mean_less_than(0.001);
