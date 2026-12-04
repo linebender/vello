@@ -194,6 +194,11 @@ impl RenderContext {
 ///
 /// Because of this, we need to create an "intermediate" texture which we render to, and then blit to the surface.
 fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, TextureView) {
+    let mut usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
+    // Debug layers are drawn into the target with a render pass.
+    if cfg!(feature = "debug_layers") {
+        usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+    }
     let target_texture = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
@@ -204,7 +209,7 @@ fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, Texture
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage,
         format: TextureFormat::Rgba8Unorm,
         view_formats: &[],
     });
