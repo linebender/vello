@@ -575,16 +575,3 @@ fn compose_src_in_layer_in_filter_in_clip_rect(ctx: &mut impl Renderer) {
     ctx.pop_layer();
     ctx.pop_clip();
 }
-
-#[vello_test]
-fn compose_copy_layer_with_clip_popped_inside(ctx: &mut impl Renderer) {
-    ctx.set_paint(YELLOW);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
-
-    ctx.push_clip_rect(&Rect::new(20.0, 20.0, 80.0, 80.0));
-    ctx.push_blend_layer(BlendMode::new(Mix::Normal, Compose::Copy));
-    ctx.pop_clip();
-    ctx.set_paint(BLUE);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
-    ctx.pop_layer();
-}
