@@ -205,7 +205,11 @@ impl Scene {
                 self.encoding.encode_transform(t);
                 self.encoding.encode_fill_style(fill);
                 #[cfg(feature = "bump_estimate")]
-                self.estimator.count_path(clip.path_elements(0.1), &t, None);
+                self.estimator.count_path(
+                    clip.path_elements(vello_encoding::shape_tolerance(&t)),
+                    &t,
+                    None,
+                );
                 self.encoding.encode_shape(clip, true)
             }
             StyleRef::Stroke(stroke) => {
@@ -335,8 +339,11 @@ impl Scene {
             }
             self.encoding.encode_brush(brush, 1.0);
             #[cfg(feature = "bump_estimate")]
-            self.estimator
-                .count_path(shape.path_elements(0.1), &t, None);
+            self.estimator.count_path(
+                shape.path_elements(vello_encoding::shape_tolerance(&t)),
+                &t,
+                None,
+            );
         }
     }
 
@@ -351,8 +358,8 @@ impl Scene {
     ) {
         // The setting for tolerance are a compromise. For most applications,
         // shape tolerance doesn't matter, as the input is likely Bézier paths,
-        // which is exact. Note that shape tolerance is hard-coded as 0.1 in
-        // the encoding crate.
+        // which is exact. Without dashing, the encoder approximates shapes
+        // to within 0.1 after the transform (see `shape_tolerance`).
         //
         // Stroke tolerance is a different matter. Generally, the cost scales
         // with inverse O(n^6), so there is moderate rendering cost to setting

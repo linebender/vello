@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use peniko::Fill;
 use peniko::kurbo::{Cap, Join, Shape, Stroke};
 
-use super::Monoid;
+use super::{Monoid, Transform};
 
 /// Data structure encoding stroke or fill style.
 #[derive(Clone, Copy, Debug, Zeroable, Pod, Default, PartialEq)]
@@ -651,9 +651,13 @@ impl<'a> PathEncoder<'a> {
         self.state = PathState::Start;
     }
 
-    /// Encodes a shape.
+    /// Encodes a shape, approximating any curves that aren't Bézier segments, such as arcs, to
+    /// within 0.1 in the shape's coordinates.
+    ///
+    /// [`Encoding::encode_shape`](crate::Encoding::encode_shape) accounts for the transform
+    /// instead.
     pub fn shape(&mut self, shape: &impl Shape) {
-        self.path_elements(shape.path_elements(0.1));
+        self.path_elements(shape.path_elements(SHAPE_TOLERANCE));
     }
 
     /// Encodes a path iterator
@@ -839,6 +843,23 @@ impl skrifa::outline::OutlinePen for PathEncoder<'_> {
 }
 
 const EPSILON: f32 = 1e-12;
+
+/// The maximum distance between a shape and the Bézier segments that approximate it.
+const SHAPE_TOLERANCE: f64 = 0.1;
+
+/// The tolerance in a shape's own coordinates that keeps its approximation by Bézier segments
+/// within 0.1 after `transform` is applied.
+///
+/// This is 0.1 divided by the transform's largest scale factor, or 0.1 if that factor is zero or
+/// not finite.
+pub fn shape_tolerance(transform: &Transform) -> f64 {
+    let scale = transform.to_kurbo().spectral_norm();
+    if scale.is_finite() && scale > 0.0 {
+        SHAPE_TOLERANCE / scale
+    } else {
+        SHAPE_TOLERANCE
+    }
+}
 
 #[cfg(test)]
 mod tests {
