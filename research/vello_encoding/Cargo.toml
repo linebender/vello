@@ -30,3 +30,4 @@ skrifa = { workspace = true, features = ["std"] }
 peniko = { workspace = true, default-features = true }
 guillotiere = { workspace = true, features = ["std"] }
 smallvec = { workspace = true }
+hashbrown = { workspace = true }

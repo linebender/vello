@@ -4724,6 +4724,7 @@ version = "0.12.0"
 dependencies = [
  "bytemuck",
  "guillotiere",
+ "hashbrown 0.17.1",
  "peniko",
  "skrifa 0.50.0",
  "smallvec",
