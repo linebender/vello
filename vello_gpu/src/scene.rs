@@ -444,6 +444,10 @@ impl Scene {
     ///
     /// Note that unlike `push_clip_layer`, it is permissible to have pending
     /// pushed clips before finishing the rendering operation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the clip was pushed outside the current layer.
     pub fn pop_clip(&mut self) {
         self.viewport_state.pop_clip();
     }
@@ -838,6 +842,10 @@ impl Scene {
     }
 
     /// Pop the last pushed layer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if clips pushed inside the layer have not been popped.
     pub fn pop_layer(&mut self) {
         self.viewport_state.pop_layer(self.recorder.pop_layer());
         self.root_transforms.pop_root();
@@ -1097,6 +1105,26 @@ mod tests {
     #[cfg(all(feature = "text", feature = "full_image_support"))]
     use vello_common::peniko::{Blob, FontData};
     use vello_common::record::Drawable;
+
+    #[test]
+    #[should_panic(
+        expected = "a clip pushed outside the current layer must not be popped inside it"
+    )]
+    fn pop_clip_pushed_outside_layer_panics() {
+        let mut scene = Scene::new(10, 10);
+        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        scene.push_opacity_layer(0.5);
+        scene.pop_clip();
+    }
+
+    #[test]
+    #[should_panic(expected = "clips pushed inside a layer must be popped before the layer")]
+    fn pop_layer_with_active_inner_clip_panics() {
+        let mut scene = Scene::new(10, 10);
+        scene.push_opacity_layer(0.5);
+        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        scene.pop_layer();
+    }
 
     #[test]
     fn recorded_rect_bbox_rounds_fractional_outward() {

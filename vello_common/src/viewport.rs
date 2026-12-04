@@ -3,7 +3,7 @@
 
 //! Shared viewport state.
 
-use crate::clip::{ClipRef, ClipState};
+use crate::clip::{ClipNesting, ClipRef, ClipState};
 use crate::filter::FilterData;
 use crate::geometry::{RectU16, SizeU16};
 use crate::kurbo::{Affine, BezPath, Rect};
@@ -27,6 +27,7 @@ pub fn layer_needs_clip(blend_mode: BlendMode, is_filter_layer: bool) -> bool {
 #[derive(Debug)]
 pub struct ViewportState {
     clip_state: ClipState,
+    clip_nesting: ClipNesting,
     strip_generator: StripGenerator,
     strip_generator_stack: Vec<StripGenerator>,
     level: Level,
@@ -37,6 +38,7 @@ impl ViewportState {
     pub fn new(width: u16, height: u16, level: Level) -> Self {
         Self {
             clip_state: ClipState::new(),
+            clip_nesting: ClipNesting::default(),
             strip_generator: StripGenerator::new(width, height, level),
             strip_generator_stack: Vec::new(),
             level,
@@ -81,6 +83,7 @@ impl ViewportState {
         filter_data: Option<&FilterData>,
         strip_storage: &mut StripStorage,
     ) -> Option<LayerClip> {
+        self.clip_nesting.push_layer();
         let needs_clip = clip_path.is_some() || layer_needs_clip(blend_mode, filter_data.is_some());
         let layer_clip = needs_clip
             .then(|| {
@@ -111,6 +114,7 @@ impl ViewportState {
         transform: Affine,
         aliasing_threshold: Option<u8>,
     ) {
+        self.clip_nesting.push_clip();
         self.clip_state.push_clip_path(
             path,
             &mut self.strip_generator,
@@ -122,12 +126,14 @@ impl ViewportState {
 
     /// Push a rectangular clip path in viewport coordinates.
     pub fn push_clip_rect(&mut self, rect: &Rect) {
+        self.clip_nesting.push_clip();
         self.clip_state
             .push_clip_rect(rect, &mut self.strip_generator);
     }
 
     /// Pop the last clip path.
     pub fn pop_clip(&mut self) {
+        self.clip_nesting.pop_clip();
         self.clip_state.pop_clip();
     }
 
@@ -147,6 +153,7 @@ impl ViewportState {
 
     /// Pop the layer last pushed with [`Self::push_layer`].
     pub fn pop_layer(&mut self, popped: PoppedLayer) {
+        self.clip_nesting.pop_layer();
         if popped == PoppedLayer::Filter {
             self.pop_root_viewport();
         }
@@ -158,12 +165,13 @@ impl ViewportState {
             .pop()
             .expect("root viewport stack underflow");
 
-        self.clip_state.pop_root_viewport(&mut self.strip_generator);
+        self.clip_state.pop_root_viewport();
     }
 
     /// Reset strip generation and clipping for a new viewport.
     pub fn reset(&mut self, width: u16, height: u16) {
         self.clip_state.reset();
+        self.clip_nesting.reset();
         self.strip_generator_stack.clear();
         self.strip_generator.reset(width, height);
     }
