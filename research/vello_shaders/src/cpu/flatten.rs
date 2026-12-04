@@ -8,7 +8,7 @@ use super::{
     euler::{
         CubicParams, EulerParams, EulerSeg, TANGENT_THRESH, espc_int_approx, espc_int_inv_approx,
     },
-    util::{ROBUST_EPSILON, Transform, Vec2},
+    util::{Transform, Vec2},
 };
 use vello_encoding::math::f16_to_f32;
 use vello_encoding::{
@@ -47,13 +47,18 @@ fn eval_cubic_and_deriv(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f32) -> (Vec2
     (p, q)
 }
 
+/// The squared length a control handle must exceed to be used as a tangent.
+///
+/// This matches `EPS` in `flatten.wgsl`.
+const TANGENT_EPSILON: f32 = 1e-12;
+
 fn cubic_start_tangent(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> Vec2 {
     let d01 = p1 - p0;
     let d02 = p2 - p0;
     let d03 = p3 - p0;
-    if d01.length_squared() > ROBUST_EPSILON {
+    if d01.length_squared() > TANGENT_EPSILON {
         d01
-    } else if d02.length_squared() > ROBUST_EPSILON {
+    } else if d02.length_squared() > TANGENT_EPSILON {
         d02
     } else {
         d03
@@ -64,9 +69,9 @@ fn cubic_end_tangent(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> Vec2 {
     let d23 = p3 - p2;
     let d13 = p3 - p1;
     let d03 = p3 - p0;
-    if d23.length_squared() > ROBUST_EPSILON {
+    if d23.length_squared() > TANGENT_EPSILON {
         d23
-    } else if d13.length_squared() > ROBUST_EPSILON {
+    } else if d13.length_squared() > TANGENT_EPSILON {
         d13
     } else {
         d03
