@@ -84,6 +84,9 @@ impl ViewportState {
         strip_storage: &mut StripStorage,
     ) -> Option<LayerClip> {
         self.clip_nesting.push_layer();
+        // TODO: The layer clip already includes the exact active clip, but non-filter layers still
+        // clip their contents to it as well, so anti-aliased clip edges are applied twice. Clip
+        // the contents to the pixel bounds of the active clip instead, like for filter layers.
         let needs_clip = clip_path.is_some() || layer_needs_clip(blend_mode, filter_data.is_some());
         let layer_clip = needs_clip
             .then(|| {
