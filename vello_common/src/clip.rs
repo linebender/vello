@@ -170,7 +170,8 @@ struct ClipFrame {
     parent_context: ClipContext,
     /// The accumulated source shift of the current layer.
     source_shift: Affine,
-    /// The bounds of the parent's clip, expanded by the source padding of the filter layer.
+    /// The bounds of the parent's clip in the filter's shifted coordinates, expanded by the
+    /// source padding of the filter layer.
     input_bounds: Option<RectU16>,
     /// The clips in `raw_clips` from this index on were pushed inside this frame.
     first_clip: usize,
@@ -186,7 +187,9 @@ struct ClipFrame {
 // the clip stack eagerly generates strips for each clip path that is clipped to the original
 // viewport, those generated clip paths cannot just be translated on demand to account for the
 // source shift of the filter layer. Therefore, every time a new filter layer is pushed, we need
-// to regenerate the clip context for that specific layer to ensure clips are applied correctly.
+// to regenerate the clip context for that specific layer. Clips pushed before the filter layer
+// are not replayed as-is: they are replaced by the padded bounding box of the active clip (see
+// `ClipState::push_root_viewport`), and only clips pushed inside the filter layer are replayed.
 /// State for managing clip paths across multiple viewports.
 #[derive(Debug)]
 pub struct ClipState {
@@ -234,7 +237,12 @@ impl ClipState {
         self.context.get()
     }
 
-    /// Push a new root viewport.
+    /// Push a new root viewport for a filter layer.
+    ///
+    /// Clips pushed before this call are replaced by their bounding box, shifted into the filter's
+    /// coordinates and expanded by `source_padding`, so the filter sees the content it needs near
+    /// the clip edges. The exact clip is applied when the filter layer is composited back into its
+    /// parent.
     pub fn push_root_viewport(
         &mut self,
         source_padding: PaddingU16,
