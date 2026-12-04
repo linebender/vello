@@ -336,6 +336,8 @@ pub struct Renderer {
     shaders: FullShaders,
     #[cfg(feature = "debug_layers")]
     debug: debug::DebugRenderer,
+    #[cfg(feature = "debug_layers")]
+    debug_layers: DebugLayers,
     #[cfg(feature = "wgpu-profiler")]
     #[doc(hidden)] // End-users of Vello should not have `wgpu-profiler` enabled.
     /// The profiler used with events for this renderer. This is *not* treated as public API.
@@ -452,6 +454,8 @@ impl Renderer {
             shaders,
             #[cfg(feature = "debug_layers")]
             debug,
+            #[cfg(feature = "debug_layers")]
+            debug_layers: DebugLayers::none(),
             #[cfg(feature = "wgpu-profiler")]
             profiler: GpuProfiler::new(device, GpuProfilerSettings::default())?,
             #[cfg(feature = "wgpu-profiler")]
@@ -481,17 +485,36 @@ impl Renderer {
         texture: &TextureView,
         params: &RenderParams,
     ) -> Result<()> {
-        let (recording, target) = render::render_full(
-            scene,
+        let mut render = Render::new();
+        // Validation needs a readback, which this path doesn't do.
+        #[cfg(feature = "debug_layers")]
+        let debug_layers =
+            DebugLayers::from_bits(self.debug_layers.bits() & !DebugLayers::VALIDATION.bits());
+        #[cfg(feature = "debug_layers")]
+        render.capture_debug_buffers(debug_layers);
+        let mut recording = render.render_encoding_coarse(
+            scene.encoding(),
             &mut self.resolver,
             &self.shaders,
             &mut self.image_atlas,
             params,
+            false,
         );
-        let external_resources = [ExternalResource::Image(
-            *target.as_image().unwrap(),
-            texture,
-        )];
+        let target = render.out_image();
+        render.record_fine(&self.shaders, &mut recording);
+        #[cfg(feature = "debug_layers")]
+        if let Some(captured) = render.take_captured_buffers() {
+            self.debug.render(
+                &mut recording,
+                target,
+                &captured,
+                params,
+                None,
+                debug_layers,
+            );
+            captured.release_buffers(&mut recording);
+        }
+        let external_resources = [ExternalResource::Image(target, texture)];
         self.engine.run_recording(
             device,
             queue,
@@ -604,6 +627,19 @@ impl Renderer {
         self.override_image(&handle, None);
     }
 
+    /// Set the debug layers drawn over the output of [`render_to_texture`](Self::render_to_texture).
+    ///
+    /// While any layer is enabled, the target texture must also have the
+    /// [`wgpu::TextureUsages::RENDER_ATTACHMENT`] flag set.
+    ///
+    /// [`DebugLayers::VALIDATION`] needs to read back GPU buffers, so it is ignored here; it is only
+    /// supported by `render_to_texture_async`.
+    #[cfg(feature = "debug_layers")]
+    #[doc(hidden)] // End-users of Vello should not have `debug_layers` enabled.
+    pub fn set_debug_layers(&mut self, layers: DebugLayers) {
+        self.debug_layers = layers;
+    }
+
     /// Reload the shaders. This should only be used during `vello` development
     #[cfg(feature = "hot_reload")]
     #[doc(hidden)] // End-users of Vello should not have `hot_reload` enabled.
@@ -665,7 +701,15 @@ impl Renderer {
         }
 
         let result = self
-            .render_to_texture_async_internal(device, queue, scene, texture, params)
+            .render_to_texture_async_internal(
+                device,
+                queue,
+                scene,
+                texture,
+                params,
+                #[cfg(feature = "debug_layers")]
+                debug_layers,
+            )
             .await?;
 
         #[cfg(feature = "debug_layers")]
@@ -677,22 +721,24 @@ impl Renderer {
                 recording::ImageFormat::Rgba8,
             );
             if let Some(captured) = result.captured {
-                let bump = result.bump.as_ref().unwrap();
-                // TODO: We could avoid this download if `DebugLayers::VALIDATION` is unset.
-                let downloads = DebugDownloads::map(&self.engine, &captured, bump).await?;
+                let downloads = if debug_layers.contains(DebugLayers::VALIDATION) {
+                    let bump = result.bump.as_ref().unwrap();
+                    Some(DebugDownloads::map(&self.engine, &captured, bump).await?)
+                } else {
+                    None
+                };
                 self.debug.render(
                     &mut recording,
                     target_proxy,
                     &captured,
-                    bump,
                     params,
-                    &downloads,
+                    downloads.as_ref(),
                     debug_layers,
                 );
-
-                // TODO: this sucks. better to release everything in a helper
-                // TODO: it would be much better to have a way to safely destroy a buffer.
-                self.engine.free_download(captured.lines);
+                if downloads.is_some() {
+                    // TODO: it would be much better to have a way to safely destroy a buffer.
+                    self.engine.free_download(captured.lines);
+                }
                 captured.release_buffers(&mut recording);
             }
             let external_resources = [ExternalResource::Image(target_proxy, texture)];
@@ -728,12 +774,15 @@ impl Renderer {
         scene: &Scene,
         texture: &TextureView,
         params: &RenderParams,
+        #[cfg(feature = "debug_layers")] debug_layers: DebugLayers,
     ) -> Result<RenderResult> {
         let mut render = Render::new();
+        #[cfg(feature = "debug_layers")]
+        render.capture_debug_buffers(debug_layers);
         let encoding = scene.encoding();
         // TODO: turn this on; the download feature interacts with CPU dispatch.
         // Currently this is always enabled when the `debug_layers` setting is enabled as the bump
-        // counts are used for debug visualiation.
+        // counts are used to validate the line soup.
         let robust = cfg!(feature = "debug_layers");
         let recording = render.render_encoding_coarse(
             encoding,

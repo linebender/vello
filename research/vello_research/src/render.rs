@@ -7,8 +7,8 @@ use crate::recording::{BufferProxy, ImageFormat, ImageProxy, Recording, Resource
 use crate::shaders::FullShaders;
 use crate::{AaConfig, RenderParams};
 
-#[cfg(feature = "wgpu")]
-use crate::Scene;
+#[cfg(feature = "debug_layers")]
+use crate::debug::DebugLayers;
 
 use vello_encoding::{Encoding, Resolver, WorkgroupSize, make_mask_lut, make_mask_lut_16};
 
@@ -25,6 +25,8 @@ pub struct Render {
     fine_resources: Option<FineResources>,
     mask_buf: Option<ResourceProxy>,
 
+    #[cfg(feature = "debug_layers")]
+    debug_layers: DebugLayers,
     #[cfg(feature = "debug_layers")]
     captured_buffers: Option<CapturedBuffers>,
 }
@@ -59,17 +61,15 @@ struct FineResources {
 /// `debug_layers` feature is enabled. The contents of these buffers remain GPU resident
 /// and must be freed directly by the caller.
 ///
-/// Some of these buffers are also scheduled for a download to allow their contents to be
-/// processed for CPU-side validation. These buffers are documented as such.
+/// `lines` is also scheduled for download when [`DebugLayers::VALIDATION`] is requested, so
+/// that its contents can be validated on the CPU.
 #[cfg(feature = "debug_layers")]
 pub struct CapturedBuffers {
     pub sizes: vello_encoding::BufferSizes,
-
-    /// Buffers that remain GPU-only
     pub path_bboxes: BufferProxy,
-
-    /// Buffers scheduled for download
     pub lines: BufferProxy,
+    /// The bump allocators, whose `lines` count gives the number of valid entries in `lines`.
+    pub bump: BufferProxy,
 }
 
 #[cfg(feature = "debug_layers")]
@@ -77,38 +77,8 @@ impl CapturedBuffers {
     pub fn release_buffers(self, recording: &mut Recording) {
         recording.free_buffer(self.path_bboxes);
         recording.free_buffer(self.lines);
+        recording.free_buffer(self.bump);
     }
-}
-
-#[cfg(feature = "wgpu")]
-pub(crate) fn render_full(
-    scene: &Scene,
-    resolver: &mut Resolver,
-    shaders: &FullShaders,
-    image_atlas: &mut Option<ImageProxy>,
-    params: &RenderParams,
-) -> (Recording, ResourceProxy) {
-    render_encoding_full(scene.encoding(), resolver, shaders, image_atlas, params)
-}
-
-#[cfg(feature = "wgpu")]
-/// Create a single recording with both coarse and fine render stages.
-///
-/// This function is not recommended when the scene can be complex, as it does not
-/// implement robust dynamic memory.
-pub(crate) fn render_encoding_full(
-    encoding: &Encoding,
-    resolver: &mut Resolver,
-    shaders: &FullShaders,
-    image_atlas: &mut Option<ImageProxy>,
-    params: &RenderParams,
-) -> (Recording, ResourceProxy) {
-    let mut render = Render::new();
-    let mut recording =
-        render.render_encoding_coarse(encoding, resolver, shaders, image_atlas, params, false);
-    let out_image = render.out_image();
-    render.record_fine(shaders, &mut recording);
-    (recording, out_image.into())
 }
 
 impl Default for Render {
@@ -124,8 +94,21 @@ impl Render {
             fine_resources: None,
             mask_buf: None,
             #[cfg(feature = "debug_layers")]
+            debug_layers: DebugLayers::none(),
+            #[cfg(feature = "debug_layers")]
             captured_buffers: None,
         }
+    }
+
+    /// Keep the buffers visualized by `layers` alive after the coarse phase, so they can be
+    /// drawn after fine rasterization.
+    ///
+    /// Must be called before [`render_encoding_coarse`](Self::render_encoding_coarse). The
+    /// captured buffers must then be taken with
+    /// [`take_captured_buffers`](Self::take_captured_buffers) and released.
+    #[cfg(feature = "debug_layers")]
+    pub fn capture_debug_buffers(&mut self, layers: DebugLayers) {
+        self.debug_layers = layers;
     }
 
     /// Prepare a recording for the coarse rasterization phase.
@@ -528,31 +511,25 @@ impl Render {
         if robust {
             recording.download(*bump_buf.as_buf().unwrap());
         }
-        recording.free_resource(bump_buf);
 
         #[cfg(feature = "debug_layers")]
-        {
-            if robust {
-                let path_bboxes = *path_bbox_buf.as_buf().unwrap();
-                let lines = *lines_buf.as_buf().unwrap();
+        if !self.debug_layers.is_empty() {
+            let lines = *lines_buf.as_buf().unwrap();
+            if self.debug_layers.contains(DebugLayers::VALIDATION) {
                 recording.download(lines);
-
-                self.captured_buffers = Some(CapturedBuffers {
-                    sizes: cpu_config.buffer_sizes,
-                    path_bboxes,
-                    lines,
-                });
-            } else {
-                recording.free_resource(path_bbox_buf);
-                recording.free_resource(lines_buf);
             }
-        }
-        #[cfg(not(feature = "debug_layers"))]
-        {
-            recording.free_resource(path_bbox_buf);
-            recording.free_resource(lines_buf);
+            self.captured_buffers = Some(CapturedBuffers {
+                sizes: cpu_config.buffer_sizes,
+                path_bboxes: *path_bbox_buf.as_buf().unwrap(),
+                lines,
+                bump: *bump_buf.as_buf().unwrap(),
+            });
+            return recording;
         }
 
+        recording.free_resource(bump_buf);
+        recording.free_resource(path_bbox_buf);
+        recording.free_resource(lines_buf);
         recording
     }
 
