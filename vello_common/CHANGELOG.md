@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Changed
+
+- `Pixmap::from_parts` no longer panics when the capacity of `data` is not a multiple of 4. ([#2133][] by [@LaurenzV][])
+
 ## [0.5.0][] - 2026-12-07
 
 This release has an [MSRV][] of 1.89.
@@ -435,6 +439,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2103]: https://github.com/linebender/vello/pull/2103
 [#2104]: https://github.com/linebender/vello/pull/2104
 [#2107]: https://github.com/linebender/vello/pull/2107
+[#2133]: https://github.com/linebender/vello/pull/2133
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

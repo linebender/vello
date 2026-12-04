@@ -15,6 +15,11 @@ use crate::util::{Div255Ext, narrow, unpremultiply, widen};
 #[cfg(feature = "png")]
 extern crate std;
 
+const _: () = assert!(
+    align_of::<PremulRgba8>() == 1,
+    "`Pixmap::data` casts a byte buffer that is not guaranteed to be aligned to `PremulRgba8`"
+);
+
 /// A pixmap of premultiplied RGBA8 values backed by [`u8`][core::u8].
 #[derive(Debug, Clone)]
 pub struct Pixmap {
@@ -23,7 +28,7 @@ pub struct Pixmap {
     /// Height of the pixmap in pixels.
     height: u16,
     /// Buffer of the pixmap in RGBA8 format.
-    buf: Vec<PremulRgba8>,
+    buf: Vec<u8>,
     /// Whether the pixmap may have non-opaque pixels.
     ///
     /// Note: This may become stale if pixels are modified via [`data_mut()`](Self::data_mut),
@@ -96,7 +101,7 @@ impl Pixmap {
     ///
     /// All pixels are initialized to transparent black.
     pub fn new(width: u16, height: u16) -> Self {
-        let buf = vec![PremulRgba8::from_u32(0); width as usize * height as usize];
+        let buf = vec![0; usize::from(width) * usize::from(height) * 4];
         Self {
             width,
             height,
@@ -112,8 +117,7 @@ impl Pixmap {
     ///
     /// # Panics
     ///
-    /// - Panics if `data` is not exactly `width * height * 4` bytes long.
-    /// - Panics if the capacity of the vector is not a multiple of 4.
+    /// Panics if `data` is not exactly `width * height * 4` bytes long.
     pub fn from_parts(
         mut data: Vec<u8>,
         width: u16,
@@ -135,13 +139,10 @@ impl Pixmap {
             pixel_metadata.may_have_transparency
         };
 
-        let data: Vec<PremulRgba8> = bytemuck::try_cast_vec(data)
-            .map_err(|(error, _data)| error)
-            .expect("The capacity of the vector needs to be divisible by 4.");
         assert_eq!(
             data.len(),
-            usize::from(width) * usize::from(height),
-            "Expected `data` to have length of exactly `width * height`"
+            usize::from(width) * usize::from(height) * 4,
+            "Expected `data` to have length of exactly `width * height * 4`"
         );
 
         Self {
@@ -159,14 +160,14 @@ impl Pixmap {
     /// black. If the pixmap buffer is larger than required, the buffer is truncated and its
     /// reserved capacity is unchanged.
     pub fn resize(&mut self, width: u16, height: u16) {
-        let new_len = usize::from(width) * usize::from(height);
+        let new_len = usize::from(width) * usize::from(height) * 4;
         // If we're growing, new pixels are transparent black
         if new_len > self.buf.len() {
             self.may_have_transparency = true;
         }
         self.width = width;
         self.height = height;
-        self.buf.resize(new_len, PremulRgba8::from_u32(0));
+        self.buf.resize(new_len, 0);
     }
 
     /// Shrink the capacity of the pixmap buffer to fit the pixmap's current size.
@@ -179,7 +180,7 @@ impl Pixmap {
     /// When calling [`Pixmap::resize`] with a `width * height` smaller than this value, the pixmap
     /// does not need to reallocate.
     pub fn capacity(&self) -> usize {
-        self.buf.capacity()
+        self.buf.capacity() / 4
     }
 
     /// Return the width of the pixmap.
@@ -219,7 +220,7 @@ impl Pixmap {
     /// Use this after modifying pixels via [`data_mut()`](Self::data_mut) or
     /// [`set_pixel()`](Self::set_pixel) when you need accurate opacity information.
     pub fn recompute_may_have_transparency(&mut self) {
-        self.may_have_transparency = self.buf.iter().any(|pixel| pixel.a != 255);
+        self.may_have_transparency = self.data().iter().any(|pixel| pixel.a != 255);
     }
 
     /// Apply an alpha value to the whole pixmap.
@@ -344,8 +345,9 @@ impl Pixmap {
     /// Returns a reference to the underlying data as premultiplied RGBA8.
     ///
     /// The pixels are in row-major order.
+    #[inline]
     pub fn data(&self) -> &[PremulRgba8] {
-        &self.buf
+        bytemuck::cast_slice(self.buf.as_chunks::<4>().0)
     }
 
     // TODO: Now that we have `as_mut`, maybe we don't need the
@@ -355,8 +357,9 @@ impl Pixmap {
     /// Returns a mutable reference to the underlying data as premultiplied RGBA8.
     ///
     /// The pixels are in row-major order.
+    #[inline]
     pub fn data_mut(&mut self) -> &mut [PremulRgba8] {
-        &mut self.buf
+        bytemuck::cast_slice_mut(self.buf.as_chunks_mut::<4>().0)
     }
 
     /// Returns a reference to the underlying data as premultiplied RGBA8.
@@ -364,7 +367,7 @@ impl Pixmap {
     /// The pixels are in row-major order. Each pixel consists of four bytes in the order
     /// `[r, g, b, a]`.
     pub fn data_as_u8_slice(&self) -> &[u8] {
-        bytemuck::cast_slice(&self.buf)
+        &self.buf
     }
 
     /// Returns a mutable reference to the underlying data as premultiplied RGBA8.
@@ -372,7 +375,7 @@ impl Pixmap {
     /// The pixels are in row-major order. Each pixel consists of four bytes in the order
     /// `[r, g, b, a]`.
     pub fn data_as_u8_slice_mut(&mut self) -> &mut [u8] {
-        bytemuck::cast_slice_mut(&mut self.buf)
+        &mut self.buf
     }
 
     /// Return a mutable view into this pixmap's pixel data.
@@ -380,7 +383,7 @@ impl Pixmap {
         PixmapMut {
             width: self.width,
             height: self.height,
-            buf: bytemuck::cast_slice_mut(&mut self.buf),
+            buf: &mut self.buf,
             may_have_transparency: Some(&mut self.may_have_transparency),
         }
     }
@@ -391,14 +394,14 @@ impl Pixmap {
     #[inline(always)]
     pub fn sample(&self, x: u16, y: u16) -> PremulRgba8 {
         let idx = self.width as usize * y as usize + x as usize;
-        self.buf[idx]
+        self.data()[idx]
     }
 
     /// Sample a pixel from a custom-calculated index. This index should be calculated assuming that
     /// the data is stored in row-major order.
     #[inline(always)]
     pub fn sample_idx(&self, idx: u32) -> PremulRgba8 {
-        self.buf[idx as usize]
+        self.data()[idx as usize]
     }
 
     /// Set a pixel in the pixmap at the given coordinates.
@@ -409,7 +412,7 @@ impl Pixmap {
     #[inline(always)]
     pub fn set_pixel(&mut self, x: u16, y: u16, pixel: PremulRgba8) {
         let idx = self.width as usize * y as usize + x as usize;
-        self.buf[idx] = pixel;
+        self.data_mut()[idx] = pixel;
     }
 
     /// Consume the pixmap and return its raw RGBA8 pixel data with the given alpha representation.
@@ -419,10 +422,10 @@ impl Pixmap {
     /// be returned as is without any additional post-processing.
     pub fn take_rgba8(mut self, alpha_type: ImageAlphaType) -> Vec<u8> {
         if self.may_have_transparency && alpha_type == ImageAlphaType::Alpha {
-            unpremultiply_rgba8(bytemuck::cast_slice_mut(&mut self.buf));
+            unpremultiply_rgba8(&mut self.buf);
         }
 
-        bytemuck::cast_vec(self.buf)
+        self.buf
     }
 
     /// Consume the pixmap and attempt to return its raw data as RGB8 pixel data.
@@ -432,13 +435,13 @@ impl Pixmap {
     pub fn try_take_rgb8(mut self, alpha_type: ImageAlphaType) -> Pixels {
         let may_have_transparency =
             if self.may_have_transparency && alpha_type == ImageAlphaType::Alpha {
-                unpremultiply_rgba8(bytemuck::cast_slice_mut(&mut self.buf))
+                unpremultiply_rgba8(&mut self.buf)
             } else {
                 // TODO: Consider still doing a linear scan to redetermine whether the pixmap is opaque.
                 self.may_have_transparency
             };
 
-        let mut data = bytemuck::cast_vec(self.buf);
+        let mut data = self.buf;
         if may_have_transparency {
             Pixels::Rgba8(data)
         } else {
@@ -711,6 +714,15 @@ mod tests {
 
         assert!(!pixmap.may_have_transparency());
         assert_eq!(pixmap.data_as_u8_slice(), data);
+    }
+
+    #[test]
+    fn from_parts_accepts_capacity_not_divisible_by_four() {
+        let mut data = Vec::with_capacity(5);
+        data.extend_from_slice(&[1, 2, 3, 255]);
+        let pixmap = Pixmap::from_parts(data, 1, 1, PixelMetadata::default());
+
+        assert_eq!(pixmap.data_as_u8_slice(), [1, 2, 3, 255]);
     }
 
     #[test]
