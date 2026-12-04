@@ -365,7 +365,12 @@ impl<D> CommandRecorder<D> {
                             .map_or(filter_size, |current| current.max(filter_size)),
                     );
 
-                    (PoppedLayer::Filter, placement.dest_bbox())
+                    let mut dest_bbox = placement.dest_bbox();
+                    if let Some(clip_path) = &recorded_layer.props.clip_path {
+                        dest_bbox = dest_bbox.intersect(clip_path.bbox);
+                    }
+
+                    (PoppedLayer::Filter, dest_bbox)
                 }
             }
         };
@@ -699,6 +704,28 @@ mod tests {
 
         assert_eq!(recorder.layers[2].bbox, RectU16::new(0, 0, 40, 4));
         assert_eq!(recorder.layers[0].bbox, RectU16::new(0, 0, 32, 4));
+    }
+
+    #[test]
+    fn clipped_filter_layer_bounds_in_parent_are_clipped() {
+        let mut recorder = CommandRecorder::<TestDraw>::new(16, 16);
+        let mut props = layer_props();
+        props.clip_path = Some(LayerClip {
+            strip_range: 0..0,
+            thread_idx: 0,
+            bbox: RectU16::new(0, 0, 8, 4),
+        });
+
+        recorder.push_layer(layer_props(), None);
+        recorder.push_layer(
+            props,
+            Some(filter_data(PaddingU16::new(0, 0, 8, 0), PaddingU16::ZERO)),
+        );
+        recorder.push_draw(TestDraw, &[]);
+        recorder.pop_layer();
+        recorder.pop_layer();
+
+        assert_eq!(recorder.layers[0].bbox, RectU16::new(0, 0, 8, 4));
     }
 
     #[test]
