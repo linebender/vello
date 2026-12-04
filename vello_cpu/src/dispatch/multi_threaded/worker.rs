@@ -10,6 +10,7 @@ use vello_common::clip::{ClipRef, PathDataRef};
 use vello_common::geometry::RectU16;
 use vello_common::strip_generator::{GenerationMode, StripGenerator, StripStorage};
 use vello_common::util::strip_bbox;
+use vello_common::viewport::layer_needs_clip;
 
 #[derive(Debug)]
 pub(crate) struct Worker {
@@ -172,6 +173,8 @@ impl Worker {
                     fill_rule,
                     aliasing_threshold,
                 } => {
+                    // The multi-threaded dispatcher doesn't support filter layers.
+                    let needs_clip = clip_path.is_some() || layer_needs_clip(blend_mode, false);
                     let clip_path = clip_path.map(|(path_range, transform)| {
                         let path = &render_task.allocation_group.path
                             [path_range.start as usize..path_range.end as usize];
@@ -182,13 +185,15 @@ impl Worker {
                             aliasing_threshold,
                         )
                     });
-                    let range = self.strip_generator.generate_layer_clip(
-                        clip_path,
-                        blend_mode,
-                        false,
-                        path_clip,
-                        &mut self.strip_storage,
-                    );
+                    let range = needs_clip
+                        .then(|| {
+                            self.strip_generator.generate_layer_clip(
+                                clip_path,
+                                path_clip,
+                                &mut self.strip_storage,
+                            )
+                        })
+                        .flatten();
                     let (clip, clip_bbox) = match range {
                         Some(range) => {
                             let bbox = strip_bbox(&self.strip_storage.strips[range.clone()])

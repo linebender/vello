@@ -14,6 +14,14 @@ use alloc::vec::Vec;
 use fearless_simd::Level;
 use peniko::{BlendMode, Fill};
 
+/// Whether a layer without a clip path of its own must still be clipped to the active clip.
+///
+/// Filter and destructive blend layers can change pixels outside their contents, so the active
+/// clip has to limit their output.
+pub fn layer_needs_clip(blend_mode: BlendMode, is_filter_layer: bool) -> bool {
+    is_filter_layer || blend_mode.is_destructive()
+}
+
 /// Viewport state storing information about clip state and active strip generators in
 /// currently active root viewports.
 #[derive(Debug)]
@@ -73,15 +81,16 @@ impl ViewportState {
         filter_data: Option<&FilterData>,
         strip_storage: &mut StripStorage,
     ) -> Option<LayerClip> {
-        let layer_clip = self
-            .strip_generator
-            .generate_layer_clip(
-                clip_path,
-                blend_mode,
-                filter_data.is_some(),
-                self.clip_state.get(),
-                strip_storage,
-            )
+        let needs_clip = clip_path.is_some() || layer_needs_clip(blend_mode, filter_data.is_some());
+        let layer_clip = needs_clip
+            .then(|| {
+                self.strip_generator.generate_layer_clip(
+                    clip_path,
+                    self.clip_state.get(),
+                    strip_storage,
+                )
+            })
+            .flatten()
             .map(|strip_range| LayerClip {
                 bbox: strip_bbox(&strip_storage.strips[strip_range.clone()])
                     .unwrap_or(RectU16::ZERO),
