@@ -12,7 +12,7 @@ use vello_common::color::palette::css::{
     VIOLET,
 };
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
-use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape, Stroke};
+use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape, Stroke, Vec2};
 use vello_common::paint::Image;
 use vello_common::peniko::{
     BlendMode, Compose, Extend, Gradient, ImageQuality, ImageSampler, LinearGradientPosition, Mix,
@@ -1886,9 +1886,10 @@ fn filter_nested_with_outer_clip_path(ctx: &mut impl Renderer) {
     wasm(gpu_tolerance = 1)
 )]
 fn filter_with_clip_rects_outside_of_viewport(ctx: &mut impl Renderer) {
-    // This test draws 100x100 rectangles at the border of each viewport side, but
-    // clips them to a smaller 10x60 (or 60x10) rectangle outside the viewport. The drop
-    // shadow moves them into the viewport, but not into the clip, so nothing is visible.
+    // This test draws 100x100 rectangles at the border of each viewport side, with a drop
+    // shadow that moves them into the viewport. Each is clipped to a 10x60 (or 60x10)
+    // rectangle where its shadow lands, so the visible output depends on content outside the
+    // viewport on all four sides.
 
     for (i, color) in [GREEN, BLUE, RED, YELLOW].into_iter().enumerate() {
         let horizontal = i % 2 == 0;
@@ -1920,7 +1921,8 @@ fn filter_with_clip_rects_outside_of_viewport(ctx: &mut impl Renderer) {
             color,
             edge_mode: EdgeMode::None,
         });
-        ctx.push_clip_rect(&clip_rect);
+        let landing = clip_rect + Vec2::new(f64::from(dx), f64::from(dy));
+        ctx.push_clip_rect(&landing);
         ctx.push_filter_layer(filter);
         ctx.set_paint(BLACK);
         ctx.fill_rect(&rect);
