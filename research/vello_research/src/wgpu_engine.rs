@@ -111,6 +111,13 @@ struct BindMap {
     pending_clears: HashSet<ResourceId>,
 }
 
+/// Resources whose proxies a recording freed.
+#[derive(Default)]
+struct FreedResources {
+    bufs: Vec<(BufferProperties, Buffer)>,
+    images: Vec<Texture>,
+}
+
 #[derive(Hash, PartialEq, Eq)]
 struct BufferProperties {
     size: u64,
@@ -377,6 +384,7 @@ impl WgpuEngine {
         ShaderId(id)
     }
 
+    /// Record `recording` into a new command encoder and submit it.
     pub fn run_recording(
         &mut self,
         device: &Device,
@@ -386,14 +394,85 @@ impl WgpuEngine {
         label: &'static str,
         #[cfg(feature = "wgpu-profiler")] profiler: &mut wgpu_profiler::GpuProfiler,
     ) -> Result<()> {
+        let mut encoder =
+            device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) });
+        let freed = self.record(
+            device,
+            queue,
+            &mut encoder,
+            recording,
+            external_resources,
+            label,
+            #[cfg(feature = "wgpu-profiler")]
+            Some(profiler),
+        )?;
+        // TODO: This only actually needs to happen once per frame, but run_recording happens two or three times
+        #[cfg(feature = "wgpu-profiler")]
+        profiler.resolve_queries(&mut encoder);
+        queue.submit(Some(encoder.finish()));
+        self.recycle(freed.bufs);
+        for texture in freed.images {
+            // TODO: have a pool to avoid needless re-allocation
+            texture.destroy();
+        }
+        Ok(())
+    }
+
+    /// Record `recording` into `encoder`, which the caller submits.
+    ///
+    /// `encoder` must be submitted to `queue` before the next recording is run or recorded: the
+    /// buffers that `recording` frees are reused by the next recording, whose uploads are written
+    /// with [`Queue::write_buffer`] and so run at the start of the next submission to `queue`.
+    pub fn record_to_encoder(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        recording: &Recording,
+        external_resources: &[ExternalResource<'_>],
+        label: &'static str,
+    ) -> Result<()> {
+        let freed = self.record(
+            device,
+            queue,
+            encoder,
+            recording,
+            external_resources,
+            label,
+            #[cfg(feature = "wgpu-profiler")]
+            None,
+        )?;
+        self.recycle(freed.bufs);
+        // The textures are dropped rather than destroyed, as `encoder` still uses them.
+        drop(freed.images);
+        Ok(())
+    }
+
+    /// Return buffers freed by a recording to the pool.
+    fn recycle(&mut self, bufs: Vec<(BufferProperties, Buffer)>) {
+        for (props, buf) in bufs {
+            self.pool.bufs.entry(props).or_default().push(buf);
+        }
+    }
+
+    fn record(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut CommandEncoder,
+        recording: &Recording,
+        external_resources: &[ExternalResource<'_>],
+        label: &'static str,
+        #[cfg(feature = "wgpu-profiler")] profiler: Option<&wgpu_profiler::GpuProfiler>,
+    ) -> Result<FreedResources> {
         let mut free_bufs: HashSet<ResourceId> = HashSet::default();
         let mut free_images: HashSet<ResourceId> = HashSet::default();
         let mut transient_map = TransientBindMap::new(external_resources);
 
-        let mut encoder =
-            device.create_command_encoder(&CommandEncoderDescriptor { label: Some(label) });
         #[cfg(feature = "wgpu-profiler")]
-        let query = profiler.begin_query(label, &mut encoder);
+        let recording_query = profiler.map(|p| p.begin_query(label, &mut *encoder));
+        #[cfg(not(feature = "wgpu-profiler"))]
+        let _ = label;
         for command in &recording.commands {
             match command {
                 Command::Upload(buf_proxy, bytes) => {
@@ -561,16 +640,17 @@ impl WgpuEngine {
                                 &mut self.pool,
                                 device,
                                 queue,
-                                &mut encoder,
+                                encoder,
                                 &wgpu_shader.bind_group_layout,
                                 bindings,
                             );
                             let mut cpass =
                                 encoder.begin_compute_pass(&ComputePassDescriptor::default());
                             #[cfg(feature = "wgpu-profiler")]
-                            let query = profiler
-                                .begin_query(shader.label, &mut cpass)
-                                .with_parent(Some(&query));
+                            let query = profiler.map(|p| {
+                                p.begin_query(shader.label, &mut cpass)
+                                    .with_parent(recording_query.as_ref())
+                            });
                             #[cfg_attr(
                                 not(feature = "debug_layers"),
                                 expect(
@@ -585,7 +665,9 @@ impl WgpuEngine {
                             cpass.set_bind_group(0, &bind_group, &[]);
                             cpass.dispatch_workgroups(x, y, z);
                             #[cfg(feature = "wgpu-profiler")]
-                            profiler.end_query(&mut cpass, query);
+                            if let (Some(p), Some(query)) = (profiler, query) {
+                                p.end_query(&mut cpass, query);
+                            }
                         }
                     }
                 }
@@ -612,7 +694,7 @@ impl WgpuEngine {
                                 &mut self.pool,
                                 device,
                                 queue,
-                                &mut encoder,
+                                encoder,
                                 &wgpu_shader.bind_group_layout,
                                 bindings,
                             );
@@ -626,9 +708,10 @@ impl WgpuEngine {
                             let mut cpass =
                                 encoder.begin_compute_pass(&ComputePassDescriptor::default());
                             #[cfg(feature = "wgpu-profiler")]
-                            let query = profiler
-                                .begin_query(shader.label, &mut cpass)
-                                .with_parent(Some(&query));
+                            let query = profiler.map(|p| {
+                                p.begin_query(shader.label, &mut cpass)
+                                    .with_parent(recording_query.as_ref())
+                            });
                             #[cfg_attr(
                                 not(feature = "debug_layers"),
                                 expect(
@@ -646,7 +729,9 @@ impl WgpuEngine {
                             )?;
                             cpass.dispatch_workgroups_indirect(buf, *offset);
                             #[cfg(feature = "wgpu-profiler")]
-                            profiler.end_query(&mut cpass, query);
+                            if let (Some(p), Some(query)) = (profiler, query) {
+                                p.end_query(&mut cpass, query);
+                            }
                         }
                     }
                 }
@@ -663,7 +748,7 @@ impl WgpuEngine {
                         &mut self.pool,
                         device,
                         queue,
-                        &mut encoder,
+                        encoder,
                         &shader.bind_group_layout,
                         &draw_params.resources,
                     );
@@ -703,9 +788,10 @@ impl WgpuEngine {
                         multiview_mask: None,
                     });
                     #[cfg(feature = "wgpu-profiler")]
-                    let query = profiler
-                        .begin_query(label, &mut rpass)
-                        .with_parent(Some(&query));
+                    let query = profiler.map(|p| {
+                        p.begin_query(label, &mut rpass)
+                            .with_parent(recording_query.as_ref())
+                    });
                     let PipelineState::Render(pipeline) = &shader.pipeline else {
                         panic!("cannot issue a draw with a compute pipeline");
                     };
@@ -720,7 +806,9 @@ impl WgpuEngine {
                     rpass.set_bind_group(0, &bind_group, &[]);
                     rpass.draw(0..draw_params.vertex_count, 0..draw_params.instance_count);
                     #[cfg(feature = "wgpu-profiler")]
-                    profiler.end_query(&mut rpass, query);
+                    if let (Some(p), Some(query)) = (profiler, query) {
+                        p.end_query(&mut rpass, query);
+                    }
                 }
                 Command::Download(proxy) => {
                     let usage = BufferUsages::MAP_READ | BufferUsages::COPY_DST;
@@ -780,11 +868,10 @@ impl WgpuEngine {
             }
         }
         #[cfg(feature = "wgpu-profiler")]
-        profiler.end_query(&mut encoder, query);
-        // TODO: This only actually needs to happen once per frame, but run_recording happens two or three times
-        #[cfg(feature = "wgpu-profiler")]
-        profiler.resolve_queries(&mut encoder);
-        queue.submit(Some(encoder.finish()));
+        if let (Some(p), Some(query)) = (profiler, recording_query) {
+            p.end_query(&mut *encoder, query);
+        }
+        let mut freed = FreedResources::default();
         for id in free_bufs {
             if let Some(buf) = self.bind_map.buf_map.remove(&id)
                 && let MaterializedBuffer::Gpu(gpu_buf) = buf.buffer
@@ -794,16 +881,15 @@ impl WgpuEngine {
                     usages: gpu_buf.usage(),
                     name: buf.label,
                 };
-                self.pool.bufs.entry(props).or_default().push(gpu_buf);
+                freed.bufs.push((props, gpu_buf));
             }
         }
         for id in free_images {
             if let Some((texture, _view)) = self.bind_map.image_map.remove(&id) {
-                // TODO: have a pool to avoid needless re-allocation
-                texture.destroy();
+                freed.images.push(texture);
             }
         }
-        Ok(())
+        Ok(freed)
     }
 
     pub fn get_download(&self, buf: BufferProxy) -> Option<&Buffer> {

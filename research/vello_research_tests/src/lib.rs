@@ -58,6 +58,11 @@ static WGPU_DEVICE_QUEUE: LazyLock<(wgpu::Device, wgpu::Queue)> = LazyLock::new(
     (device_handle.device.clone(), device_handle.queue.clone())
 });
 
+/// The device and queue shared by the tests.
+pub fn device_and_queue() -> &'static (wgpu::Device, wgpu::Queue) {
+    &WGPU_DEVICE_QUEUE
+}
+
 pub struct TestParams {
     pub width: u32,
     pub height: u32,
