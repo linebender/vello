@@ -2280,6 +2280,37 @@ fn filter_layer_with_clip_path_in_clip_rect(ctx: &mut impl Renderer) {
 }
 
 #[vello_test(skip_multithreaded)]
+fn filter_layer_in_clip_outside_blend_layer_clip_path(ctx: &mut impl Renderer) {
+    let triangle = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        let mut path = BezPath::new();
+        path.move_to(a);
+        path.line_to(b);
+        path.line_to(c);
+        path.close_path();
+        path
+    };
+    ctx.set_paint(YELLOW);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+    ctx.push_layer(
+        Some(&triangle((112.0, 63.0), (22.0, 0.0), (65.0, 14.0))),
+        Some(BlendMode::new(Mix::Multiply, Compose::SrcOver)),
+        None,
+        None,
+        None,
+    );
+    ctx.push_clip_path(&Circle::new((-8.35, 41.42), 22.88).to_path(0.1));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+        2.0,
+        EdgeMode::None,
+    )));
+    ctx.set_paint(BLUE);
+    ctx.fill_path(&triangle((78.75, 19.23), (6.72, 80.3), (86.57, 51.61)));
+    ctx.pop_layer();
+    ctx.pop_clip();
+    ctx.pop_layer();
+}
+
+#[vello_test(skip_multithreaded)]
 fn filter_in_fractional_clip_rect(ctx: &mut impl Renderer) {
     ctx.push_clip_rect(&Rect::new(10.5, 10.5, 50.5, 50.5));
     ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::Offset {
