@@ -10,6 +10,7 @@ use vello_common::clip::{ClipRef, PathDataRef};
 use vello_common::geometry::RectU16;
 use vello_common::strip_generator::{GenerationMode, StripGenerator, StripStorage};
 use vello_common::util::strip_bbox;
+use vello_common::viewport::layer_needs_clip;
 
 #[derive(Debug)]
 pub(crate) struct Worker {
@@ -172,30 +173,34 @@ impl Worker {
                     fill_rule,
                     aliasing_threshold,
                 } => {
-                    let (clip, clip_bbox) = if let Some((path_range, transform)) = clip_path {
-                        let start = self.strip_storage.strips.len() as u32;
+                    // The multi-threaded dispatcher doesn't support filter layers.
+                    let needs_clip = clip_path.is_some() || layer_needs_clip(blend_mode, false);
+                    let clip_path = clip_path.map(|(path_range, transform)| {
                         let path = &render_task.allocation_group.path
                             [path_range.start as usize..path_range.end as usize];
-
-                        self.strip_generator.generate_filled_path(
+                        (
                             path.iter().copied(),
                             fill_rule,
                             transform,
                             aliasing_threshold,
-                            &mut self.strip_storage,
-                            path_clip.map(|clip| clip.path),
-                        );
-
-                        let end = self.strip_storage.strips.len() as u32;
-                        let range = start..end;
-                        let bbox = strip_bbox(
-                            &self.strip_storage.strips[range.start as usize..range.end as usize],
                         )
-                        .unwrap_or(RectU16::ZERO);
-
-                        (Some(range), Some(bbox))
-                    } else {
-                        (None, None)
+                    });
+                    let range = needs_clip
+                        .then(|| {
+                            self.strip_generator.generate_layer_clip(
+                                clip_path,
+                                path_clip,
+                                &mut self.strip_storage,
+                            )
+                        })
+                        .flatten();
+                    let (clip, clip_bbox) = match range {
+                        Some(range) => {
+                            let bbox = strip_bbox(&self.strip_storage.strips[range.clone()])
+                                .unwrap_or(RectU16::ZERO);
+                            (Some(range.start as u32..range.end as u32), Some(bbox))
+                        }
+                        None => (None, None),
                     };
 
                     let recorded_command = RecordedCommand::PushLayer {

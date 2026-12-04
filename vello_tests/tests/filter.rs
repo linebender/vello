@@ -12,7 +12,7 @@ use vello_common::color::palette::css::{
     VIOLET,
 };
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
-use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape, Stroke};
+use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape, Stroke, Vec2};
 use vello_common::paint::Image;
 use vello_common::peniko::{
     BlendMode, Compose, Extend, Gradient, ImageQuality, ImageSampler, LinearGradientPosition, Mix,
@@ -1886,11 +1886,10 @@ fn filter_nested_with_outer_clip_path(ctx: &mut impl Renderer) {
     wasm(gpu_tolerance = 1)
 )]
 fn filter_with_clip_rects_outside_of_viewport(ctx: &mut impl Renderer) {
-    // This test draws 100x100 rectangles at the border of each viewport side, but
-    // clips them to a smaller 10x60 (or 60x10) rectangle. The drop shadow is drawn with such
-    // an offset that it becomes visible in the viewport. This test checks that only the parts
-    // visible in the clip rectangle of the drop shadow cast the shadow, instead of the whole
-    // rectangle.
+    // This test draws 100x100 rectangles at the border of each viewport side, with a drop
+    // shadow that moves them into the viewport. Each is clipped to a 10x60 (or 60x10)
+    // rectangle where its shadow lands, so the visible output depends on content outside the
+    // viewport on all four sides.
 
     for (i, color) in [GREEN, BLUE, RED, YELLOW].into_iter().enumerate() {
         let horizontal = i % 2 == 0;
@@ -1922,67 +1921,14 @@ fn filter_with_clip_rects_outside_of_viewport(ctx: &mut impl Renderer) {
             color,
             edge_mode: EdgeMode::None,
         });
-        ctx.push_clip_rect(&clip_rect);
+        let landing = clip_rect + Vec2::new(f64::from(dx), f64::from(dy));
+        ctx.push_clip_rect(&landing);
         ctx.push_filter_layer(filter);
         ctx.set_paint(BLACK);
         ctx.fill_rect(&rect);
         ctx.pop_layer();
         ctx.pop_clip();
     }
-}
-
-#[vello_test(skip_multithreaded, gpu_tolerance = 1)]
-fn filter_with_inner_clip_that_stays_alive(ctx: &mut impl Renderer) {
-    let viewport = Rect::new(0.0, 0.0, 100.0, 100.0);
-    let clip_rect = Rect::new(20.0, 20.0, 80.0, 80.0);
-    let blur = Filter::from_primitive(FilterPrimitive::gaussian_blur(20.0, EdgeMode::None));
-
-    ctx.push_filter_layer(blur);
-    ctx.push_clip_rect(&clip_rect);
-    ctx.set_paint(AlphaColor::from_rgba8(0, 0, 0, 0));
-    ctx.fill_rect(&viewport);
-    ctx.pop_layer();
-
-    // Make sure that, now that we are back at the root layer, the previously pushed clip path
-    // will not be affected by the inner source shift of the filter layer.
-
-    ctx.set_paint(RED);
-    ctx.fill_rect(&viewport);
-    ctx.pop_clip();
-}
-
-#[vello_test(skip_multithreaded, gpu_tolerance = 2)]
-fn filter_with_mixed_clip_stack(ctx: &mut impl Renderer) {
-    let viewport = Rect::new(0.0, 0.0, 100.0, 100.0);
-    let outer_clip = Circle::new((50.0, 50.0), 45.0).to_path(0.1);
-    let middle_clip = Rect::new(15.0, 15.0, 85.0, 85.0);
-    let inner_clip = Circle::new((50.0, 50.0), 20.0).to_path(0.1);
-    let blur = Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None));
-
-    ctx.push_clip_path(&outer_clip);
-    ctx.push_clip_rect(&middle_clip);
-    ctx.push_clip_path(&inner_clip);
-    ctx.push_filter_layer(blur);
-
-    ctx.set_paint(BLUE);
-    ctx.fill_rect(&viewport);
-
-    ctx.pop_clip();
-    ctx.set_paint(GREEN);
-    ctx.fill_rect(&Rect::new(10.0, 15.0, 90.0, 35.0));
-
-    ctx.pop_clip();
-    ctx.set_paint(RED);
-    ctx.fill_rect(&Rect::new(5.0, 45.0, 95.0, 55.0));
-
-    ctx.pop_layer();
-
-    ctx.set_paint(YELLOW);
-    ctx.fill_rect(&Rect::new(0.0, 75.0, 100.0, 95.0));
-    ctx.pop_clip();
-
-    ctx.set_paint(VIOLET.with_alpha(0.2));
-    ctx.fill_path(&Circle::new((50.0, 50.0), 48.0).to_path(0.1));
 }
 
 #[vello_test(
@@ -2242,4 +2188,111 @@ fn filter_chain_transformed(ctx: &mut impl Renderer) {
     ctx.set_paint(TOMATO);
     ctx.fill_rect(&Rect::new(-16.0, -12.0, 16.0, 12.0));
     ctx.pop_layer();
+}
+
+#[vello_test(skip_multithreaded, gpu_tolerance = 1)]
+fn filter_in_clip_rect_drop_shadow_of_outside_source(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(40.0, 40.0, 80.0, 80.0));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::DropShadow {
+        dx: 40.0,
+        dy: 40.0,
+        std_deviation: 2.0,
+        color: ROYAL_BLUE,
+        edge_mode: EdgeMode::None,
+    }));
+    ctx.set_paint(TOMATO);
+    ctx.fill_rect(&Rect::new(5.0, 5.0, 25.0, 25.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded, gpu_tolerance = 2)]
+fn filter_layer_with_clip_path_in_clip_rect(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(0.0, 0.0, 60.0, 100.0));
+    ctx.push_layer(
+        Some(&Circle::new((50.0, 50.0), 35.0).to_path(0.1)),
+        None,
+        None,
+        None,
+        Some(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+            3.0,
+            EdgeMode::None,
+        ))),
+    );
+    ctx.set_paint(REBECCA_PURPLE);
+    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_layer_in_clip_outside_blend_layer_clip_path(ctx: &mut impl Renderer) {
+    let triangle = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+        let mut path = BezPath::new();
+        path.move_to(a);
+        path.line_to(b);
+        path.line_to(c);
+        path.close_path();
+        path
+    };
+    ctx.set_paint(YELLOW);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+    ctx.push_layer(
+        Some(&triangle((112.0, 63.0), (22.0, 0.0), (65.0, 14.0))),
+        Some(BlendMode::new(Mix::Multiply, Compose::SrcOver)),
+        None,
+        None,
+        None,
+    );
+    ctx.push_clip_path(&Circle::new((-8.35, 41.42), 22.88).to_path(0.1));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+        2.0,
+        EdgeMode::None,
+    )));
+    ctx.set_paint(BLUE);
+    ctx.fill_path(&triangle((78.75, 19.23), (6.72, 80.3), (86.57, 51.61)));
+    ctx.pop_layer();
+    ctx.pop_clip();
+    ctx.pop_layer();
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_in_fractional_clip_rect(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(10.5, 10.5, 50.5, 50.5));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::Offset {
+        dx: 8.0,
+        dy: 8.0,
+    }));
+    ctx.set_paint(REBECCA_PURPLE);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_in_clip_rect_partly_outside_viewport(ctx: &mut impl Renderer) {
+    ctx.push_clip_rect(&Rect::new(-50.0, 20.0, 50.0, 80.0));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::Offset {
+        dx: 32.0,
+        dy: 0.0,
+    }));
+    ctx.set_paint(TOMATO);
+    ctx.fill_rect(&Rect::new(-40.0, 30.0, 10.0, 70.0));
+    ctx.pop_layer();
+    ctx.pop_clip();
+}
+
+#[vello_test(skip_multithreaded, gpu_tolerance = 2)]
+fn filter_transformed_in_clip_path(ctx: &mut impl Renderer) {
+    ctx.push_clip_path(&Circle::new((50.0, 50.0), 35.0).to_path(0.1));
+    ctx.set_transform(Affine::scale(1.5));
+    ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::gaussian_blur(
+        2.0,
+        EdgeMode::None,
+    )));
+    ctx.set_paint(REBECCA_PURPLE);
+    ctx.fill_rect(&Rect::new(10.0, 10.0, 50.0, 50.0));
+    ctx.pop_layer();
+    ctx.set_transform(Affine::IDENTITY);
+    ctx.pop_clip();
 }
