@@ -485,6 +485,72 @@ impl Renderer {
         texture: &TextureView,
         params: &RenderParams,
     ) -> Result<()> {
+        let (recording, target) = self.record_render(scene, params);
+        let external_resources = [ExternalResource::Image(target, texture)];
+        self.engine.run_recording(
+            device,
+            queue,
+            &recording,
+            &external_resources,
+            "render_to_texture",
+            #[cfg(feature = "wgpu-profiler")]
+            &mut self.profiler,
+        )?;
+        // N.B. This is horrible; this integration of wgpu-profiler really needs some work...
+        #[cfg(feature = "wgpu-profiler")]
+        {
+            self.profiler.end_frame().unwrap();
+            if let Some(result) = self
+                .profiler
+                .process_finished_frame(queue.get_timestamp_period())
+            {
+                self.profile_result = Some(result);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Records the commands to render a scene to the target texture into `encoder`, without
+    /// submitting them.
+    ///
+    /// `texture` has the same requirements as for [`render_to_texture`](Self::render_to_texture).
+    ///
+    /// `encoder` must be submitted to `queue` before the next render with this renderer. If it
+    /// isn't, later renders may produce invalid rendering: they reuse this render's buffers and
+    /// image atlas, and their uploads are written with
+    /// [`Queue::write_buffer`](wgpu::Queue::write_buffer) and
+    /// [`Queue::write_texture`](wgpu::Queue::write_texture), which run at the start of the next
+    /// submission to `queue`.
+    pub fn render_to_encoder(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &Scene,
+        texture: &TextureView,
+        params: &RenderParams,
+    ) -> Result<()> {
+        let (recording, target) = self.record_render(scene, params);
+        let external_resources = [ExternalResource::Image(target, texture)];
+        // Not profiled: `wgpu-profiler` needs to end its frame after the submission.
+        self.engine.record_to_encoder(
+            device,
+            queue,
+            encoder,
+            &recording,
+            &external_resources,
+            "render_to_encoder",
+        )
+    }
+
+    /// Record the commands to render `scene`, returning the recording and the proxy for the
+    /// target image.
+    fn record_render(
+        &mut self,
+        scene: &Scene,
+        params: &RenderParams,
+    ) -> (Recording, recording::ImageProxy) {
         let mut render = Render::new();
         // Validation needs a readback, which this path doesn't do.
         #[cfg(feature = "debug_layers")]
@@ -514,29 +580,7 @@ impl Renderer {
             );
             captured.release_buffers(&mut recording);
         }
-        let external_resources = [ExternalResource::Image(target, texture)];
-        self.engine.run_recording(
-            device,
-            queue,
-            &recording,
-            &external_resources,
-            "render_to_texture",
-            #[cfg(feature = "wgpu-profiler")]
-            &mut self.profiler,
-        )?;
-        // N.B. This is horrible; this integration of wgpu-profiler really needs some work...
-        #[cfg(feature = "wgpu-profiler")]
-        {
-            self.profiler.end_frame().unwrap();
-            if let Some(result) = self
-                .profiler
-                .process_finished_frame(queue.get_timestamp_period())
-            {
-                self.profile_result = Some(result);
-            }
-        }
-
-        Ok(())
+        (recording, target)
     }
 
     /// Overwrite `image` with `texture`.
@@ -627,7 +671,8 @@ impl Renderer {
         self.override_image(&handle, None);
     }
 
-    /// Set the debug layers drawn over the output of [`render_to_texture`](Self::render_to_texture).
+    /// Set the debug layers drawn over the output of [`render_to_texture`](Self::render_to_texture)
+    /// and [`render_to_encoder`](Self::render_to_encoder).
     ///
     /// While any layer is enabled, the target texture must also have the
     /// [`wgpu::TextureUsages::RENDER_ATTACHMENT`] flag set.

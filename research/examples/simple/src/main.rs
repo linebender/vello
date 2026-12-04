@@ -139,24 +139,6 @@ impl ApplicationHandler for SimpleVelloApp {
                 // Get a handle to the device
                 let device_handle = &self.context.devices[surface.dev_id];
 
-                // Render to a texture, which we will later copy into the surface
-                self.renderers[surface.dev_id]
-                    .as_mut()
-                    .unwrap()
-                    .render_to_texture(
-                        &device_handle.device,
-                        &device_handle.queue,
-                        &self.scene,
-                        &surface.target_view,
-                        &vello::RenderParams {
-                            base_color: palette::css::BLACK, // Background color
-                            width,
-                            height,
-                            antialiasing_method: AaConfig::Msaa16,
-                        },
-                    )
-                    .expect("failed to render to surface");
-
                 // Get the surface's texture
                 let surface_texture = match surface.surface.get_current_texture() {
                     CurrentSurfaceTexture::Success(surface_texture) => surface_texture,
@@ -175,13 +157,33 @@ impl ApplicationHandler for SimpleVelloApp {
                     }
                 };
 
-                // Perform the copy
                 let mut encoder =
                     device_handle
                         .device
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("Surface Blit"),
+                            label: Some("Render and blit"),
                         });
+
+                // Render to a texture, which we will then copy into the surface
+                self.renderers[surface.dev_id]
+                    .as_mut()
+                    .unwrap()
+                    .render_to_encoder(
+                        &device_handle.device,
+                        &device_handle.queue,
+                        &mut encoder,
+                        &self.scene,
+                        &surface.target_view,
+                        &vello::RenderParams {
+                            base_color: palette::css::BLACK, // Background color
+                            width,
+                            height,
+                            antialiasing_method: AaConfig::Msaa16,
+                        },
+                    )
+                    .expect("failed to render to surface");
+
+                // Perform the copy
                 surface.blitter.copy(
                     &device_handle.device,
                     &mut encoder,

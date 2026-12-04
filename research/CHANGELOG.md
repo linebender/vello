@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Added
+
+- `Renderer::render_to_encoder`, which records a render into a caller's `CommandEncoder` without submitting it. ([#2130][] by [@waywardmonkeys][])
+
 ### Changed
 
 - Glyph cache lookups hash keys with foldhash instead of SipHash, reducing CPU time per frame for scenes with a lot of text. ([#2124][] by [@waywardmonkeys][])
@@ -517,6 +521,7 @@ This release has an [MSRV][] of 1.75.
 [#2000]: https://github.com/linebender/vello/pull/2000
 [#2090]: https://github.com/linebender/vello/pull/2090
 [#2124]: https://github.com/linebender/vello/pull/2124
+[#2130]: https://github.com/linebender/vello/pull/2130
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
 [0.12.0]: https://github.com/linebender/vello/compare/v0.11.0...v0.12.0
