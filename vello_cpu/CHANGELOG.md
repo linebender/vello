@@ -20,6 +20,11 @@ This release has an [MSRV][] of 1.89.
 
 ### Changed
 
+- Breaking change: `RenderContext` no longer keeps drawing state. The drawing methods take the paint, transform and mask as arguments, layers are pushed with `push_layer` and a `Layer`, and the state setters and getters, `set_filter_effect`, the `push_*_layer` shortcuts and `save_current_state`, `take_current_state` and `restore_state` have been removed. (by [@LaurenzV][])
+- Breaking change: `RenderContext` no longer implements `glifo::DrawSink` and `glifo::GlyphRenderer`. Use `RenderContext::glyph_run` to draw glyphs. (by [@LaurenzV][])
+- Breaking change: Anti-aliasing is disabled for the whole scene with `RenderSettings::aliasing_threshold` instead of `set_aliasing_threshold`, so the threshold is kept across resets. (by [@LaurenzV][])
+- Breaking change: `RenderContext::fill_blurred_rounded_rect` and `RenderContext::fill_blurred_rounded_rect_in` take a `BlurredRoundedRect`, which holds the color, and a blend mode. No paint transform is applied to them. (by [@LaurenzV][])
+- Breaking change: Strokes are passed to `stroke_path` and `stroke_rect`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. (by [@LaurenzV][])
 - Breaking change: `RenderContext::reset_and_resize` and `RenderContext::reset_and_shrink` have been removed in favor of `RenderContext::reset_with`. (by [@LaurenzV][])
 - Rendering with `TargetInit::SrcOver` skips strip rows that contain no draws, so updating a few glyphs no longer rewrites the whole atlas page. (by [@grebmeg][])
 

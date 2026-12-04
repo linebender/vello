@@ -41,7 +41,7 @@ use vello_common::fearless_simd::{
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, ImageSource, Paint, PremulColor, Tint};
+use vello_common::paint::{ImageResolver, ImageSource, PaintHandle, PremulColor, Tint};
 use vello_common::pixmap::Pixmap;
 use vello_common::simd::Splat4thExt;
 use vello_common::tile::Tile;
@@ -881,10 +881,10 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
     ) {
         self.set_paint_offset(attrs.origin);
         match &attrs.paint {
-            Paint::Solid(color) => {
+            PaintHandle::Solid(color) => {
                 self.solid_fill(span, *color, attrs, alphas);
             }
-            Paint::Indexed(index) => {
+            PaintHandle::Indexed(index) => {
                 self.indexed_fill(span, index.index(), attrs, resources, alphas);
             }
         }

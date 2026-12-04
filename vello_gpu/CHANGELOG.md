@@ -22,6 +22,11 @@ This release has an [MSRV][] of 1.89.
 
 ### Changed
 
+- Breaking change: `Scene` no longer keeps drawing state. The drawing methods take the paint and transform as arguments, layers are pushed with `push_layer` and a `Layer`, and the state setters and getters, `set_filter_effect`, the `push_*_layer` shortcuts and `save_current_state`, `take_current_state` and `restore_state` have been removed. Unsupported paints and destructive blend modes now panic when drawing instead of when set. (by [@LaurenzV][])
+- Breaking change: `Scene` no longer implements `glifo::DrawSink` and `glifo::GlyphRenderer`. Use `Scene::glyph_run` to draw glyphs. (by [@LaurenzV][])
+- Breaking change: `Scene::new_with` takes `SceneSettings`, which also disables anti-aliasing for the whole scene with `aliasing_threshold` instead of `set_aliasing_threshold`, so the threshold is kept across resets. (by [@LaurenzV][])
+- Breaking change: `Scene::fill_blurred_rounded_rect` and `Scene::fill_blurred_rounded_rect_in` take a `BlurredRoundedRect`, which holds the color, and a blend mode. No paint transform is applied to them. (by [@LaurenzV][])
+- Breaking change: Strokes are passed to `stroke_path` and `stroke_rect`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. (by [@LaurenzV][])
 - Breaking change: `Scene::reset_and_resize` and `Scene::reset_and_shrink` have been removed in favor of `Scene::reset_with`. (by [@LaurenzV][])
 - The WebGL bootstrap module in `webgl_bootstrap::JS_MODULE` uses computed keys (`["gl"]`) for the property names the renderer reads, so formatters and lint fixes that drop redundant quotes can't expose them to minifiers that rename properties. ([#2086][] by [@grebmeg][])
 

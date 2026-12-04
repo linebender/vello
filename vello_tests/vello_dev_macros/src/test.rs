@@ -40,6 +40,8 @@ struct Arguments {
     platforms: Vec<PlatformOverride>,
     /// Whether the background should be transparent (the default is white).
     transparent: bool,
+    /// The aliasing threshold of the scene, which disables anti-aliasing if set.
+    aliasing_threshold: Option<u8>,
     /// Whether only `vello_gpu` should run and generate the reference image.
     gpu_only: bool,
     /// Whether to additionally run `vello_gpu` with depth buffering disabled.
@@ -61,6 +63,7 @@ impl Default for Arguments {
             base: PlatformArgs::default(),
             platforms: Vec::new(),
             transparent: false,
+            aliasing_threshold: None,
             gpu_only: false,
             gpu_no_depth: false,
             webgl_texture: false,
@@ -588,9 +591,14 @@ impl TestContext<'_> {
             width,
             height,
             transparent,
+            aliasing_threshold,
             no_ref,
             ..
         } = args;
+        let aliasing_threshold = match aliasing_threshold {
+            Some(threshold) => quote! { Some(#threshold) },
+            None => quote! { None },
+        };
         let cached = case.renderer.cached();
         let (fn_name, fn_name_str) = self.test_name(&case.suffix);
         let test_name = self.reference_test_name(cached);
@@ -657,6 +665,7 @@ impl TestContext<'_> {
                             #num_threads,
                             #level,
                             #render_mode,
+                            #aliasing_threshold,
                         )
                     },
                 )
@@ -682,6 +691,7 @@ impl TestContext<'_> {
                             "baseline",
                             vello_cpu::RenderMode::OptimizeSpeed,
                             false,
+                            #aliasing_threshold,
                         )
                     }
                 } else {
@@ -693,6 +703,7 @@ impl TestContext<'_> {
                             0,
                             "baseline",
                             vello_cpu::RenderMode::OptimizeSpeed,
+                            #aliasing_threshold,
                         )
                     }
                 };
@@ -867,6 +878,8 @@ fn parse_args(attr: TokenStream2) -> syn::Result<Arguments> {
             args.height = meta.value()?.parse::<LitInt>()?.base10_parse()?;
         } else if meta.path.is_ident("transparent") {
             args.transparent = true;
+        } else if meta.path.is_ident("aliasing_threshold") {
+            args.aliasing_threshold = Some(meta.value()?.parse::<LitInt>()?.base10_parse()?);
         } else if meta.path.is_ident("gpu_only") {
             args.base.skip.cpu = true;
             args.gpu_only = true;

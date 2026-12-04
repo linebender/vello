@@ -3,9 +3,8 @@
 
 use crate::fine::{BENCH_WIDTH, default_blend, fill_single};
 use criterion::{Bencher, Criterion};
-use vello_common::blurred_rounded_rect::BlurredRoundedRectangle;
+use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::palette::css::GREEN;
-use vello_common::encode::EncodeExt;
 use vello_common::fearless_simd::Simd;
 use vello_common::kurbo::{Affine, Point, Rect};
 use vello_common::tile::Tile;
@@ -36,16 +35,15 @@ fn no_transform<S: Simd, N: FineKernel<S>>(b: &mut Bencher<'_>, fine: &mut Fine<
 fn base<S: Simd, N: FineKernel<S>>(b: &mut Bencher<'_>, fine: &mut Fine<S, N>, transform: Affine) {
     let mut paints = vec![];
 
-    let rect = BlurredRoundedRectangle {
+    let rect = BlurredRoundedRect {
         rect: Rect::new(0.0, 0.0, BENCH_WIDTH as f64, Tile::HEIGHT as f64),
-        color: GREEN,
         radius: 30.0,
         std_dev: 10.0,
-        invert: false,
+        color: GREEN,
     };
 
     let paint = rect
-        .encode_into(&mut paints, transform, None)
+        .encode_into(&mut paints, transform, false)
         .expect("bench paint transform is invertible");
     fill_single(&paint, &paints, BENCH_WIDTH, b, default_blend(), fine);
 }

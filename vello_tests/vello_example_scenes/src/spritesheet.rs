@@ -99,9 +99,8 @@ impl ExampleScene for SpritesheetScene {
                     * Affine::scale(scale)
                     * Affine::translate((-half_w, -half_h));
 
-                ctx.set_transform(root_transform * transform);
-                ctx.set_paint_transform(Affine::IDENTITY);
-                ctx.set_paint(Image {
+                let transform = root_transform * transform;
+                let paint = Image {
                     image: ImageSource::external_texture(
                         SPRITESHEET_TEXTURE_ID,
                         TextureRegion::Rect(sprite),
@@ -113,13 +112,17 @@ impl ExampleScene for SpritesheetScene {
                         quality: ImageQuality::Medium,
                         alpha: 1.0,
                     },
-                });
-                ctx.fill_rect(&Rect::new(
-                    0.0,
-                    0.0,
-                    f64::from(sprite.width()),
-                    f64::from(sprite.height()),
-                ));
+                };
+                ctx.fill_rect(
+                    &Rect::new(
+                        0.0,
+                        0.0,
+                        f64::from(sprite.width()),
+                        f64::from(sprite.height()),
+                    ),
+                    &paint,
+                    transform,
+                );
             }
         }
     }

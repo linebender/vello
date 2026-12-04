@@ -91,9 +91,8 @@ than its CPU-only counterpart Vello CPU.
 
 Vello GPU remains under active development. Known limitations include:
 
-- The following features are not yet supported and will panic: Mask layers,
-  complex filter graphs as well as certain blend modes for non-isolated
-  blending.
+- Masks are not yet supported. Complex filter graphs as well as certain
+  blend modes for non-isolated blending are not yet supported and will panic.
 - Parts of the API and its documentation are still suboptimal, for example the
   lifecycle and ownership of external resources through [`Resources`][].
 - Some exposed features remain experimental and are not recommended for use,

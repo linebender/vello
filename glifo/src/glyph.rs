@@ -41,7 +41,7 @@ use skrifa::raw::TableProvider;
 use skrifa::{FontRef, OutlineGlyphCollection};
 use skrifa::{GlyphId, MetadataProvider};
 use smallvec::SmallVec;
-use vello_common::paint::PaintType;
+use vello_common::paint::{Brush, Paint};
 
 /// Positioned glyph.
 #[derive(Copy, Clone, Default, Debug, PartialEq)]
@@ -208,8 +208,8 @@ pub(crate) struct PreparedGlyph<'a> {
     /// Cache key for renderers that implement glyph caching.
     /// This is `Some` for glyphs that can be cached, `None` otherwise.
     ///
-    /// For COLR glyphs, `context_color` is extracted from the renderer's
-    /// current paint during cache key creation.
+    /// For COLR glyphs, `context_color` is extracted from the glyph run's
+    /// paint during cache key creation.
     pub(crate) cache_key: Option<GlyphCacheKey>,
 }
 
@@ -377,13 +377,14 @@ pub trait GlyphRunBackend<'a>: Sized {
     where
         Glyphs: Iterator<Item = Glyph> + Clone;
 
-    /// Stroke the given glyph sequence using the configured builder state.
+    /// Stroke the given glyph sequence with `stroke` using the configured builder state.
     ///
     /// Returns an error if at least one glyph failed to render properly. All
     /// unaffected glyphs are still rendered when an error is returned.
     fn stroke_glyphs<Glyphs>(
         self,
         run: GlyphRun<'a>,
+        stroke: &kurbo::Stroke,
         glyphs: Glyphs,
     ) -> Result<(), GlyphRenderError>
     where
@@ -422,18 +423,21 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         &mut self,
         renderer: &mut impl crate::GlyphRenderer,
     ) -> Result<(), GlyphRenderError> {
-        self.draw_glyphs(Style::Fill, renderer)
+        self.draw_glyphs(None, renderer)
     }
 
-    /// Strokes the glyphs with the current configuration.
+    /// Strokes the glyphs with `stroke`.
     ///
     /// Returns an error if at least one glyph failed to render properly. All
     /// unaffected glyphs are still rendered when an error is returned.
     pub fn stroke_glyphs(
         &mut self,
+        stroke: &kurbo::Stroke,
         renderer: &mut impl crate::GlyphRenderer,
     ) -> Result<(), GlyphRenderError> {
-        self.draw_glyphs(Style::Stroke, renderer)
+        let mut stroke = stroke.clone();
+        stroke.width *= self.stroke_adjustment();
+        self.draw_glyphs(Some(&stroke), renderer)
     }
 
     /// Core rendering loop shared by [`fill_glyphs`](Self::fill_glyphs) and
@@ -445,9 +449,15 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
     /// construction).
     fn draw_glyphs(
         &mut self,
-        style: Style,
+        stroke: Option<&kurbo::Stroke>,
         renderer: &mut impl crate::GlyphRenderer,
     ) -> Result<(), GlyphRenderError> {
+        let style = if stroke.is_some() {
+            Style::Stroke
+        } else {
+            Style::Fill
+        };
+        let paint = &self.prepared_run.paint;
         let font_ref = self.prepared_run.font.as_skrifa();
 
         let outlines = font_ref.outline_glyphs();
@@ -462,9 +472,9 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             self.outline_cache,
             VarLookupKey::new(self.prepared_run.normalized_coords),
         );
+        let scene_paint_transform = self.prepared_run.transform * paint.transform;
         let PreparedGlyphRun {
             draw_props,
-            scene_paint_transform,
             run_size,
             font_info,
             font_embolden,
@@ -486,9 +496,9 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             && style == Style::Fill
             // We use image tinting to color cached glyphs, which is not 
             // supported for complex paints.
-            && matches!(renderer.current_paint(), PaintType::Solid(_));
+            && matches!(paint.brush, Brush::Solid(_));
 
-        let context_color = renderer.get_context_color();
+        let context_color = crate::renderer::context_color(paint);
         let context_color_packed = pack_color(context_color);
         let scale_props =
             GlyphScaleProperties::new(draw_props.font_size, font_info.upem, hinted, style);
@@ -537,6 +547,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             {
                 render_cached_glyph(
                     renderer,
+                    paint,
                     cached_slot,
                     outline_transform,
                     CachedGlyphType::Outline,
@@ -590,6 +601,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     );
                     render_cached_glyph(
                         renderer,
+                        paint,
                         cached_slot,
                         outline_transform,
                         CachedGlyphType::Colr(area),
@@ -612,15 +624,18 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     relative_paint_transform: Affine::IDENTITY,
                     cache_key,
                 };
-                match style {
-                    Style::Fill => fill_glyph(
+                match stroke {
+                    None => fill_glyph(
                         renderer,
+                        paint,
                         prepared_glyph,
                         &mut self.atlas_cacher,
                         &mut outline_cache_session,
                     ),
-                    Style::Stroke => stroke_glyph(
+                    Some(stroke) => stroke_glyph(
                         renderer,
+                        paint,
+                        stroke,
                         prepared_glyph,
                         &mut self.atlas_cacher,
                         &mut outline_cache_session,
@@ -693,6 +708,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                 {
                     render_cached_glyph(
                         renderer,
+                        paint,
                         cached_slot,
                         outline_transform,
                         CachedGlyphType::Bitmap,
@@ -709,15 +725,18 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     relative_paint_transform: Affine::IDENTITY,
                     cache_key,
                 };
-                match style {
-                    Style::Fill => fill_glyph(
+                match stroke {
+                    None => fill_glyph(
                         renderer,
+                        paint,
                         prepared_glyph,
                         &mut self.atlas_cacher,
                         &mut outline_cache_session,
                     ),
-                    Style::Stroke => stroke_glyph(
+                    Some(stroke) => stroke_glyph(
                         renderer,
+                        paint,
+                        stroke,
                         prepared_glyph,
                         &mut self.atlas_cacher,
                         &mut outline_cache_session,
@@ -764,15 +783,18 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                 relative_paint_transform,
                 cache_key: outline_cache_key,
             };
-            match style {
-                Style::Fill => fill_glyph(
+            match stroke {
+                None => fill_glyph(
                     renderer,
+                    paint,
                     prepared_glyph,
                     &mut self.atlas_cacher,
                     &mut outline_cache_session,
                 ),
-                Style::Stroke => stroke_glyph(
+                Some(stroke) => stroke_glyph(
                     renderer,
+                    paint,
+                    stroke,
                     prepared_glyph,
                     &mut self.atlas_cacher,
                     &mut outline_cache_session,
@@ -791,7 +813,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
     /// Return the scaling factor that should be applied to the stroke width when stroking this
     /// glyph run.
-    pub fn stroke_adjustment(&self) -> f64 {
+    fn stroke_adjustment(&self) -> f64 {
         let run_size = self.prepared_run.run_size;
 
         if run_size == 0.0 {
@@ -818,9 +840,12 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         buffer: f32,
         renderer: &mut impl crate::DrawSink,
     ) {
+        // TODO: Avoid clone?
+        let paint = self.prepared_run.paint.clone();
+        let transform = self.prepared_run.transform;
         self.decoration_spans(x_range, baseline_y, offset, size, buffer)
             .for_each(|rect| {
-                renderer.fill_rect(&rect);
+                renderer.fill_rect(&rect, &paint, transform);
             });
     }
 
@@ -982,7 +1007,7 @@ pub struct GlyphRunBuilder<'a, B> {
 
 impl<'a, B> GlyphRunBuilder<'a, B> {
     /// Creates a new builder for drawing glyphs with a pre-bound backend.
-    pub fn new(font: FontData, transform: Affine, paint_transform: Affine, backend: B) -> Self {
+    pub fn new(font: FontData, transform: Affine, paint: Paint, backend: B) -> Self {
         Self {
             // Note: This needs to be kept in sync with the default in vello_common!
             run: GlyphRun {
@@ -990,7 +1015,7 @@ impl<'a, B> GlyphRunBuilder<'a, B> {
                 font_size: 16.0,
                 font_embolden: FontEmbolden::default(),
                 transform,
-                scene_paint_transform: transform * paint_transform,
+                paint,
                 glyph_transform: None,
                 hint: true,
                 normalized_coords: &[],
@@ -1085,16 +1110,20 @@ where
         backend.fill_glyphs(run, glyphs)
     }
 
-    /// Stroke the glyphs using the current settings.
+    /// Stroke the glyphs with `stroke` using the current settings.
     ///
     /// Returns an error if at least one glyph failed to render properly. All
     /// unaffected glyphs are still rendered when an error is returned.
-    pub fn stroke_glyphs<Glyphs>(self, glyphs: Glyphs) -> Result<(), GlyphRenderError>
+    pub fn stroke_glyphs<Glyphs>(
+        self,
+        stroke: &kurbo::Stroke,
+        glyphs: Glyphs,
+    ) -> Result<(), GlyphRenderError>
     where
         Glyphs: Iterator<Item = Glyph> + Clone,
     {
         let GlyphRunBuilder { run, backend } = self;
-        backend.stroke_glyphs(run, glyphs)
+        backend.stroke_glyphs(run, stroke, glyphs)
     }
 
     /// Render a decoration (e.g. underline) with skip-ink behavior.
@@ -1591,8 +1620,8 @@ pub struct GlyphRun<'a> {
     font_embolden: FontEmbolden,
     /// Global transform.
     transform: Affine,
-    /// Paint transform for the glyph run in scene space.
-    scene_paint_transform: Affine,
+    /// The paint of the glyphs, relative to `transform`.
+    paint: Paint,
     /// Per-glyph transform. Use [`Affine::skew`] with horizontal-skew only to simulate italic
     /// text.
     glyph_transform: Option<Affine>,
@@ -1637,8 +1666,10 @@ struct PreparedGlyphRun<'a> {
     // Therefore, we need to track a separate set of fields for glyph-drawing operations.
     /// Properties for turning glyph-local positions into final draw transforms.
     draw_props: DrawProps,
-    /// The original transform for the paint in scene space.
-    scene_paint_transform: Affine,
+    /// The transform of the run.
+    transform: Affine,
+    /// The paint of the run.
+    paint: Paint,
     normalized_coords: &'a [skrifa::instance::NormalizedCoord],
     hinting_instance: Option<&'a HintingInstance>,
 }
@@ -1800,7 +1831,8 @@ fn prepare_glyph_run<'a>(run: GlyphRun<'a>, hint_cache: &'a mut HintCache) -> Pr
             effective_transform,
             font_size: draw_font_size,
         },
-        scene_paint_transform: run.scene_paint_transform,
+        transform: run.transform,
+        paint: run.paint,
         normalized_coords: run.normalized_coords,
         hinting_instance,
     }
@@ -2333,13 +2365,12 @@ fn x_y_advances(transform: &Affine) -> (Vec2, Vec2) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atlas::{AtlasConfig, AtlasPaint};
+    use crate::atlas::AtlasConfig;
     use crate::interface::{DrawSink, GlyphRenderer};
     use crate::peniko::BlendMode;
     use crate::peniko::Blob;
-    use crate::peniko::color::{AlphaColor, Srgb};
     use alloc::sync::Arc;
-    use vello_common::paint::{Image, ImageId, ImageSource, PaintType, Tint};
+    use vello_common::paint::{ImageId, ImageSource};
 
     const _NORMALISED_COORD_SIZE_MATCHES: () =
         assert!(size_of::<skrifa::instance::NormalizedCoord>() == size_of::<NormalizedCoord>());
@@ -2361,8 +2392,6 @@ mod tests {
 
     #[derive(Default)]
     struct NoopRenderer;
-
-    static BLACK_PAINT: PaintType = PaintType::Solid(BLACK);
 
     struct TestResources {
         renderer: NoopRenderer,
@@ -2386,17 +2415,11 @@ mod tests {
     }
 
     impl DrawSink for NoopRenderer {
-        fn set_transform(&mut self, _t: Affine) {}
+        fn fill_path(&mut self, _path: &BezPath, _paint: &Paint, _transform: Affine) {}
 
-        fn set_paint(&mut self, _paint: AtlasPaint) {}
+        fn fill_rect(&mut self, _rect: &Rect, _paint: &Paint, _transform: Affine) {}
 
-        fn set_paint_transform(&mut self, _t: Affine) {}
-
-        fn fill_path(&mut self, _path: &BezPath) {}
-
-        fn fill_rect(&mut self, _rect: &Rect) {}
-
-        fn push_clip_layer(&mut self, _clip: &BezPath) {}
+        fn push_clip_layer(&mut self, _clip: &BezPath, _transform: Affine) {}
 
         fn push_blend_layer(&mut self, _blend_mode: BlendMode) {}
 
@@ -2412,24 +2435,13 @@ mod tests {
     }
 
     impl GlyphRenderer for NoopRenderer {
-        type SavedState = ();
-
-        fn save_state(&mut self) -> Self::SavedState {}
-
-        fn restore_state(&mut self, _state: Self::SavedState) {}
-
-        fn stroke_path(&mut self, _path: &BezPath) {}
-
-        fn set_paint_image(&mut self, _image: Image) {}
-
-        fn set_tint(&mut self, _tint: Option<Tint>) {}
-
-        fn get_context_color(&self) -> AlphaColor<Srgb> {
-            BLACK
-        }
-
-        fn current_paint(&self) -> &PaintType {
-            &BLACK_PAINT
+        fn stroke_path(
+            &mut self,
+            _path: &BezPath,
+            _stroke: &kurbo::Stroke,
+            _paint: &Paint,
+            _transform: Affine,
+        ) {
         }
 
         fn atlas_image_source(&self, atlas_slot: &AtlasSlot) -> ImageSource {
@@ -2485,7 +2497,7 @@ mod tests {
             font_size: 20.0,
             font_embolden: FontEmbolden::default(),
             transform,
-            scene_paint_transform: transform,
+            paint: Paint::default(),
             glyph_transform: None,
             normalized_coords: &[],
             hint: false,
@@ -2498,7 +2510,7 @@ mod tests {
 
         let result = match style {
             Style::Fill => run.fill_glyphs(&mut resources.renderer),
-            Style::Stroke => run.stroke_glyphs(&mut resources.renderer),
+            Style::Stroke => run.stroke_glyphs(&kurbo::Stroke::default(), &mut resources.renderer),
         };
         assert_eq!(result, Ok(()));
     }
@@ -2614,7 +2626,7 @@ mod tests {
             font_size: 20.0,
             font_embolden: FontEmbolden::default(),
             transform: Affine::IDENTITY,
-            scene_paint_transform: Affine::IDENTITY,
+            paint: Paint::default(),
             glyph_transform: None,
             normalized_coords: &[],
             hint: false,

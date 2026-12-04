@@ -4,22 +4,22 @@
 //! Vello CPU glyph rendering backend.
 //!
 //! Provides [`GlyphAtlas`] (atlas backed by per-page [`Pixmap`]s) and the
-//! [`GlyphRenderer`](glifo::GlyphRenderer) implementation for [`RenderContext`] that
-//! rasterises glyphs into CPU-accessible pixel buffers.
+//! [`GlyphRenderer`](glifo::GlyphRenderer) implementation that rasterises glyphs
+//! into CPU-accessible pixel buffers.
 //!
 //! The key difference from the GPU backend is that atlas pages are owned as
 //! [`Arc<Pixmap>`]s here, so the CPU renderer can read pixels directly without
 //! any GPU upload step.
 
 use crate::render::DEFAULT_GLYPH_ATLAS_SIZE;
+use crate::render::Layer;
 use crate::{
-    Image, ImageSource, PaintType, Pixmap, RasterizerSettings, RenderContext, RenderMode,
-    RenderSettings, Resources, TargetInit, color, kurbo, peniko,
+    ImageSource, Mask, Pixmap, RasterizerSettings, RenderContext, RenderMode, RenderSettings,
+    Resources, TargetInit, kurbo, peniko,
 };
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use color::palette::css::BLACK;
 use core::fmt::Debug;
 use core::ops::RangeInclusive;
 use glifo::atlas::{
@@ -27,11 +27,11 @@ use glifo::atlas::{
 };
 use glifo::{AtlasCacher, DrawSink, GlyphRunBackend};
 use glifo::{Glyph, renderer};
-use kurbo::{Affine, BezPath, Rect};
+use kurbo::{Affine, BezPath, Rect, Stroke};
 use peniko::BlendMode;
-use peniko::color::{AlphaColor, Srgb};
 use vello_common::fearless_simd::Level;
-use vello_common::paint::ImageId;
+use vello_common::paint::{ImageId, Paint};
+use vello_common::peniko::Fill;
 
 #[derive(Debug)]
 pub(crate) struct GlyphAtlasResources {
@@ -70,6 +70,7 @@ impl GlyphAtlasResources {
                 RenderSettings {
                     level,
                     num_threads: 0,
+                    aliasing_threshold: None,
                 },
             )),
             pixmaps: Vec::new(),
@@ -171,7 +172,13 @@ impl Resources {
                     .expect("atlas page pixmap must be uniquely owned during replay");
 
                 glyph_renderer.reset();
-                renderer::replay_atlas_commands(&mut recorder.commands, glyph_renderer);
+                renderer::replay_atlas_commands(
+                    &mut recorder.commands,
+                    &mut GlyphTarget {
+                        ctx: glyph_renderer,
+                        mask: None,
+                    },
+                );
                 glyph_renderer.flush();
                 glyph_renderer.render_with(
                     page,
@@ -212,6 +219,7 @@ pub struct CpuGlyphRunBackend<'a> {
     pub ctx: &'a mut RenderContext,
     pub resources: &'a mut Resources,
     pub atlas_cache_enabled: bool,
+    pub mask: Option<Mask>,
 }
 
 impl<'a> CpuGlyphRunBackend<'a> {
@@ -219,7 +227,7 @@ impl<'a> CpuGlyphRunBackend<'a> {
         self,
         run: glifo::GlyphRun<'a>,
         glyphs: Glyphs,
-        render: impl FnOnce(&mut glifo::GlyphRunRenderer<'a, 'a, Glyphs>, &mut RenderContext) -> R,
+        render: impl FnOnce(&mut glifo::GlyphRunRenderer<'a, 'a, Glyphs>, &mut GlyphTarget<'_>) -> R,
     ) -> R
     where
         Glyphs: Iterator<Item = Glyph> + Clone,
@@ -245,7 +253,13 @@ impl<'a> CpuGlyphRunBackend<'a> {
             self.resources.glyph_prep_cache.as_mut(),
             atlas_cacher,
         );
-        render(&mut glyph_run, self.ctx)
+        render(
+            &mut glyph_run,
+            &mut GlyphTarget {
+                ctx: self.ctx,
+                mask: self.mask,
+            },
+        )
     }
 }
 
@@ -263,24 +277,22 @@ impl<'a> GlyphRunBackend<'a> for CpuGlyphRunBackend<'a> {
     where
         Glyphs: Iterator<Item = Glyph> + Clone,
     {
-        self.render_glyphs(run, glyphs, |glyph_run, ctx| glyph_run.fill_glyphs(ctx))
+        self.render_glyphs(run, glyphs, |glyph_run, target| {
+            glyph_run.fill_glyphs(target)
+        })
     }
 
     fn stroke_glyphs<Glyphs>(
         self,
         run: glifo::GlyphRun<'a>,
+        stroke: &Stroke,
         glyphs: Glyphs,
     ) -> Result<(), glifo::GlyphRenderError>
     where
         Glyphs: Iterator<Item = Glyph> + Clone,
     {
-        self.render_glyphs(run, glyphs, |glyph_run, ctx| {
-            let stroke_adjustment = glyph_run.stroke_adjustment();
-            let original_width = ctx.stroke().width;
-            ctx.stroke_mut().width *= stroke_adjustment;
-            let result = glyph_run.stroke_glyphs(ctx);
-            ctx.stroke_mut().width = original_width;
-            result
+        self.render_glyphs(run, glyphs, |glyph_run, target| {
+            glyph_run.stroke_glyphs(stroke, target)
         })
     }
 
@@ -296,8 +308,8 @@ impl<'a> GlyphRunBackend<'a> for CpuGlyphRunBackend<'a> {
     ) where
         Glyphs: Iterator<Item = Glyph> + Clone,
     {
-        self.render_glyphs(run, glyphs, |glyph_run, ctx| {
-            glyph_run.render_decoration(x_range, baseline_y, offset, size, buffer, ctx);
+        self.render_glyphs(run, glyphs, |glyph_run, target| {
+            glyph_run.render_decoration(x_range, baseline_y, offset, size, buffer, target);
         });
     }
 }
@@ -349,113 +361,73 @@ fn copy_pixmap_to_atlas(
     }
 }
 
-impl DrawSink for RenderContext {
+#[derive(Debug)]
+pub(crate) struct GlyphTarget<'a> {
+    ctx: &'a mut RenderContext,
+    mask: Option<Mask>,
+}
+
+impl DrawSink for GlyphTarget<'_> {
     #[inline]
-    fn set_transform(&mut self, t: Affine) {
-        Self::set_transform(self, t);
+    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
+        self.ctx
+            .fill_path(path, Fill::NonZero, paint, transform, self.mask.as_ref());
     }
 
     #[inline]
-    fn set_paint(&mut self, paint: glifo::AtlasPaint) {
-        Self::set_paint(self, paint);
+    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
+        self.ctx
+            .fill_rect(rect, paint, transform, self.mask.as_ref());
     }
 
     #[inline]
-    fn set_paint_transform(&mut self, t: Affine) {
-        Self::set_paint_transform(self, t);
+    fn push_clip_layer(&mut self, clip: &BezPath, transform: Affine) {
+        let layer = Layer::default().with_clip(clip);
+        self.ctx.push_layer(layer, transform);
     }
 
     #[inline]
-    fn fill_path(&mut self, path: &BezPath) {
-        Self::fill_path(self, path);
+    fn push_clip_path(&mut self, clip: &BezPath, transform: Affine) {
+        self.ctx.push_clip_path(clip, transform);
     }
 
     #[inline]
-    fn fill_rect(&mut self, rect: &Rect) {
-        Self::fill_rect(self, rect);
-    }
-
-    #[inline]
-    fn push_clip_layer(&mut self, clip: &BezPath) {
-        Self::push_clip_layer(self, clip);
-    }
-
-    #[inline]
-    fn push_clip_path(&mut self, clip: &BezPath) {
-        Self::push_clip_path(self, clip);
-    }
-
-    #[inline]
-    fn push_clip_rect(&mut self, clip: &Rect) {
-        Self::push_clip_rect(self, clip);
+    fn push_clip_rect(&mut self, clip: &Rect, transform: Affine) {
+        self.ctx.push_clip_rect(clip, transform);
     }
 
     #[inline]
     fn push_blend_layer(&mut self, blend_mode: BlendMode) {
-        Self::push_blend_layer(self, blend_mode);
+        let layer = Layer::default().with_blend_mode(blend_mode);
+        self.ctx.push_layer(layer, Affine::IDENTITY);
     }
 
     #[inline]
     fn pop_layer(&mut self) {
-        Self::pop_layer(self);
+        self.ctx.pop_layer();
     }
 
     #[inline]
     fn pop_clip_path(&mut self) {
-        Self::pop_clip(self);
+        self.ctx.pop_clip();
     }
 
     #[inline]
     fn width(&self) -> u16 {
-        Self::width(self)
+        self.ctx.width()
     }
 
     #[inline]
     fn height(&self) -> u16 {
-        Self::height(self)
+        self.ctx.height()
     }
 }
 
-impl glifo::GlyphRenderer for RenderContext {
-    type SavedState = vello_common::render_state::RenderState;
-
+impl glifo::GlyphRenderer for GlyphTarget<'_> {
     #[inline]
-    fn save_state(&mut self) -> Self::SavedState {
-        self.save_current_state()
-    }
-
-    #[inline]
-    fn restore_state(&mut self, state: Self::SavedState) {
-        Self::restore_state(self, state);
-    }
-
-    #[inline]
-    fn stroke_path(&mut self, path: &BezPath) {
-        Self::stroke_path(self, path);
-    }
-
-    #[inline]
-    fn set_paint_image(&mut self, image: Image) {
-        self.set_paint(image);
-    }
-
-    #[inline]
-    fn set_tint(&mut self, tint: Option<vello_common::paint::Tint>) {
-        Self::set_tint(self, tint);
-    }
-
-    #[inline]
-    fn get_context_color(&self) -> AlphaColor<Srgb> {
-        let paint = self.paint().clone();
-        match paint {
-            PaintType::Solid(s) => s,
-            _ => BLACK,
-        }
-    }
-
-    #[inline]
-    fn current_paint(&self) -> &PaintType {
-        self.paint()
+    fn stroke_path(&mut self, path: &BezPath, stroke: &Stroke, paint: &Paint, transform: Affine) {
+        self.ctx
+            .stroke_path(path, stroke, paint, transform, self.mask.as_ref());
     }
 
     #[inline]
@@ -508,13 +480,16 @@ mod debug {
     /// Call before rendering the actual glyph content to visualise the extent.
     pub fn fill_glyph_bounds(renderer: &mut RenderContext, raster_metrics: &RasterMetrics) {
         let idx = COLOR_INDEX.fetch_add(1, Ordering::Relaxed) % COLORS.len();
-        renderer.set_transform(Affine::IDENTITY);
-        renderer.set_paint(COLORS[idx]);
-        renderer.fill_rect(&Rect::new(
-            0.0,
-            0.0,
-            raster_metrics.width as f64,
-            raster_metrics.height as f64,
-        ));
+        renderer.fill_rect(
+            &Rect::new(
+                0.0,
+                0.0,
+                raster_metrics.width as f64,
+                raster_metrics.height as f64,
+            ),
+            COLORS[idx],
+            Affine::IDENTITY,
+            None,
+        );
     }
 }

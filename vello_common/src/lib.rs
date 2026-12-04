@@ -82,14 +82,12 @@ pub mod pixmap;
 pub mod probe;
 pub mod record;
 pub mod rect;
-pub mod render_state;
 pub mod reset;
 pub mod simd;
 pub mod strip;
 pub mod strip_generator;
 pub mod target;
 pub mod tile;
-pub mod transforms;
 pub mod util;
 pub mod viewport;
 
@@ -104,14 +102,16 @@ pub use target::TargetInit;
 #[doc(hidden)]
 pub mod reexports {
     mod shared {
+        pub use crate::blurred_rounded_rect::BlurredRoundedRect;
+        pub use crate::clip::Clip;
         pub use crate::filter_effects;
         pub use crate::geometry;
         pub use crate::mask::Mask;
-        pub use crate::paint::{Image, ImageSource, PaintType, TextureRegion, Tint, TintMode};
+        pub use crate::paint::{
+            Brush, Image, ImageBrush, ImageSource, Paint, TextureRegion, Tint, TintMode,
+        };
         pub use crate::pixmap::{PixelMetadata, Pixels, Pixmap};
-        pub use crate::render_state::RenderState;
         pub use crate::reset::ResetOptions;
-        pub use crate::transforms::Transforms;
         pub use crate::{color, kurbo, peniko};
         pub use fearless_simd::Level;
     }

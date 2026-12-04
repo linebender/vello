@@ -15,6 +15,31 @@ use core::ops::Range;
 use fearless_simd::{Level, dispatch, prelude::*, u8x16};
 use peniko::Fill;
 
+/// A clip path.
+#[derive(Debug, Clone, Copy)]
+pub struct Clip<'a> {
+    /// The clip path.
+    pub path: &'a BezPath,
+    /// The fill rule of the clip path.
+    pub fill: Fill,
+}
+
+impl<'a> Clip<'a> {
+    /// Create a clip that uses the non-zero fill rule.
+    pub fn new(path: &'a BezPath) -> Self {
+        Self {
+            path,
+            fill: Fill::NonZero,
+        }
+    }
+}
+
+impl<'a> From<&'a BezPath> for Clip<'a> {
+    fn from(path: &'a BezPath) -> Self {
+        Self::new(path)
+    }
+}
+
 #[derive(Debug)]
 struct ClipData {
     alpha_start: u32,
@@ -95,14 +120,12 @@ impl ClipContext {
         strip_generator: &mut StripGenerator,
         fill_rule: Fill,
         transform: Affine,
-        aliasing_threshold: Option<u8>,
     ) {
         self.push_generated_clip(strip_generator, |generator, storage, existing_clip| {
             generator.generate_filled_path(
                 clip_path,
                 fill_rule,
                 transform,
-                aliasing_threshold,
                 storage,
                 existing_clip.map(|clip| clip.path),
             );
@@ -158,7 +181,6 @@ enum RawClip {
         elements: Range<usize>,
         fill_rule: Fill,
         transform: Affine,
-        aliasing_threshold: Option<u8>,
     },
     Rect(Rect),
 }
@@ -267,7 +289,6 @@ impl ClipState {
         strip_generator: &mut StripGenerator,
         fill_rule: Fill,
         transform: Affine,
-        aliasing_threshold: Option<u8>,
     ) {
         let path_start = self.path_elements.len();
         self.path_elements.extend(path.iter());
@@ -279,13 +300,11 @@ impl ClipState {
             strip_generator,
             fill_rule,
             clip_transform,
-            aliasing_threshold,
         );
         self.raw_clips.push(RawClip::Path {
             elements,
             fill_rule,
             transform,
-            aliasing_threshold,
         });
         self.revision = self.revision.wrapping_add(1);
     }
@@ -323,7 +342,7 @@ impl ClipState {
         self.revision = 0;
     }
 
-    fn active_shift(&self) -> Affine {
+    pub(crate) fn active_shift(&self) -> Affine {
         self.frames
             .last()
             .map_or(Affine::IDENTITY, |frame| frame.source_shift)
@@ -338,13 +357,11 @@ impl ClipState {
                     elements,
                     fill_rule,
                     transform,
-                    aliasing_threshold,
                 } => self.context.push_clip_path(
                     self.path_elements[elements.clone()].iter().copied(),
                     strip_generator,
                     *fill_rule,
                     active_shift * *transform,
-                    *aliasing_threshold,
                 ),
                 RawClip::Rect(rect) => {
                     // See comment in `push_clip_rect`.
@@ -847,7 +864,7 @@ mod tests {
 
     #[test]
     fn rectangular_clip_metadata_tracks_intersections_and_pops() {
-        let mut generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut generator = StripGenerator::new(100, 100, Level::baseline(), None);
         let mut clips = ClipContext::new();
         let first = Rect::new(10.25, 5.5, 80.75, 90.0);
         let second = Rect::new(20.5, 0.0, 70.25, 60.75);
@@ -878,7 +895,6 @@ mod tests {
             &mut generator,
             Fill::NonZero,
             Affine::IDENTITY,
-            None,
         );
         assert_eq!(clips.get().unwrap().shape, ClipShape::Path);
 
@@ -896,8 +912,8 @@ mod tests {
 
     #[test]
     fn rectangular_clip_metadata_rebuilds_for_shifted_viewport() {
-        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
-        let mut filter_generator = StripGenerator::new(120, 120, Level::baseline());
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline(), None);
+        let mut filter_generator = StripGenerator::new(120, 120, Level::baseline(), None);
         let mut clips = ClipState::new();
         let rect = Rect::new(10.25, 5.5, 80.75, 90.0);
 
@@ -1248,5 +1264,18 @@ mod tests {
 
             self.add_row_end(strip_y, x, true).finish()
         }
+    }
+
+    #[test]
+    fn active_shift_accumulates_nested_shifts() {
+        let mut generator = StripGenerator::new(100, 100, Level::baseline(), None);
+        let mut clips = ClipState::new();
+
+        clips.push_root_viewport((10, 20), &mut generator);
+        clips.push_root_viewport((3, 4), &mut generator);
+        assert_eq!(clips.active_shift(), Affine::translate((13.0, 24.0)));
+
+        clips.pop_root_viewport(&mut generator);
+        assert_eq!(clips.active_shift(), Affine::translate((10.0, 20.0)));
     }
 }

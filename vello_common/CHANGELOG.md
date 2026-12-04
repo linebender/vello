@@ -14,12 +14,20 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
+- `Paint`, `ImageBrush`, `Clip` and `BlurredRoundedRect`, which describe drawing operations for the stateless scene APIs. A `Paint` can be created from a reference to anything that converts into one, such as `&Gradient`. (by [@LaurenzV][])
 - `ResetOptions`, the options for `vello_cpu::RenderContext::reset_with` and `vello_gpu::Scene::reset_with`. (by [@LaurenzV][])
 - `PreparedFilter::chain`, which replaces `PreparedFilter::new`. (by [@LaurenzV][])
 - `AtlasPacking` and `Atlas::with_packing` to choose between guillotine and shelf ([etagere](https://github.com/nical/etagere)) rectangle packing. (by [@grebmeg][])
 
 ### Changed
 
+- Breaking change: `paint::Paint` has been renamed to `PaintHandle`. (by [@LaurenzV][])
+- Breaking change: `paint::PaintType` has been renamed to `Brush`. (by [@LaurenzV][])
+- Breaking change: `Brush::Image` holds an `ImageBrush`, which carries the tint of the image. (by [@LaurenzV][])
+- Breaking change: `BlurredRoundedRectangle` has been replaced by `BlurredRoundedRect`, whose `encode_into` takes whether to invert the coverage. (by [@LaurenzV][])
+- Breaking change: The `transforms` and `render_state` modules have been removed. `ViewportState::root_transform` returns the shift that filter layers apply to their contents. (by [@LaurenzV][])
+- Breaking change: `StripGenerator::new` and `ViewportState::new` take the aliasing threshold, which the methods for generating strips and pushing clips no longer take. (by [@LaurenzV][])
+- Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. Its drawing methods take the paint and transform as arguments. (by [@LaurenzV][])
 - `FilterGraph::add` and `FilterGraph::set_output` panic unless the graph stays a linear chain. (by [@LaurenzV][])
 - Breaking change: `FilterGraph::primitives` and `FilterGraph::output` are private; use the accessor methods of the same name. (by [@LaurenzV][])
 - Breaking change: `ProbeFeature::Filter` is renamed to `ProbeFeature::GaussianBlur`. (by [@LaurenzV][])
