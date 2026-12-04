@@ -12,7 +12,7 @@ use vello::{
     kurbo::{Affine, Rect, RoundedRect, Stroke},
     peniko::{
         Blob, Brush, Color, ColorStop, Extend, Gradient, ImageAlphaType, ImageBrush, ImageData,
-        ImageFormat, ImageQuality, InterpolationAlphaSpace, color::palette,
+        ImageFormat, ImageQuality, InterpolationAlphaSpace, Mix, color::palette,
     },
     util::{RenderContext, block_on_wgpu},
     wgpu::{
@@ -450,4 +450,89 @@ fn many_bins_gpu() {
 #[cfg_attr(skip_gpu_tests, ignore)]
 fn many_bins_cpu() {
     many_bins(true);
+}
+
+/// Overflowing the blend spill buffer must make fine rasterization skip the frame, rather than
+/// write past the end of the buffer. Each nested full-screen layer past the blend stack split
+/// needs 256 words per tile, so with 256 tiles, 24 layers need more than the 2^20 words available.
+fn blend_spill_overflow(use_cpu: bool) {
+    let mut scene = Scene::new();
+    let viewport = Rect::new(0., 0., 256., 256.);
+    for _ in 0..24 {
+        scene.push_layer(
+            vello::peniko::Fill::NonZero,
+            Mix::Multiply,
+            1.0,
+            Affine::IDENTITY,
+            &viewport,
+        );
+    }
+    scene.fill(
+        vello::peniko::Fill::NonZero,
+        Affine::IDENTITY,
+        palette::css::RED,
+        None,
+        &viewport,
+    );
+    for _ in 0..24 {
+        scene.pop_layer();
+    }
+    let params = TestParams {
+        use_cpu,
+        ..TestParams::new("blend_spill_overflow", 256, 256)
+    };
+    let image = vello_research_tests::render_then_debug_sync(&scene, &params).unwrap();
+    assert!(
+        image.data.data().iter().all(|&byte| byte == 0),
+        "fine rasterization should have skipped the frame"
+    );
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn blend_spill_overflow_gpu() {
+    blend_spill_overflow(false);
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn blend_spill_overflow_cpu() {
+    blend_spill_overflow(true);
+}
+
+/// A target with more than 2^17 tiles, whose initial allocations alone overflow `ptcl` (2^23 words,
+/// 64 reserved for each tile). Coarse rasterization should report that, so that fine rasterization
+/// skips the frame instead of reading command lists past the end of the buffer.
+fn ptcl_initial_alloc_overflow(use_cpu: bool) {
+    // 384 x 342 tiles.
+    let (width, height) = (6144, 5472);
+    let mut scene = Scene::new();
+    scene.fill(
+        vello::peniko::Fill::NonZero,
+        Affine::IDENTITY,
+        palette::css::RED,
+        None,
+        &Rect::new(10., 10., 100., 100.),
+    );
+    let params = TestParams {
+        use_cpu,
+        ..TestParams::new("ptcl_initial_alloc_overflow", width, height)
+    };
+    let image = vello_research_tests::render_then_debug_sync(&scene, &params).unwrap();
+    assert!(
+        image.data.data().iter().all(|&byte| byte == 0),
+        "fine rasterization should have skipped the frame"
+    );
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn ptcl_initial_alloc_overflow_gpu() {
+    ptcl_initial_alloc_overflow(false);
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn ptcl_initial_alloc_overflow_cpu() {
+    ptcl_initial_alloc_overflow(true);
 }
