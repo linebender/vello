@@ -12,16 +12,21 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+## [0.5.0][] - 2026-12-05
+
+This release has an [MSRV][] of 1.89.
+
 ### Added
 
-- `RenderContext::reset_with`, which resets a render context to a new size and can free the memory it grew in the same step, configured by `ResetOptions`. (by [@LaurenzV][])
-- Linear filter chains. (by [@LaurenzV][])
-- `Resources::with_hint_cache_config` and a re-export of `HintCacheConfig`, which set how many glyph hinting instances the resources cache. (by [@grebmeg][])
+- `RenderContext::reset_with`, which resets a render context to a new size and can free the memory it grew in the same step, configured by `ResetOptions`. ([#2083][] by [@LaurenzV][])
+- Linear filter chains. ([#2091][] by [@LaurenzV][])
+- `Resources::with_hint_cache_config` and a re-export of `HintCacheConfig`, which set how many glyph hinting instances the resources cache. ([#2102][] by [@grebmeg][])
 
 ### Changed
 
-- Breaking change: `RenderContext::reset_and_resize` and `RenderContext::reset_and_shrink` have been removed in favor of `RenderContext::reset_with`. (by [@LaurenzV][])
-- Rendering with `TargetInit::SrcOver` skips strip rows that contain no draws, so updating a few glyphs no longer rewrites the whole atlas page. (by [@grebmeg][])
+- Breaking change: `RenderContext::reset_and_resize` and `RenderContext::reset_and_shrink` have been removed in favor of `RenderContext::reset_with`. ([#2083][] by [@LaurenzV][])
+- Rendering with `TargetInit::SrcOver` skips strip rows that contain no draws, so updating a few glyphs no longer rewrites the whole atlas page. ([#2105][] by [@grebmeg][])
+- Drawing blurred rounded rectangles is faster. ([#1724][] by [@LaurenzV][])
 
 ## [0.4.0][] - 2026-11-11
 
@@ -350,6 +355,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#1718]: https://github.com/linebender/vello/pull/1718
 [#1720]: https://github.com/linebender/vello/pull/1720
 [#1723]: https://github.com/linebender/vello/pull/1723
+[#1724]: https://github.com/linebender/vello/pull/1724
 [#1726]: https://github.com/linebender/vello/pull/1726
 [#1732]: https://github.com/linebender/vello/pull/1732
 [#1756]: https://github.com/linebender/vello/pull/1756
@@ -390,8 +396,13 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2073]: https://github.com/linebender/vello/pull/2073
 [#2075]: https://github.com/linebender/vello/pull/2075
 [#2078]: https://github.com/linebender/vello/pull/2078
+[#2083]: https://github.com/linebender/vello/pull/2083
+[#2091]: https://github.com/linebender/vello/pull/2091
+[#2102]: https://github.com/linebender/vello/pull/2102
+[#2105]: https://github.com/linebender/vello/pull/2105
 
-[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
+[0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
 [0.4.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.3.0...sparse-strips-v0.4.0
 [0.3.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.2.0...sparse-strips-v0.3.0
 [0.2.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.1.0...sparse-strips-v0.2.0
