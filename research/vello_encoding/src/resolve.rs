@@ -519,27 +519,34 @@ impl Resolver {
         'outer: loop {
             self.image_cache.restart_resolve_pass();
             // Loop over the images, attempting to allocate them all into the atlas.
-            for pending_image in &mut self.pending_images {
-                pending_image.xy = loop {
-                    if let Some(xy) = self.image_cache.get_or_insert(&pending_image.image) {
+            for ix in 0..self.pending_images.len() {
+                let image = &self.pending_images[ix].image;
+                let xy = loop {
+                    if let Some(xy) = self.image_cache.get_or_insert(image) {
                         break Some(xy);
                     }
-                    if self.image_cache.can_fit_image(&pending_image.image)
-                        && self.image_cache.evict_stale_entries()
-                    {
+                    let can_fit = self.image_cache.can_fit_image(image);
+                    if can_fit && self.image_cache.evict_stale_entries() {
                         continue;
                     }
                     // We failed to allocate. Try to bump the atlas size.
                     if self.image_cache.bump_size() {
                         // We were able to increase the atlas size. Restart the outer loop.
                         continue 'outer;
-                    } else {
-                        // If the atlas is already maximum size, there's nothing we can do. Set
-                        // the xy field to None so this image isn't rendered and then carry on--
-                        // other images might still fit.
-                        break None;
                     }
+                    // The atlas can't grow, but its residents may just be badly placed.
+                    if can_fit
+                        && self
+                            .image_cache
+                            .repack_for_frame(self.pending_images.iter().map(|p| &p.image))
+                    {
+                        continue 'outer;
+                    }
+                    // There's nothing more we can do. Set the xy field to None so this image
+                    // isn't rendered and then carry on--other images might still fit.
+                    break None;
                 };
+                self.pending_images[ix].xy = xy;
             }
             // If we made it here, we've either successfully allocated all images or we reached
             // the maximum atlas size.
@@ -709,5 +716,69 @@ mod tests {
         let (_layout, _ramps, images) = resolver.resolve(&image_encoding, &mut packed);
         assert_eq!((images.width, images.height), atlas_size);
         assert!(images.images.is_empty());
+    }
+
+    /// An image with a distinct blob id; the atlas only looks at its size.
+    fn sized_image(id_byte: u8, width: u32, height: u32) -> ImageData {
+        ImageData {
+            data: Blob::new(Arc::new(vec![id_byte])),
+            format: ImageFormat::Rgba8,
+            width,
+            height,
+            alpha_type: ImageAlphaType::Alpha,
+        }
+    }
+
+    fn images_encoding(images: &[ImageData]) -> Encoding {
+        let mut encoding = Encoding::new();
+        for image in images {
+            encoding.encode_image(&ImageBrush::new(image.clone()), 1.0);
+        }
+        encoding
+    }
+
+    /// Test for <https://github.com/linebender/vello/issues/2011>
+    ///
+    /// After an earlier frame leaves the atlas fragmented at its maximum size, a frame that an
+    /// empty atlas holds should have all of its images placed, and keep them in later resolves.
+    #[test]
+    fn fragmented_atlas_is_repacked_for_frame() {
+        let mut resolver = Resolver::new();
+        let mut packed = Vec::new();
+        let earlier = images_encoding(&[sized_image(1, 2304, 1024), sized_image(2, 3072, 1280)]);
+        resolver.resolve(&earlier, &mut packed);
+
+        let frame = images_encoding(&[
+            sized_image(3, 3328, 1792),
+            sized_image(4, 2304, 512),
+            sized_image(5, 768, 4096),
+        ]);
+        for resolve in 0..3 {
+            let (_layout, _ramps, images) = resolver.resolve(&frame, &mut packed);
+            let uploads = images.images.len();
+            let placed: Vec<_> = resolver.pending_images.iter().map(|p| p.xy).collect();
+            assert!(placed.iter().all(Option::is_some), "resolve {resolve}");
+            if resolve > 0 {
+                assert_eq!(uploads, 0, "resolve {resolve}");
+            }
+        }
+    }
+    /// A frame whose images don't fit together even in an empty atlas leaves the atlas as it is,
+    /// rather than uploading every image again on each resolve.
+    #[test]
+    fn frame_too_large_for_atlas_is_not_repacked() {
+        let mut resolver = Resolver::new();
+        let mut packed = Vec::new();
+        let frame = images_encoding(&[sized_image(1, 8192, 5000), sized_image(2, 8192, 5000)]);
+        for resolve in 0..3 {
+            let (_layout, _ramps, images) = resolver.resolve(&frame, &mut packed);
+            let uploads = images.images.len();
+            let placed: Vec<_> = resolver.pending_images.iter().map(|p| p.xy).collect();
+            assert!(
+                placed[0].is_some() && placed[1].is_none(),
+                "resolve {resolve}"
+            );
+            assert_eq!(uploads, usize::from(resolve == 0), "resolve {resolve}");
+        }
     }
 }

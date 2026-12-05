@@ -3,6 +3,7 @@
 
 use guillotiere::{AllocId, AtlasAllocator, size2};
 use peniko::ImageData;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -45,6 +46,8 @@ pub(crate) struct ImageCache {
     /// This is exposed through [`Images::evicted`] for renderer-side debug logging, and also
     /// prevents repeated stale-eviction scans during the same resolve pass.
     evicted_in_resolve: usize,
+    /// Whether [`Self::repack_for_frame`] has run during the current resolve pass.
+    repacked_in_resolve: bool,
     /// Map from image blob id to atlas residency.
     map: HashMap<u64, ResidentImage>,
     /// Images that must be uploaded in the current resolve pass, with atlas locations.
@@ -68,6 +71,7 @@ impl ImageCache {
             max_size,
             generation: 0,
             evicted_in_resolve: 0,
+            repacked_in_resolve: false,
             map: HashMap::default(),
             images: Vec::default(),
         }
@@ -76,6 +80,7 @@ impl ImageCache {
     pub(crate) fn begin_resolve(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.evicted_in_resolve = 0;
+        self.repacked_in_resolve = false;
         self.images.clear();
     }
 
@@ -209,6 +214,89 @@ impl ImageCache {
         }
         self.atlas = atlas;
         self.map = map;
+        true
+    }
+
+    /// Repacks the atlas at its current size, placing the frame's images largest first, then
+    /// as many of the other resident images as still fit; the rest are evicted.
+    ///
+    /// Residents keep the places they were first given, so the atlas can be too fragmented to
+    /// hold a frame that an empty atlas of the same size holds. This runs at most once per
+    /// resolve pass, and only if all of `frame` fits; otherwise the atlas is left unchanged and
+    /// this returns `false`. Every entry that is placed is marked dirty, so it is uploaded again.
+    pub(crate) fn repack_for_frame<'b>(
+        &mut self,
+        frame: impl IntoIterator<Item = &'b ImageData>,
+    ) -> bool {
+        if self.repacked_in_resolve {
+            return false;
+        }
+        self.repacked_in_resolve = true;
+        let area = |image: &ImageData| u64::from(image.width) * u64::from(image.height);
+
+        let mut frame: Vec<&ImageData> = frame.into_iter().collect();
+        frame.sort_by_key(|image| (Reverse(area(image)), image.data.id()));
+        frame.dedup_by_key(|image| image.data.id());
+
+        let mut atlas = AtlasAllocator::new(self.atlas.size());
+        let mut map = HashMap::with_capacity(self.map.len().max(frame.len()));
+        for image in frame {
+            let Some(alloc) = atlas.allocate(size2(image.width as _, image.height as _)) else {
+                return false;
+            };
+            let id = image.data.id();
+            let (x, y) = (alloc.rectangle.min.x as u32, alloc.rectangle.min.y as u32);
+            let resident = match self.map.get(&id) {
+                Some(resident) => ResidentImage {
+                    alloc_id: alloc.id,
+                    x,
+                    y,
+                    dirty: true,
+                    ..resident.clone()
+                },
+                // Marked as unused in this pass, as `restart_resolve_pass` does, so the restarted
+                // pass uploads it.
+                None => ResidentImage {
+                    image: image.clone(),
+                    alloc_id: alloc.id,
+                    x,
+                    y,
+                    dirty: true,
+                    last_used_generation: self.generation.wrapping_sub(1),
+                },
+            };
+            map.insert(id, resident);
+        }
+
+        let mut others: Vec<_> = self
+            .map
+            .iter()
+            .filter(|(id, _)| !map.contains_key(*id))
+            .collect();
+        others.sort_by_key(|(id, resident)| (Reverse(area(&resident.image)), **id));
+        let mut evicted = 0;
+        for (id, resident) in others {
+            let size = size2(resident.image.width as _, resident.image.height as _);
+            let Some(alloc) = atlas.allocate(size) else {
+                evicted += 1;
+                continue;
+            };
+            map.insert(
+                *id,
+                ResidentImage {
+                    alloc_id: alloc.id,
+                    x: alloc.rectangle.min.x as u32,
+                    y: alloc.rectangle.min.y as u32,
+                    dirty: true,
+                    ..resident.clone()
+                },
+            );
+        }
+
+        self.evicted_in_resolve += evicted;
+        self.atlas = atlas;
+        self.map = map;
+        self.images.clear();
         true
     }
 }
@@ -351,5 +439,47 @@ mod tests {
         assert_eq!(cache.atlas.size().width, 16);
         assert_eq!(cache.get_or_insert(&image), Some(xy));
         assert_eq!(cache.map.len(), 1);
+    }
+
+    #[test]
+    fn repack_for_frame_keeps_other_residents_that_fit() {
+        let mut cache = ImageCache::new_with_sizes(32, 32);
+        let other = image(1, 8, 8);
+        let evicted = image(2, 24, 24);
+        let frame = image(3, 24, 24);
+
+        cache.begin_resolve();
+        assert!(cache.get_or_insert(&other).is_some());
+        assert!(cache.get_or_insert(&evicted).is_some());
+        cache.finish_resolve();
+
+        cache.begin_resolve();
+        assert!(cache.repack_for_frame([&frame]));
+        assert!(!cache.repack_for_frame([&frame]));
+        assert!(cache.map.contains_key(&other.data.id()));
+        assert!(!cache.map.contains_key(&evicted.data.id()));
+        assert_eq!(cache.evicted_in_resolve, 1);
+
+        // The frame's image is uploaded when the restarted pass reaches it.
+        cache.restart_resolve_pass();
+        let xy = cache.get_or_insert(&frame).unwrap();
+        assert_eq!(cache.images.len(), 1);
+        assert_eq!((cache.images[0].1, cache.images[0].2), xy);
+    }
+
+    #[test]
+    fn repack_for_frame_that_does_not_fit_leaves_atlas_unchanged() {
+        let mut cache = ImageCache::new_with_sizes(32, 32);
+        let resident = image(1, 8, 8);
+        let frame = [image(2, 24, 24), image(3, 24, 24)];
+
+        cache.begin_resolve();
+        let xy = cache.get_or_insert(&resident).unwrap();
+        cache.finish_resolve();
+
+        cache.begin_resolve();
+        assert!(!cache.repack_for_frame(&frame));
+        assert_eq!(cache.get_or_insert(&resident), Some(xy));
+        assert!(cache.images.is_empty());
     }
 }

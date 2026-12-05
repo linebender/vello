@@ -22,6 +22,7 @@ This release has an [MSRV][] of 1.89.
 - Images rendering as transparent on every frame after a frame with no image, gradient or glyph content. ([#2090][] by [@waywardmonkeys][])
 - Strokes whose outer edge lies on the top of the target no longer fill a run of tiles in the top tile row on some GPUs. `PathEncoder` now stores an encoded point in the stroke cap marker of a subpath that starts with a line or quad, so `vello_encoding` and `vello_shaders` must be updated together. ([#2123][] by [@waywardmonkeys][])
 - Glyphs with grayscale or monochrome bitmaps, such as Calibri's and Cambria's, are drawn from their outlines instead of being dropped. ([#2122][] by [@waywardmonkeys][])
+- Images left out of every frame once the image atlas, at its maximum size, was too fragmented to hold them, although an empty atlas held the frame. The atlas is now repacked for the frame's images when that happens. ([#2135][] by [@waywardmonkeys][])
 
 ## [0.12.0][] - 2026-11-11
 
@@ -521,6 +522,7 @@ This release has an [MSRV][] of 1.75.
 [#2122]: https://github.com/linebender/vello/pull/2122
 [#2123]: https://github.com/linebender/vello/pull/2123
 [#2124]: https://github.com/linebender/vello/pull/2124
+[#2135]: https://github.com/linebender/vello/pull/2135
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
 [0.12.0]: https://github.com/linebender/vello/compare/v0.11.0...v0.12.0
