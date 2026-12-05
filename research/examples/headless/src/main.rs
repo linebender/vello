@@ -169,6 +169,7 @@ async fn render(mut scenes: SceneSet, index: usize, args: &Args) -> Result<()> {
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::STORAGE_BINDING | TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     renderer

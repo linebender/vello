@@ -93,7 +93,7 @@ impl ShaderInfo {
         let module = wgsl::parse_str(&source).map_err(|error| Error::new(&source, name, error))?;
         let module_info = naga::valid::Validator::new(ValidationFlags::all(), Capabilities::all())
             .validate(&module)
-            .map_err(|error| Error::new(&source, name, error))?;
+            .map_err(|error| Error::new(&source, name, *error))?;
         let (entry_index, entry) = module
             .entry_points
             .iter()

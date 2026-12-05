@@ -212,6 +212,7 @@ fn create_targets(width: u32, height: u32, device: &Device) -> (Texture, Texture
         usage,
         format: TextureFormat::Rgba8Unorm,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let target_view = target_texture.create_view(&wgpu::TextureViewDescriptor::default());
     (target_texture, target_view)

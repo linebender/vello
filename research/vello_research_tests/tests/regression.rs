@@ -269,6 +269,7 @@ fn glyph_image_brush_survives_image_free_render() {
                 | TextureUsages::TEXTURE_BINDING
                 | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let params = vello::RenderParams {

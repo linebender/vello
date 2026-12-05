@@ -52,6 +52,7 @@ fn renderer_recovers_after_gradient_overflow() {
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let mut render = |scene: &Scene| {

@@ -13,7 +13,9 @@ import package::helpers::image::{
     get_image_extend_modes,
     get_image_offset,
     get_image_quality,
-    get_image_size
+    get_image_size,
+    get_image_transform,
+    get_image_translate
 };
 @if(full_image_support)
 import package::helpers::image::cubic_weights;
@@ -53,7 +55,7 @@ fn sample_image_paint(
     tex_width_bits: u32,
     external_texture: texture_2d<f32>,
     paint_and_rect_flag: u32,
-    sample_xy: vec2<f32>,
+    view_pos: vec2<f32>,
 ) -> vec4<f32> {
     let paint_tex_idx = paint_and_rect_flag & PAINT_TEXTURE_INDEX_MASK;
     let image_texel0 = load_encoded_paint_texel(
@@ -61,6 +63,12 @@ fn sample_image_paint(
             tex_width_bits,
             paint_tex_idx,
             0u,
+        );
+    let image_texel1 = load_encoded_paint_texel(
+            encoded_paints_texture,
+            tex_width_bits,
+            paint_tex_idx,
+            1u,
         );
     let image_texel2 = load_encoded_paint_texel(
             encoded_paints_texture,
@@ -75,6 +83,8 @@ fn sample_image_paint(
     let packed_tint = image_texel2.y;
     let image_tint = unpack4x8unorm(packed_tint);
     let is_multiply = image_texel2.z == TINT_MODE_MULTIPLY;
+    let sample_xy = get_image_translate(image_texel1, image_texel2)
+        + get_image_transform(image_texel0, image_texel1) * view_pos;
     let sample_color = sample_external_image(
             external_texture,
             image_quality,
