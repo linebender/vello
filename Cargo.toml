@@ -138,10 +138,10 @@ fearless_simd_macros = "0.1.0"
 # Unlike the other crates, please do not update these before a release
 # unless absolutely necessary.
 js-sys = "0.3.92"
-wasm-bindgen = "0.2.115"
-wasm-bindgen-futures = "0.4.64"
-wasm-bindgen-test = "0.3.64"
-web-sys = "0.3.92"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+wasm-bindgen-test = "0.3.80"
+web-sys = "0.3.107"
 
 vello_common = { version = "0.4.0", path = "vello_common", default-features = false }
 vello_cpu = { version = "0.4.0", path = "vello_cpu" }
@@ -154,8 +154,8 @@ vello_test_support = { path = "vello_tests/test_support" }
 
 # NOTE: The wgpu and naga versions should be kept in sync, and make sure to keep this
 # in sync with the version badge in README.md and research/vello_research/README.md
-wgpu = { version = "30.0.0", default-features = false, features = ["std", "wgsl"] }
-naga = { version = "30.0.0", default-features = false }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
+naga = { version = "31.0.1", default-features = false }
 log = "0.4.29"
 image = { version = "0.25.10", default-features = false }
 

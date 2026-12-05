@@ -28,7 +28,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           # If updating, also update in research/examples/with_winit/Cargo.toml
-          tool: wasm-bindgen@0.2.115
+          tool: wasm-bindgen@0.2.130
 
       - name: build Direct WebGL2 demo (wasm)
         run: cargo build -p native_webgl --bin native_webgl --release --target wasm32-unknown-unknown
