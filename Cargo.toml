@@ -12,6 +12,7 @@ members = [
     "tools/run_wasm",
     "research/examples/scenes",
     "research/examples/simple",
+    "research/examples/simple_sdl3",
     "research/examples/with_winit",
 
     "vello_cpu",
