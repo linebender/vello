@@ -15,6 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Changed
 
 - `Pixmap::from_parts` no longer panics when the capacity of `data` is not a multiple of 4. ([#2133][] by [@LaurenzV][])
+- Breaking change: `ClipState::push_root_viewport` takes the source padding of the filter layer instead of its source shift, and replaces the active clip with its bounds expanded by that padding. `ViewportState::push_root_viewport` and `ViewportState::pop_root_viewport` are replaced by `ViewportState::push_layer`, which also generates the layer's clip, and `ViewportState::pop_layer`. `ClipState::pop_root_viewport` no longer takes a strip generator. ([#2113][] by [@LaurenzV][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -439,6 +440,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2103]: https://github.com/linebender/vello/pull/2103
 [#2104]: https://github.com/linebender/vello/pull/2104
 [#2107]: https://github.com/linebender/vello/pull/2107
+[#2113]: https://github.com/linebender/vello/pull/2113
 [#2133]: https://github.com/linebender/vello/pull/2133
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
