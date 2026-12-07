@@ -37,7 +37,8 @@ use vello_common::paint::ImageId;
 pub(crate) struct GlyphAtlasResources {
     pub(crate) glyph_atlas: GlyphAtlas,
     pub(crate) image_cache: ImageCache,
-    pub(crate) glyph_renderer: Box<RenderContext>,
+    /// Draws glyphs into the atlas pages; created when the first glyph is drawn.
+    pub(crate) glyph_renderer: Option<Box<RenderContext>>,
     /// One `Pixmap` per atlas page, grown on demand.
     // It's a bit annoying to have this in an `Arc`, but it needs to be this way. During fine
     // rasterization, we need to be able to easily clone the atlas page so that it can be shared
@@ -52,6 +53,7 @@ pub(crate) struct GlyphAtlasResources {
     page_width: u16,
     /// Height of each atlas page in pixels.
     page_height: u16,
+    level: Level,
 }
 
 impl GlyphAtlasResources {
@@ -64,17 +66,11 @@ impl GlyphAtlasResources {
         Self {
             glyph_atlas: GlyphAtlas::with_config(eviction_config),
             image_cache: ImageCache::new_with_config(AtlasConfig::default()),
-            glyph_renderer: Box::new(RenderContext::new_with(
-                page_width,
-                page_height,
-                RenderSettings {
-                    level,
-                    num_threads: 0,
-                },
-            )),
+            glyph_renderer: None,
             pixmaps: Vec::new(),
             page_width,
             page_height,
+            level,
         }
     }
 
@@ -156,7 +152,6 @@ impl Resources {
 
         // Draw all new COLR/outline glyphs into the render context, and then composite them into the
         // existing atlas page.
-        let glyph_renderer = glyph_resources.glyph_renderer.as_mut();
         glyph_resources
             .glyph_atlas
             .replay_pending_atlas_commands(|recorder| {
@@ -169,6 +164,19 @@ impl Resources {
                 );
                 let page = Arc::get_mut(&mut glyph_resources.pixmaps[page_index])
                     .expect("atlas page pixmap must be uniquely owned during replay");
+                let glyph_renderer = glyph_resources
+                    .glyph_renderer
+                    .get_or_insert_with(|| {
+                        Box::new(RenderContext::new_with(
+                            glyph_resources.page_width,
+                            glyph_resources.page_height,
+                            RenderSettings {
+                                level: glyph_resources.level,
+                                num_threads: 0,
+                            },
+                        ))
+                    })
+                    .as_mut();
 
                 glyph_renderer.reset();
                 renderer::replay_atlas_commands(&mut recorder.commands, glyph_renderer);
