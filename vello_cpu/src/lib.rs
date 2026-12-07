@@ -187,6 +187,8 @@ pub mod region;
 #[doc(hidden)]
 pub mod span;
 
+#[cfg(feature = "text")]
+pub use render::MemorySettings;
 pub use render::{
     PixelFormat, RasterizerSettings, RenderContext, RenderSettings, Resources, TargetInit,
 };
@@ -198,6 +200,8 @@ pub use glifo::Glyph;
 pub use glifo::HintCacheConfig;
 #[cfg(feature = "text")]
 pub use text::{CpuGlyphRunBackend, GlyphRunBuilder};
+#[cfg(feature = "text")]
+pub use vello_common::multi_atlas::{AllocationStrategy, AtlasConfig};
 pub use vello_common::reexports::cpu::*;
 
 /// The selected rendering mode.

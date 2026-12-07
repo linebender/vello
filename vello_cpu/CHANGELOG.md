@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Added
+
+- `Resources::with_memory_settings`, `MemorySettings` and re-exports of `AtlasConfig` and `AllocationStrategy`, which set the page size and page count of the glyph atlas, matching `MemorySettings::glyph_atlas_config` in Vello GPU. Previously, each page was always 4096×4096. ([#2138][] by [@grebmeg][])
+
 ### Changed
 
 - Non-isolated clips (`push_clip_path` and `push_clip_rect`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
@@ -406,6 +410,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2105]: https://github.com/linebender/vello/pull/2105
 [#2113]: https://github.com/linebender/vello/pull/2113
+[#2138]: https://github.com/linebender/vello/pull/2138
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

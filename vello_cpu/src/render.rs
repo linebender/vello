@@ -10,7 +10,7 @@ use crate::dispatch::multi_threaded::MultiThreadedDispatcher;
 #[cfg(feature = "text")]
 use crate::text::{GlyphAtlasResources, GlyphRunBuilder};
 #[cfg(feature = "text")]
-use glifo::{GlyphPrepCache, HintCacheConfig};
+use glifo::{AtlasConfig, GlyphPrepCache, HintCacheConfig};
 
 use crate::dispatch::single_threaded::SingleThreadedDispatcher;
 use crate::kurbo::{PathEl, Point};
@@ -36,9 +36,6 @@ use vello_common::reset::ResetOptions;
 use vello_common::transforms::{RootTransforms, Transforms};
 use vello_common::util::into_fast_path_rect;
 
-#[cfg(feature = "text")]
-pub(crate) const DEFAULT_GLYPH_ATLAS_SIZE: u16 = 4096;
-
 /// Persistent resources required by Vello CPU for rendering.
 ///
 /// You should create one such instance per renderer.
@@ -50,6 +47,18 @@ pub struct Resources {
     // Will be initialized lazily on first use.
     #[cfg(feature = "text")]
     pub(crate) glyph_resources: Option<GlyphAtlasResources>,
+    #[cfg(feature = "text")]
+    pub(crate) memory_settings: MemorySettings,
+}
+
+/// Settings controlling how much memory the [`Resources`] use.
+#[cfg(feature = "text")]
+#[derive(Copy, Clone, Debug, Default)]
+pub struct MemorySettings {
+    /// Configuration for the atlas holding cached glyphs.
+    ///
+    /// Each page is a [`Pixmap`] of `atlas_size`, allocated when the first glyph is stored in it.
+    pub glyph_atlas_config: AtlasConfig,
 }
 
 impl Resources {
@@ -65,6 +74,24 @@ impl Resources {
             glyph_prep_cache: GlyphPrepCache::with_hint_cache_config(config),
             ..Self::default()
         }
+    }
+
+    /// Set how much memory the resources use.
+    ///
+    /// The glyph atlas reads these settings when it is created, the first time a glyph run is
+    /// drawn with atlas caching; later calls don't change it. A zero atlas dimension is raised to
+    /// one, and `initial_atlas_count` is capped at `max_atlases`.
+    #[cfg(feature = "text")]
+    #[must_use]
+    pub fn with_memory_settings(mut self, mut memory_settings: MemorySettings) -> Self {
+        let glyph_atlas_config = &mut memory_settings.glyph_atlas_config;
+        let (width, height) = glyph_atlas_config.atlas_size;
+        glyph_atlas_config.atlas_size = (width.max(1), height.max(1));
+        glyph_atlas_config.initial_atlas_count = glyph_atlas_config
+            .initial_atlas_count
+            .min(glyph_atlas_config.max_atlases);
+        self.memory_settings = memory_settings;
+        self
     }
 
     pub(crate) fn before_render(&mut self, render_mode: RenderMode) {
@@ -1554,5 +1581,65 @@ mod tests {
             .unwrap();
 
         assert!(resources.glyph_resources.is_some());
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn memory_settings_set_glyph_atlas_page_size() {
+        use crate::{AtlasConfig, HintCacheConfig, MemorySettings};
+
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 40,
+            x: 20.0,
+            y: 50.0,
+        }];
+        let glyph_atlas_config = AtlasConfig {
+            atlas_size: (512, 256),
+            ..AtlasConfig::default()
+        };
+
+        let mut resources = Resources::with_hint_cache_config(HintCacheConfig::default())
+            .with_memory_settings(MemorySettings { glyph_atlas_config });
+        let mut ctx = RenderContext::new(100, 100);
+        ctx.glyph_run(&mut resources, &font)
+            .font_size(40.0)
+            .atlas_cache(true)
+            .fill_glyphs(glyphs.into_iter())
+            .unwrap();
+        ctx.flush();
+        let mut pixmap = Pixmap::new(100, 100);
+        ctx.render(&mut pixmap, &mut resources);
+
+        let glyph_resources = resources.glyph_resources.as_ref().unwrap();
+        assert_eq!(glyph_resources.pixmaps.len(), 1);
+        assert_eq!(
+            (
+                glyph_resources.pixmaps[0].width(),
+                glyph_resources.pixmaps[0].height()
+            ),
+            (512, 256)
+        );
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn memory_settings_are_normalized() {
+        use crate::{AtlasConfig, MemorySettings};
+
+        let resources = Resources::new().with_memory_settings(MemorySettings {
+            glyph_atlas_config: AtlasConfig {
+                atlas_size: (0, 64),
+                initial_atlas_count: 4,
+                max_atlases: 2,
+                ..AtlasConfig::default()
+            },
+        });
+
+        let config = resources.memory_settings.glyph_atlas_config;
+        assert_eq!(config.atlas_size, (1, 64));
+        assert_eq!(config.initial_atlas_count, 2);
     }
 }
