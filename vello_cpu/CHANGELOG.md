@@ -12,7 +12,7 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
-## [0.5.0][] - 2026-12-05
+## [0.5.0][] - 2026-12-07
 
 This release has an [MSRV][] of 1.89.
 
