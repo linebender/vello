@@ -12,13 +12,39 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Changed
+
+- `Pixmap::from_parts` no longer panics when the capacity of `data` is not a multiple of 4. ([#2133][] by [@LaurenzV][])
+- Breaking change: `ClipState::push_root_viewport` takes the source padding of the filter layer instead of its source shift, and replaces the active clip with its bounds expanded by that padding. `ViewportState::push_root_viewport` and `ViewportState::pop_root_viewport` are replaced by `ViewportState::push_layer`, which also generates the layer's clip, and `ViewportState::pop_layer`. `ClipState::pop_root_viewport` no longer takes a strip generator. ([#2113][] by [@LaurenzV][])
+- Breaking change: In `ClipState`, and in a `ClipContext` made with the new `ClipContext::new_lazy`, rectangular clips pushed onto the viewport or onto another rectangular clip generate their strips lazily, for the tile rows of each path drawn through them. Their `PathDataRef` has empty strips and the rectangle in the new `lazy_rect` field, which `intersect` handles. `ClipContext::new` keeps the previous behavior. ([#1989][] by [@Thenewmanator15][])
+
+## [0.5.0][] - 2026-12-07
+
+This release has an [MSRV][] of 1.89.
+
 ### Added
 
-- `ResetOptions`, the options for `vello_cpu::RenderContext::reset_with` and `vello_gpu::Scene::reset_with`. (by [@LaurenzV][])
+- `ResetOptions`, the options for `vello_cpu::RenderContext::reset_with` and `vello_gpu::Scene::reset_with`. ([#2083][] by [@LaurenzV][])
+- `PreparedFilter::chain`, which replaces `PreparedFilter::new`. ([#2092][] by [@LaurenzV][])
+- `AtlasPacking` and `Atlas::with_packing` to choose between guillotine and shelf ([etagere](https://github.com/nical/etagere)) rectangle packing. ([#2107][] by [@grebmeg][])
 
 ### Changed
 
-- Breaking change: In `ClipState`, and in a `ClipContext` made with the new `ClipContext::new_lazy`, rectangular clips pushed onto the viewport or onto another rectangular clip generate their strips lazily, for the tile rows of each path drawn through them. Their `PathDataRef` has empty strips and the rectangle in the new `lazy_rect` field, which `intersect` handles. `ClipContext::new` keeps the previous behavior. ([#1989][] by [@Thenewmanator15][])
+- `FilterGraph::add` and `FilterGraph::set_output` panic unless the graph stays a linear chain. ([#2091][] by [@LaurenzV][])
+- Breaking change: `FilterGraph::primitives` and `FilterGraph::output` are private; use the accessor methods of the same name. ([#2091][] by [@LaurenzV][])
+- Breaking change: `ProbeFeature::Filter` is renamed to `ProbeFeature::GaussianBlur`. ([#2103][] by [@LaurenzV][])
+- `MultiAtlasManager`, and therefore `ImageCache` and the glyph cache, uses shelf packing. Allocation cost no longer grows with fragmentation, which removes the slowdown when many glyphs are cached and evicted. Heights are rounded up to shelf sizes, so large images pack less densely, and each atlas holds fewer than 64k live allocations. ([#2107][] by [@grebmeg][])
+- Breaking change: `multi_atlas::AllocId` is an opaque Vello type instead of a re-export of `guillotiere::AllocId`. ([#2107][] by [@grebmeg][])
+- Filter layers are clipped to the area that can still reach the visible part of the scene, so zoomed-in content with large blurs no longer allocates and filters its whole off-screen extent. ([#2094][] by [@LaurenzV][])
+
+### Removed
+
+- Breaking change: `PreparedFilter::new`. ([#2092][] by [@LaurenzV][])
+
+### Fixed
+
+- A `FilterGraph` with several primitives sums their expansions instead of taking their union, so a chain of primitives no longer underestimates how far its output and source extend. ([#2087][] by [@LaurenzV][])
+- A path with a cubic that is almost straight in places is no longer dropped (flattening could put a `NaN` point in the straight segment). ([#2104][] by [@taj-p][])
 
 ## [0.4.0][] - 2026-11-11
 
@@ -409,8 +435,19 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2039]: https://github.com/linebender/vello/pull/2039
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2083]: https://github.com/linebender/vello/pull/2083
+[#2087]: https://github.com/linebender/vello/pull/2087
+[#2091]: https://github.com/linebender/vello/pull/2091
+[#2092]: https://github.com/linebender/vello/pull/2092
+[#2094]: https://github.com/linebender/vello/pull/2094
+[#2103]: https://github.com/linebender/vello/pull/2103
+[#2104]: https://github.com/linebender/vello/pull/2104
+[#2107]: https://github.com/linebender/vello/pull/2107
+[#2113]: https://github.com/linebender/vello/pull/2113
+[#2133]: https://github.com/linebender/vello/pull/2133
 
-[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
+[0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
 [0.4.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.3.0...sparse-strips-v0.4.0
 [0.3.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.2.0...sparse-strips-v0.3.0
 [0.2.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.1.0...sparse-strips-v0.2.0

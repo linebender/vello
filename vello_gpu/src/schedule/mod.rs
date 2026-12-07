@@ -134,7 +134,7 @@ use self::round::{
     BlendOp, FilterOp, FilterTextureRegions, Round, RoundStage, Rounds, SchedulePoint,
 };
 use crate::draw::{Draw, DrawBuffers, DrawBuilder, DrawState, RectU16Ext};
-use crate::filter::{FilterContext, FilterPassPlan, PreparedGpuFilter};
+use crate::filter::{FilterContext, FilterPassPlan};
 use crate::paint::PaintResolver;
 use crate::scene::RecordedDraw;
 use crate::schedule::allocate::AllocatedTextureRegion;
@@ -431,14 +431,15 @@ impl<'a, 'p> Scheduler<'a, 'p> {
         let region = target.schedule_state.draw_state.target;
 
         if let Some(filter) = target.filter {
+            let texture_parity = region.texture.target.texture_parity;
             let temporary = self.cursor.allocate_layer(LayerAllocationRequest::new(
                 region.texture.rect,
                 layer.kind,
-                region.texture.target.texture_parity.opposite(),
+                texture_parity.opposite(),
             ))?;
             let textures = FilterTextureRegions::new(region.texture, temporary.allocation.region);
 
-            if filter.data.needs_copy_pass() {
+            if self.storage.filter_context.needs_copy_pass(filter.clone()) {
                 self.cursor.require_scratch_texture();
             }
 
@@ -449,7 +450,7 @@ impl<'a, 'p> Scheduler<'a, 'p> {
                 // Then, we must wait until our reserved space in the atlas is available.
                 .max(SchedulePoint::start(temporary.round_idx))
                 // Finally, wait until we reach the filter stage.
-                .after(RoundStage::filter(region.texture.target.texture_parity));
+                .after(RoundStage::filter(texture_parity));
 
             // Now find the _actual_ schedule point that corresponds to a round that matches our
             // requirements for texture bindings.
@@ -457,12 +458,11 @@ impl<'a, 'p> Scheduler<'a, 'p> {
 
             rounds.ensure_exists(filter_point.round);
             rounds.round_mut(filter_point.round).push_filter_op(
-                region.texture.target.texture_parity,
+                texture_parity,
                 &mut self.storage.buffers,
                 FilterOp {
                     textures,
-                    filter_data_offset: filter.data_offset,
-                    gpu_filter: filter.data,
+                    primitives: filter,
                 },
             );
 
@@ -639,22 +639,7 @@ impl<'a, 'p> Scheduler<'a, 'p> {
         // TODO: As mentioned elsewhere, we should change the recording so that such layers aren't
         // produced in the first place.
         if blend_bbox.is_empty() {
-            // This one needs a bit of special-casing compared to the other ones.
-            let round =
-                // Before deallocating, we need to make sure the child has been rendered
-                // in the first place.
-                child_layer.ready
-                // However, it's possible that in the meanwhile, we've advanced to a new round.
-                // We can't deallocate in the past, so we need to max it with the current round.
-                .round.max(self.cursor.current_round());
-
-            // If we choose `cursor.current_round`, there is no guarantee that the child layer
-            // texture is actually currently bound. Therefore, find a compatible round at or after
-            // that point.
-            let bindings = RoundBindings::new(child_layer.allocation.region.target);
-            let point = rounds.bind_at_or_after(SchedulePoint::start(round), bindings);
-
-            self.clear_and_release_allocation(child_layer.allocation, point.round, rounds);
+            self.release_unblended_layer(child_layer, rounds);
 
             return Ok(());
         }
@@ -690,8 +675,14 @@ impl<'a, 'p> Scheduler<'a, 'p> {
             u32::try_from(start).unwrap()..u32::try_from(end).unwrap()
         });
 
-        // TODO: We could add an optimization here that early exits early if clip strips
-        // is empty.
+        // `blend_bbox` only uses the clip's bounding box, which can include area the clip shape
+        // doesn't cover, so the clip may have no strips in it. A blend without any instances
+        // must not be scheduled.
+        if clip_strips.as_ref().is_some_and(|strips| strips.is_empty()) {
+            self.release_unblended_layer(child_layer, rounds);
+
+            return Ok(());
+        }
 
         let parent_texture_parity = parent_region.texture.target.texture_parity;
         self.cursor.require_scratch_texture();
@@ -731,6 +722,25 @@ impl<'a, 'p> Scheduler<'a, 'p> {
         parent_state.ready = blend_point;
 
         Ok(())
+    }
+
+    /// Release a child layer whose blend would not affect any pixels of its parent.
+    fn release_unblended_layer(&mut self, child_layer: ScheduledLayer, rounds: &mut Rounds) {
+        let round =
+            // Before deallocating, we need to make sure the child has been rendered
+            // in the first place.
+            child_layer.ready
+            // However, it's possible that in the meanwhile, we've advanced to a new round.
+            // We can't deallocate in the past, so we need to max it with the current round.
+            .round.max(self.cursor.current_round());
+
+        // If we choose `cursor.current_round`, there is no guarantee that the child layer
+        // texture is actually currently bound. Therefore, find a compatible round at or after
+        // that point.
+        let bindings = RoundBindings::new(child_layer.allocation.region.target);
+        let point = rounds.bind_at_or_after(SchedulePoint::start(round), bindings);
+
+        self.clear_and_release_allocation(child_layer.allocation, point.round, rounds);
     }
 
     /// Compose a completed child by drawing it directly into its parent using source-over.
@@ -810,6 +820,7 @@ impl<'a, 'p> Scheduler<'a, 'p> {
             let filter = match layer.kind {
                 RecordedLayerKind::Filter { filter_data, .. } => {
                     Some(self.storage.filter_context.push(filter_data))
+                        .filter(|primitives| !primitives.is_empty())
                 }
                 RecordedLayerKind::Regular => None,
             };
@@ -924,8 +935,8 @@ impl LayerSamplePlacement {
 struct LayerTarget {
     /// Atlas allocation backing the layer.
     allocation: AllocatedTextureRegion,
-    /// Prepared filter applied after the layer's draws, if any.
-    filter: Option<PreparedGpuFilter>,
+    /// The range of the layer's filter primitives in the filter context, if any.
+    filter: Option<core::ops::Range<usize>>,
     /// Dependency state for operations targeting this layer.
     schedule_state: TargetScheduleState<LayerTextureRegion>,
 }

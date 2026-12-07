@@ -198,7 +198,14 @@ fn glyphs_emboldened(ctx: &mut impl Renderer) {
         .unwrap();
 }
 
-#[vello_test(width = 760, height = 140)]
+// An RTX 3090 Ti on Windows needs one level more GPU tolerance, through wgpu and in WebGL.
+// See <https://github.com/linebender/vello/issues/2084>
+#[vello_test(
+    width = 760,
+    height = 140,
+    windows(gpu_tolerance = 1),
+    wasm(gpu_tolerance = 1)
+)]
 fn glyphs_emboldened_unhinted(ctx: &mut impl Renderer) {
     let font_size: f32 = 44_f32;
     let (font, glyphs) = layout_glyphs_roboto("this is regular and emboldened text", font_size);
@@ -424,7 +431,7 @@ fn glyphs_skewed_unskewed(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
-#[vello_test(width = 150, height = 125, glyph)]
+#[vello_test(width = 150, height = 125, cpu_diff_pixels = 1, glyph)]
 fn glyphs_skewed_unskewed_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_roboto("Hello,\nworld!", font_size);
@@ -853,6 +860,7 @@ fn glyphs_colr_noto_overflow_centered(ctx: &mut impl Renderer, enable_caching: b
     height = 140,
     cpu_u8_tolerance = 1,
     gpu_tolerance = 2,
+    cpu_diff_pixels = 1,
     glyph
 )]
 fn glyphs_colr_noto_scaled_2x(ctx: &mut impl Renderer, enable_caching: bool) {

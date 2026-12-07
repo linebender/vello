@@ -765,6 +765,35 @@ fn read_path_segment(tag: PathTagData, is_stroke: bool) -> CubicPoints {
     return CubicPoints(p0, p1, p2, p3);
 }
 
+// The start tangent of a segment, computed from its points as encoded rather than from the
+// degree-raised cubic in `pts`.
+//
+// `PathEncoder` stores the same points in the stroke cap marker, which gives the tangent of the
+// join that closes a subpath (or of its start cap). Both sides of that join then compute the same
+// normal, bit for bit; any rounding difference would leave a gap in the stroke outline, which
+// breaks the backdrop of a whole row of tiles if it straddles a tile boundary.
+fn segment_start_tangent(tag: PathTagData, pts: CubicPoints) -> vec2f {
+    switch tag.tag_byte & PATH_TAG_SEG_TYPE {
+        case PATH_TAG_LINETO: {
+            return pts.p3 - pts.p0;
+        }
+        case PATH_TAG_QUADTO: {
+            var control: vec2f;
+            if (tag.tag_byte & PATH_TAG_F32) != 0u {
+                control = read_f32_point(tag.monoid.pathseg_offset + 2u);
+            } else {
+                control = read_i16_point(tag.monoid.pathseg_offset + 1u);
+            }
+            // Matches the zero-length test in `PathEncoder::start_tangent_for_quad`.
+            let d01 = control - pts.p0;
+            return select(pts.p3 - pts.p0, d01, any(abs(d01) > vec2(1e-12)));
+        }
+        default: {
+            return cubic_start_tangent(pts.p0, pts.p1, pts.p2, pts.p3);
+        }
+    }
+}
+
 // Writes a line into a the `lines` buffer at a pre-allocated location designated by `line_ix`.
 fn write_line(line_ix: u32, path_ix: u32, p0: vec2f, p1: vec2f) {
     bbox = vec4(min(bbox.xy, min(p0, p1)), max(bbox.zw, max(p0, p1)));
@@ -816,7 +845,7 @@ fn read_neighboring_segment(ix: u32) -> NeighboringSegment {
     let do_join = !is_stroke_cap_marker || is_closed;
     var tangent = pts.p3 - pts.p0;
     if !is_stroke_cap_marker {
-        tangent = cubic_start_tangent(pts.p0, pts.p1, pts.p2, pts.p3);
+        tangent = segment_start_tangent(tag, pts);
     }
     return NeighboringSegment(do_join, tangent);
 }
@@ -877,7 +906,7 @@ fn main(
             } else {
                 // Read the neighboring segment.
                 let neighbor = read_neighboring_segment(ix + 1u);
-                var tan_start = cubic_start_tangent(pts.p0, pts.p1, pts.p2, pts.p3);
+                var tan_start = segment_start_tangent(tag, pts);
                 if dot(tan_start, tan_start) < TANGENT_THRESH * TANGENT_THRESH {
                     tan_start = vec2(TANGENT_THRESH, 0.);
                 }

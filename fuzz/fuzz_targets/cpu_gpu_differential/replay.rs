@@ -8,14 +8,13 @@
 
 use crate::images::ImageTable;
 use crate::scene::{
-    ClipCommand, Command, DrawCommand, DrawStyle, FuzzScene, FuzzShape, HEIGHT, LayerKind,
-    MAX_CLIP_DEPTH, MAX_LAYER_DEPTH, WIDTH,
+    ClipCommand, Command, DrawCommand, DrawStyle, FuzzScene, FuzzShape, HEIGHT, LayerKind, Nested,
+    NestingStack, WIDTH,
 };
 use vello_common::kurbo::{Affine, Rect};
 use vello_tests::renderer::Renderer;
 
-/// Layers are all popped at the end because rendering requires it; pending clip paths are left in
-/// place because both backends permit that.
+/// Layers and the clips inside them are popped at the end; clips outside all layers stay pending.
 ///
 /// `images` must have been registered on `renderer`, which starts from a reset state.
 pub(crate) fn replay_scene(scene: &FuzzScene, renderer: &mut impl Renderer, images: &ImageTable) {
@@ -23,40 +22,31 @@ pub(crate) fn replay_scene(scene: &FuzzScene, renderer: &mut impl Renderer, imag
     renderer.set_paint(scene.background.to_color());
     renderer.fill_rect(&Rect::new(0.0, 0.0, f64::from(WIDTH), f64::from(HEIGHT)));
 
-    let mut layer_depth = 0;
-    let mut clip_depth = 0;
+    let mut nesting = NestingStack::default();
     let mut paint_transform = Affine::IDENTITY;
     for command in &scene.commands {
+        if !nesting.apply(command) {
+            continue;
+        }
         match command {
             Command::Draw(draw) => replay_draw(draw, renderer, images, &mut paint_transform),
-            Command::PushLayer(layer) if layer_depth < MAX_LAYER_DEPTH => {
-                match layer {
-                    LayerKind::Clip(shape) => renderer.push_clip_layer(&shape.to_path()),
-                    LayerKind::Opacity(opacity) => {
-                        renderer.push_opacity_layer(LayerKind::opacity(*opacity));
-                    }
-                    LayerKind::Blend(mix) => renderer.push_blend_layer(mix.to_blend_mode()),
+            Command::PushLayer(layer) => match layer {
+                LayerKind::Clip(shape) => renderer.push_clip_layer(&shape.to_path()),
+                LayerKind::Opacity(opacity) => {
+                    renderer.push_opacity_layer(LayerKind::opacity(*opacity));
                 }
-                layer_depth += 1;
-            }
-            Command::PopLayer if layer_depth > 0 => {
-                renderer.pop_layer();
-                layer_depth -= 1;
-            }
-            Command::PushClip(clip) if clip_depth < MAX_CLIP_DEPTH => {
-                replay_clip(clip, renderer);
-                clip_depth += 1;
-            }
-            Command::PopClip if clip_depth > 0 => {
-                renderer.pop_clip();
-                clip_depth -= 1;
-            }
-            Command::PushLayer(_) | Command::PopLayer | Command::PushClip(_) | Command::PopClip => {
-            }
+                LayerKind::Blend(mix) => renderer.push_blend_layer(mix.to_blend_mode()),
+            },
+            Command::PopLayer => renderer.pop_layer(),
+            Command::PushClip(clip) => replay_clip(clip, renderer),
+            Command::PopClip => renderer.pop_clip(),
         }
     }
-    for _ in 0..layer_depth {
-        renderer.pop_layer();
+    for nested in nesting.unwind_layers() {
+        match nested {
+            Nested::Layer => renderer.pop_layer(),
+            Nested::Clip => renderer.pop_clip(),
+        }
     }
 }
 

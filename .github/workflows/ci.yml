@@ -61,7 +61,7 @@ env:
 #
 # Native tests use the `ci` profile from the workspace Cargo.toml: release optimizations with debug
 # assertions and integer overflow checks turned back on. `wasm-pack test` has no `--profile` option,
-# so the Wasm tests still use `--release`.
+# so the Wasm tests use `--release` and turn the same checks on through `CARGO_PROFILE_RELEASE_*`.
 #
 # Pull requests and merge queues may restore matching caches from `main`, but do not write their
 # own. Most caches are written only by successful pushes to `main`; scheduled-only jobs may also
@@ -93,7 +93,7 @@ jobs:
     name: static checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install stable toolchain
         uses: dtolnay/rust-toolchain@master
@@ -145,11 +145,11 @@ jobs:
     name: WESL formatting
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: restore wgslfmt cache
         id: wgslfmt-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.wgslfmt
           key: wgslfmt-${{ runner.os }}-${{ env.WGSLFMT_TAG }}
@@ -166,7 +166,7 @@ jobs:
 
       - name: save wgslfmt cache
         if: ${{ steps.wgslfmt-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.wgslfmt
           key: wgslfmt-${{ runner.os }}-${{ env.WGSLFMT_TAG }}
@@ -181,7 +181,7 @@ jobs:
       matrix:
         os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["windows-latest","macos-latest","ubuntu-latest"]' || '["ubuntu-latest"]') }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install stable toolchain
         uses: dtolnay/rust-toolchain@master
@@ -224,7 +224,7 @@ jobs:
     name: cargo clippy (wasm32)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install stable toolchain
         uses: dtolnay/rust-toolchain@master
@@ -256,7 +256,7 @@ jobs:
     name: Vello renderer wasm size
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install stable toolchain
         uses: dtolnay/rust-toolchain@master
@@ -285,7 +285,7 @@ jobs:
       lfs-hash: ${{ steps.calc-hash.outputs.result }}
     steps:
     - name: Checkout repository
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
 
     - id: calc-hash
       name: Calculate LFS hash
@@ -294,7 +294,7 @@ jobs:
       
     - name: Cache git lfs
       id: lfs-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: .git/lfs
         # The files targeted with git lfs
@@ -333,12 +333,12 @@ jobs:
             features: --no-default-features
             rustflags: --cfg disable_dispatch_sse4_2 --cfg disable_dispatch_avx2 --cfg disable_dispatch_avx512
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         # We intentionally do not use lfs: true here, instead using the caching method to save LFS bandwidth.
 
       - name: Restore lfs cache
         id: lfs-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .git/lfs
           # The files targeted with git lfs
@@ -401,7 +401,7 @@ jobs:
           VELLO_CI_GPU_SUPPORT: ${{ matrix.gpu }}
       
       - name: Upload test results due to failure
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: vello-snapshot-tests-${{ matrix.os }}
@@ -427,10 +427,10 @@ jobs:
       SDE_SHA256: 50b320cd226acef7a491f5b321fc1be3c3c7984f9e27a456e64894b5b0979dd3
       VELLO_TEST_AVX512: "true"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Restore lfs cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .git/lfs
           key: vello-lfs-${{ needs.prime-lfs-cache.outputs.lfs-hash }}
@@ -471,12 +471,12 @@ jobs:
           - name: simd128
             rustflags: "-Ctarget-feature=+simd128"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         # We intentionally do not use lfs: true here, instead using the caching method to save LFS bandwidth.
 
       - name: Restore lfs cache
         id: lfs-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .git/lfs
           # The files targeted with git lfs
@@ -523,11 +523,15 @@ jobs:
         working-directory: vello_tests
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
 
       - name: run shader compilation tests
         run: bash vello_tests/feature_tests/run.sh --mode no-install --headless --chrome --features webgl --release
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/vello_tests/webdriver.json
 
   check-stable-wasm-webgl-examples:
@@ -535,7 +539,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install stable toolchain
         uses: dtolnay/rust-toolchain@master
@@ -561,7 +565,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install stable toolchain
         uses: dtolnay/rust-toolchain@master
@@ -588,7 +592,7 @@ jobs:
       matrix:
         os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["windows-latest","macos-latest","ubuntu-latest"]' || '["ubuntu-latest"]') }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install msrv toolchain
         uses: dtolnay/rust-toolchain@master
@@ -624,7 +628,7 @@ jobs:
     env:
       RUSTFLAGS: '-A single-use-lifetimes'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install msrv toolchain
         uses: dtolnay/rust-toolchain@master
@@ -702,7 +706,7 @@ jobs:
     #       If we get per-platform docs (win/macos/linux/wasm32/..) then doc jobs should match that.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: install stable toolchain
         uses: dtolnay/rust-toolchain@master

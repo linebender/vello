@@ -343,7 +343,7 @@ f32x16_painter!(FilteredImagePainter<'_, S, 2>);
 pub(crate) struct ImagePainterData<'a, S: Simd> {
     pub(crate) cur_pos: Point,
     pub(crate) image: &'a EncodedImage,
-    pub(crate) pixmap: &'a Pixmap,
+    pub(crate) pixels: &'a [[u8; 4]],
     pub(crate) x_advances: (f32, f32),
     pub(crate) y_advances: (f32, f32),
     pub(crate) height: f32x4<S>,
@@ -377,7 +377,7 @@ impl<'a, S: Simd> ImagePainterData<'a, S> {
 
         Self {
             cur_pos: start_pos,
-            pixmap,
+            pixels: pixmap.data_as_u8_slice().as_chunks::<4>().0,
             x_advances,
             y_advances,
             image,
@@ -402,10 +402,10 @@ pub(crate) fn sample<S: Simd>(
     u32x4::from_slice(
         simd,
         &[
-            data.pixmap.sample_idx(idx[0]).to_u32(),
-            data.pixmap.sample_idx(idx[1]).to_u32(),
-            data.pixmap.sample_idx(idx[2]).to_u32(),
-            data.pixmap.sample_idx(idx[3]).to_u32(),
+            u32::from_ne_bytes(data.pixels[idx[0] as usize]),
+            u32::from_ne_bytes(data.pixels[idx[1] as usize]),
+            u32::from_ne_bytes(data.pixels[idx[2] as usize]),
+            u32::from_ne_bytes(data.pixels[idx[3] as usize]),
         ],
     )
     .to_bytes()

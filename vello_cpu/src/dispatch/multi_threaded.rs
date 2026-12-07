@@ -24,7 +24,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Barrier, Mutex};
 use thread_local::ThreadLocal;
-use vello_common::clip::{ClipContext, ClipShape};
+use vello_common::clip::{ClipContext, ClipNesting, ClipShape};
 use vello_common::encode::EncodedPaint;
 use vello_common::fearless_simd::{Level, Simd, dispatch};
 use vello_common::filter::FilterData;
@@ -108,7 +108,7 @@ pub(crate) struct MultiThreadedDispatcher {
     flushed: bool,
     // So that we can reuse memory allocations across different runs.
     allocations: Allocations,
-    layer_depth: usize,
+    clip_nesting: ClipNesting,
 }
 
 impl MultiThreadedDispatcher {
@@ -155,7 +155,7 @@ impl MultiThreadedDispatcher {
             level,
             alpha_storage,
             num_threads,
-            layer_depth: 0,
+            clip_nesting: ClipNesting::default(),
         }
     }
 
@@ -467,7 +467,7 @@ impl MultiThreadedDispatcher {
 
 impl Dispatcher for MultiThreadedDispatcher {
     fn has_layers(&self) -> bool {
-        self.layer_depth != 0
+        self.clip_nesting.has_layers()
     }
 
     fn fill_path(
@@ -567,15 +567,12 @@ impl Dispatcher for MultiThreadedDispatcher {
             fill_rule,
             aliasing_threshold,
         });
-        self.layer_depth += 1;
+        self.clip_nesting.push_layer();
     }
 
     fn pop_layer(&mut self) {
+        self.clip_nesting.pop_layer();
         self.register_task(RenderTaskType::PopLayer);
-        self.layer_depth = self
-            .layer_depth
-            .checked_sub(1)
-            .expect("layer stack underflow");
     }
 
     fn reset(&mut self, width: u16, height: u16) {
@@ -588,7 +585,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         self.allocation_group.clear();
         self.batch_cost = 0.0;
         self.task_idx = 0;
-        self.layer_depth = 0;
+        self.clip_nesting.reset();
         self.task_sender = None;
         self.recorded_command_receiver = None;
         self.strip_generator.reset(width, height);
@@ -698,6 +695,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         aliasing_threshold: Option<u8>,
     ) {
         self.flush_tasks();
+        self.clip_nesting.push_clip();
         self.clip_context.push_clip_path(
             path.iter(),
             &mut self.strip_generator,
@@ -709,12 +707,14 @@ impl Dispatcher for MultiThreadedDispatcher {
 
     fn push_clip_rect(&mut self, rect: &Rect) {
         self.flush_tasks();
+        self.clip_nesting.push_clip();
         self.clip_context
             .push_clip_rect(rect, &mut self.strip_generator);
     }
 
     fn pop_clip(&mut self) {
         self.flush_tasks();
+        self.clip_nesting.pop_clip();
         self.clip_context.pop_clip();
     }
 

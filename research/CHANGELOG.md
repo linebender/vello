@@ -12,6 +12,24 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+## [0.12.1][] - 2026-12-07
+
+This release has an [MSRV][] of 1.89.
+
+### Changed
+
+- Glyph cache lookups hash keys with foldhash instead of SipHash, reducing CPU time per frame for scenes with a lot of text. ([#2124][] by [@waywardmonkeys][])
+- Updated to `skrifa` 0.50. ([#2127][] by [@LaurenzV][])
+
+### Fixed
+
+- Prefix-sum lookups no longer index workgroup arrays with an underflowed index in the discarded arm of a `select`, which caused a device loss on Mali GPUs for any scene containing a path. ([#1817][] by [@lexoliu][])
+- Images rendering as transparent on every frame after a frame with no image, gradient or glyph content. ([#2090][] by [@waywardmonkeys][])
+- Strokes whose outer edge lies on the top of the target no longer fill a run of tiles in the top tile row on some GPUs. `PathEncoder` now stores an encoded point in the stroke cap marker of a subpath that starts with a line or quad, so `vello_encoding` and `vello_shaders` must be updated together. ([#2123][] by [@waywardmonkeys][])
+- Glyphs with grayscale or monochrome bitmaps, such as Calibri's and Cambria's, are drawn from their outlines instead of being dropped. ([#2122][] by [@waywardmonkeys][])
+- Debug layers failing wgpu validation when drawn into the target that `util::RenderSurface` creates. ([#2115][] by [@waywardmonkeys][])
+- Rendering with `use_cpu` failing with `UnavailableBufferUsed` when the `debug_layers` feature is enabled, and debug layers not drawing with `use_cpu`. ([#2116][], [#2117][] by [@waywardmonkeys][])
+
 ## [0.12.0][] - 2026-11-11
 
 This release has an [MSRV][] of 1.89.
@@ -369,6 +387,7 @@ This release has an [MSRV][] of 1.75.
 [@kmoon2437]: https://github.com/kmoon2437
 [@kong109]: https://github.com/kong109
 [@LaurenzV]: https://github.com/LaurenzV
+[@lexoliu]: https://github.com/lexoliu
 [@msiglreith]: https://github.com/msiglreith
 [@nicoburns]: https://github.com/nicoburns
 [@oscargus]: https://github.com/oscargus
@@ -497,6 +516,7 @@ This release has an [MSRV][] of 1.75.
 [#1718]: https://github.com/linebender/vello/pull/1718
 [#1774]: https://github.com/linebender/vello/pull/1774
 [#1777]: https://github.com/linebender/vello/pull/1777
+[#1817]: https://github.com/linebender/vello/pull/1817
 [#1847]: https://github.com/linebender/vello/pull/1847
 [#1909]: https://github.com/linebender/vello/pull/1909
 [#1936]: https://github.com/linebender/vello/pull/1936
@@ -504,8 +524,17 @@ This release has an [MSRV][] of 1.75.
 [#1992]: https://github.com/linebender/vello/pull/1992
 [#1996]: https://github.com/linebender/vello/pull/1996
 [#2000]: https://github.com/linebender/vello/pull/2000
+[#2090]: https://github.com/linebender/vello/pull/2090
+[#2115]: https://github.com/linebender/vello/pull/2115
+[#2116]: https://github.com/linebender/vello/pull/2116
+[#2117]: https://github.com/linebender/vello/pull/2117
+[#2122]: https://github.com/linebender/vello/pull/2122
+[#2123]: https://github.com/linebender/vello/pull/2123
+[#2124]: https://github.com/linebender/vello/pull/2124
+[#2127]: https://github.com/linebender/vello/pull/2127
 
-[Unreleased]: https://github.com/linebender/vello/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/linebender/vello/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/linebender/vello/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/linebender/vello/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/linebender/vello/compare/v0.9.0...v0.10.0

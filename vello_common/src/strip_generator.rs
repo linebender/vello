@@ -13,6 +13,7 @@ use crate::strip::Strip;
 use crate::tile::Tiles;
 use crate::{flatten, rect, strip};
 use alloc::vec::Vec;
+use core::ops::Range;
 use peniko::kurbo::StrokeCtx;
 
 /// A storage for storing strip-related data.
@@ -202,6 +203,34 @@ impl StripGenerator {
                 );
             },
         );
+    }
+
+    /// Generate the clip of a layer: its clip path, or the whole viewport if it has none,
+    /// intersected with `active_clip`. Returns `None` if there is neither.
+    pub fn generate_layer_clip(
+        &mut self,
+        clip_path: Option<(impl IntoIterator<Item = PathEl>, Fill, Affine, Option<u8>)>,
+        active_clip: Option<ClipRef<'_>>,
+        strip_storage: &mut StripStorage,
+    ) -> Option<Range<usize>> {
+        let strip_start = strip_storage.strips.len();
+        match (clip_path, active_clip) {
+            (Some((path, fill_rule, transform, aliasing_threshold)), _) => self
+                .generate_filled_path(
+                    path,
+                    fill_rule,
+                    transform,
+                    aliasing_threshold,
+                    strip_storage,
+                    active_clip.map(|clip| clip.path),
+                ),
+            (None, Some(active_clip)) => {
+                let viewport = Rect::new(0.0, 0.0, f64::from(self.width), f64::from(self.height));
+                self.generate_filled_rect_fast(&viewport, strip_storage, Some(active_clip));
+            }
+            (None, None) => return None,
+        }
+        Some(strip_start..strip_storage.strips.len())
     }
 
     /// Generate strips directly for a pixel-aligned rectangle.

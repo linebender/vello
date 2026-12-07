@@ -21,11 +21,8 @@ use vello_common::geometry::RectU16;
 use vello_common::mask::Mask;
 use vello_common::paint::{ImageResolver, Paint, PremulColor};
 use vello_common::pixmap::{Pixmap, PixmapMut};
-use vello_common::record::{
-    CommandRecorder, LayerClip, LayerProps, Node, PoppedLayer, RecordedLayerKind,
-};
+use vello_common::record::{CommandRecorder, LayerProps, Node, RecordedLayerKind};
 use vello_common::strip_generator::{GenerationMode, StripStorage};
-use vello_common::util::strip_bbox;
 use vello_common::viewport::ViewportState;
 
 /// Single-threaded implementation of the rendering dispatcher.
@@ -367,33 +364,12 @@ impl Dispatcher for SingleThreadedDispatcher {
         mask: Option<Mask>,
         filter_data: Option<FilterData>,
     ) {
-        if let Some(filter_data) = &filter_data {
-            self.viewport.push_root_viewport(filter_data);
-        }
-
-        let clip_path = clip_path.map(|clip_path| {
-            let strip_start = self.strip_storage.strips.len();
-            let strip_storage = &mut self.strip_storage;
-            self.viewport
-                .with_generator_and_clip(|strip_generator, existing_clip| {
-                    strip_generator.generate_filled_path(
-                        clip_path,
-                        fill_rule,
-                        clip_transform,
-                        aliasing_threshold,
-                        strip_storage,
-                        existing_clip.map(|clip| clip.path),
-                    );
-
-                    let strip_range = strip_start..strip_storage.strips.len();
-                    LayerClip {
-                        bbox: strip_bbox(&strip_storage.strips[strip_range.clone()])
-                            .unwrap_or(RectU16::ZERO),
-                        strip_range,
-                        thread_idx: 0,
-                    }
-                })
-        });
+        let clip_path = self.viewport.push_layer(
+            clip_path.map(|path| (path, fill_rule, clip_transform, aliasing_threshold)),
+            blend_mode,
+            filter_data.as_ref(),
+            &mut self.strip_storage,
+        );
 
         self.recorder.push_layer(
             LayerProps {
@@ -407,12 +383,7 @@ impl Dispatcher for SingleThreadedDispatcher {
     }
 
     fn pop_layer(&mut self) {
-        match self.recorder.pop_layer() {
-            PoppedLayer::Regular => {}
-            PoppedLayer::Filter => {
-                self.viewport.pop_root_viewport();
-            }
-        }
+        self.viewport.pop_layer(self.recorder.pop_layer());
     }
 
     fn reset(&mut self, width: u16, height: u16) {

@@ -11,6 +11,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::ops::Range;
+#[cfg(feature = "text")]
+use glifo::HintCacheConfig;
 use vello_common::blurred_rounded_rect::BlurredRoundedRectangle;
 use vello_common::clip::{ClipRef, ClipShape};
 use vello_common::encode::{EncodeExt, EncodedPaint, invert_paint_transform};
@@ -26,7 +28,7 @@ use vello_common::paint::{Paint, PaintType, PremulColor, Tint};
 use vello_common::peniko::FontData;
 use vello_common::peniko::color::palette::css::BLACK;
 use vello_common::peniko::{BlendMode, Fill, GradientKind};
-use vello_common::record::{CommandRecorder, Drawable, LayerClip, LayerProps, PoppedLayer};
+use vello_common::record::{CommandRecorder, Drawable, LayerProps};
 use vello_common::render_state::RenderState;
 use vello_common::reset::ResetOptions;
 use vello_common::strip::Strip;
@@ -114,6 +116,8 @@ impl Drawable for RecordedDraw {
 pub struct RenderSettings {
     pub(crate) level: Level,
     pub(crate) memory_settings: MemorySettings,
+    #[cfg(feature = "text")]
+    pub(crate) hint_cache_config: HintCacheConfig,
     #[cfg(feature = "wgpu")]
     pub(crate) pipeline_cache: Option<wgpu::PipelineCache>,
 }
@@ -137,6 +141,16 @@ impl RenderSettings {
     #[must_use]
     pub fn with_memory_settings(mut self, memory_settings: MemorySettings) -> Self {
         self.memory_settings = memory_settings;
+        self
+    }
+
+    /// Sets how many glyph hinting instances the renderer's resources cache.
+    ///
+    /// See [`HintCacheConfig::max_instances`] for how to choose the limit.
+    #[cfg(feature = "text")]
+    #[must_use]
+    pub fn with_hint_cache_config(mut self, config: HintCacheConfig) -> Self {
+        self.hint_cache_config = config;
         self
     }
 
@@ -233,6 +247,8 @@ impl Default for RenderSettings {
         Self {
             level: Level::try_detect().unwrap_or(Level::baseline()),
             memory_settings: MemorySettings::default(),
+            #[cfg(feature = "text")]
+            hint_cache_config: HintCacheConfig::default(),
             #[cfg(feature = "wgpu")]
             pipeline_cache: None,
         }
@@ -428,6 +444,10 @@ impl Scene {
     ///
     /// Note that unlike `push_clip_layer`, it is permissible to have pending
     /// pushed clips before finishing the rendering operation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the clip was pushed outside the current layer.
     pub fn pop_clip(&mut self) {
         self.viewport_state.pop_clip();
     }
@@ -764,33 +784,19 @@ impl Scene {
                     Affine::translate((f64::from(shift_x), f64::from(shift_y)))
                 });
         self.root_transforms.push_root(relative_root_transform);
-        if let Some(filter_plan) = &filter_data {
-            self.viewport_state.push_root_viewport(filter_plan);
-        }
-
-        let clip_path = clip_path.map(|path| {
-            let mut strip_storage = self.strip_storage.borrow_mut();
-            let strip_start = strip_storage.strips.len();
-            self.viewport_state
-                .with_generator_and_clip(|strip_generator, existing_clip| {
-                    strip_generator.generate_filled_path(
-                        path,
-                        self.render_state.fill_rule,
-                        layer_transform,
-                        self.aliasing_threshold,
-                        &mut strip_storage,
-                        existing_clip.map(|clip| clip.path),
-                    );
-
-                    let strip_range = strip_start..strip_storage.strips.len();
-                    LayerClip {
-                        bbox: strip_bbox(&strip_storage.strips[strip_range.clone()])
-                            .unwrap_or(RectU16::ZERO),
-                        strip_range,
-                        thread_idx: 0,
-                    }
-                })
-        });
+        let clip_path = self.viewport_state.push_layer(
+            clip_path.map(|path| {
+                (
+                    path,
+                    self.render_state.fill_rule,
+                    layer_transform,
+                    self.aliasing_threshold,
+                )
+            }),
+            blend_mode,
+            filter_data.as_ref(),
+            &mut self.strip_storage.borrow_mut(),
+        );
 
         self.recorder.push_layer(
             LayerProps {
@@ -836,10 +842,12 @@ impl Scene {
     }
 
     /// Pop the last pushed layer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if clips pushed inside the layer have not been popped.
     pub fn pop_layer(&mut self) {
-        if self.recorder.pop_layer() == PoppedLayer::Filter {
-            self.viewport_state.pop_root_viewport();
-        }
+        self.viewport_state.pop_layer(self.recorder.pop_layer());
         self.root_transforms.pop_root();
     }
 
@@ -1099,6 +1107,26 @@ mod tests {
     use vello_common::record::Drawable;
 
     #[test]
+    #[should_panic(
+        expected = "a clip pushed outside the current layer must not be popped inside it"
+    )]
+    fn pop_clip_pushed_outside_layer_panics() {
+        let mut scene = Scene::new(10, 10);
+        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        scene.push_opacity_layer(0.5);
+        scene.pop_clip();
+    }
+
+    #[test]
+    #[should_panic(expected = "clips pushed inside a layer must be popped before the layer")]
+    fn pop_layer_with_active_inner_clip_panics() {
+        let mut scene = Scene::new(10, 10);
+        scene.push_opacity_layer(0.5);
+        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        scene.pop_layer();
+    }
+
+    #[test]
     fn recorded_rect_bbox_rounds_fractional_outward() {
         let draw = RecordedDraw::new_rect(
             Rect::new(0.0, 0.0, 4.5, 4.5),
@@ -1197,7 +1225,10 @@ mod tests {
         }];
 
         let mut scene = Scene::new(200, 200);
-        let mut resources = Resources::new(vello_common::multi_atlas::AtlasConfig::default());
+        let mut resources = Resources::new(
+            vello_common::multi_atlas::AtlasConfig::default(),
+            crate::HintCacheConfig::default(),
+        );
         let mut triangle = BezPath::new();
         triangle.move_to((10.0, 10.0));
         triangle.line_to((90.0, 50.0));

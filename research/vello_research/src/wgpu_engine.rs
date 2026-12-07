@@ -667,6 +667,15 @@ impl WgpuEngine {
                         &shader.bind_group_layout,
                         &draw_params.resources,
                     );
+                    if let Some(proxy) = &draw_params.vertex_buffer {
+                        transient_map.materialize_gpu_buf_for_indirect(
+                            &mut self.bind_map,
+                            &mut self.pool,
+                            device,
+                            queue,
+                            proxy,
+                        );
+                    }
                     let render_target = transient_map
                         .materialize_external_image_for_render_pass(&draw_params.target);
                     let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -702,8 +711,6 @@ impl WgpuEngine {
                     };
                     rpass.set_pipeline(pipeline);
                     if let Some(proxy) = draw_params.vertex_buffer {
-                        // TODO: need a way to materialize a CPU initialized buffer. For now assume
-                        // buffer exists? Also, need to materialize this buffer with vertex usage
                         let buf = self
                             .bind_map
                             .get_gpu_buf(proxy.id)
@@ -716,13 +723,36 @@ impl WgpuEngine {
                     profiler.end_query(&mut rpass, query);
                 }
                 Command::Download(proxy) => {
-                    let src_buf = self
-                        .bind_map
-                        .get_gpu_buf(proxy.id)
-                        .ok_or(Error::UnavailableBufferUsed(proxy.name, "download"))?;
                     let usage = BufferUsages::MAP_READ | BufferUsages::COPY_DST;
-                    let buf = self.pool.get_buf(proxy.size, "download", usage, device);
-                    encoder.copy_buffer_to_buffer(src_buf, 0, &buf, 0, proxy.size);
+                    let buf = if let Some(BindMapBuffer {
+                        buffer: MaterializedBuffer::Cpu(cpu_buf),
+                        ..
+                    }) = self.bind_map.buf_map.get(&proxy.id)
+                    {
+                        // CPU shaders run as they are recorded, so these are the contents a GPU
+                        // copy would see at this point. Copying them directly keeps the buffer
+                        // on the CPU for any later CPU shaders.
+                        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("download"),
+                            size: proxy.size,
+                            usage,
+                            mapped_at_creation: true,
+                        });
+                        buf.slice(..)
+                            .get_mapped_range_mut()
+                            .unwrap()
+                            .copy_from_slice(&cpu_buf.borrow());
+                        buf.unmap();
+                        buf
+                    } else {
+                        let src_buf = self
+                            .bind_map
+                            .get_gpu_buf(proxy.id)
+                            .ok_or(Error::UnavailableBufferUsed(proxy.name, "download"))?;
+                        let buf = self.pool.get_buf(proxy.size, "download", usage, device);
+                        encoder.copy_buffer_to_buffer(src_buf, 0, &buf, 0, proxy.size);
+                        buf
+                    };
                     self.downloads.insert(proxy.id, buf);
                 }
                 Command::Clear(proxy, offset, size) => {
@@ -1025,10 +1055,14 @@ impl BindMapBuffer {
         pool: &mut ResourcePool,
     ) {
         if let MaterializedBuffer::Cpu(cpu_buf) = &self.buffer {
-            let usage = BufferUsages::COPY_SRC
+            let mut usage = BufferUsages::COPY_SRC
                 | BufferUsages::COPY_DST
                 | BufferUsages::STORAGE
                 | BufferUsages::INDIRECT;
+            // Debug layers draw from captured buffers as vertex buffers.
+            if cfg!(feature = "debug_layers") {
+                usage |= BufferUsages::VERTEX;
+            }
             let buf = pool.get_buf(proxy.size, proxy.name, usage, device);
             queue.write_buffer(&buf, 0, &cpu_buf.borrow());
             self.buffer = MaterializedBuffer::Gpu(buf);

@@ -10,7 +10,7 @@ use crate::dispatch::multi_threaded::MultiThreadedDispatcher;
 #[cfg(feature = "text")]
 use crate::text::{GlyphAtlasResources, GlyphRunBuilder};
 #[cfg(feature = "text")]
-use glifo::GlyphPrepCache;
+use glifo::{GlyphPrepCache, HintCacheConfig};
 
 use crate::dispatch::single_threaded::SingleThreadedDispatcher;
 use crate::kurbo::{PathEl, Point};
@@ -56,6 +56,15 @@ impl Resources {
     /// Create a new set of renderer resources.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create a new set of renderer resources whose glyph hinting cache uses `config`.
+    #[cfg(feature = "text")]
+    pub fn with_hint_cache_config(config: HintCacheConfig) -> Self {
+        Self {
+            glyph_prep_cache: GlyphPrepCache::with_hint_cache_config(config),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn before_render(&mut self, render_mode: RenderMode) {
@@ -637,6 +646,10 @@ impl RenderContext {
     }
 
     /// Pop the last-pushed layer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if clips pushed inside the layer have not been popped.
     pub fn pop_layer(&mut self) {
         self.dispatcher.pop_layer();
         self.root_transforms.pop_root();
@@ -821,6 +834,10 @@ impl RenderContext {
     ///
     /// Note that unlike `push_clip_layer`, it is permissible to have pending
     /// pushed clips before finishing the rendering operation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the clip was pushed outside the current layer.
     pub fn pop_clip(&mut self) {
         self.dispatcher.pop_clip();
     }
@@ -1079,6 +1096,64 @@ mod tests {
         ctx.push_clip_layer(&Rect::new(20.0, 20.0, 180.0, 180.0).to_path(0.1));
         ctx.pop_layer();
         ctx.flush();
+    }
+
+    fn pop_outer_clip_inside_layer(num_threads: u16) {
+        let mut ctx = RenderContext::new_with(
+            10,
+            10,
+            crate::RenderSettings {
+                num_threads,
+                ..Default::default()
+            },
+        );
+        ctx.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        ctx.push_opacity_layer(0.5);
+        ctx.pop_clip();
+    }
+
+    fn pop_layer_with_inner_clip(num_threads: u16) {
+        let mut ctx = RenderContext::new_with(
+            10,
+            10,
+            crate::RenderSettings {
+                num_threads,
+                ..Default::default()
+            },
+        );
+        ctx.push_opacity_layer(0.5);
+        ctx.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        ctx.pop_layer();
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "a clip pushed outside the current layer must not be popped inside it"
+    )]
+    fn pop_clip_pushed_outside_layer_panics() {
+        pop_outer_clip_inside_layer(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "clips pushed inside a layer must be popped before the layer")]
+    fn pop_layer_with_active_inner_clip_panics() {
+        pop_layer_with_inner_clip(0);
+    }
+
+    #[cfg(feature = "multithreading")]
+    #[test]
+    #[should_panic(
+        expected = "a clip pushed outside the current layer must not be popped inside it"
+    )]
+    fn multithreaded_pop_clip_pushed_outside_layer_panics() {
+        pop_outer_clip_inside_layer(1);
+    }
+
+    #[cfg(feature = "multithreading")]
+    #[test]
+    #[should_panic(expected = "clips pushed inside a layer must be popped before the layer")]
+    fn multithreaded_pop_layer_with_active_inner_clip_panics() {
+        pop_layer_with_inner_clip(1);
     }
 
     #[test]
