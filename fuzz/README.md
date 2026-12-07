@@ -23,7 +23,8 @@ The scene model covers:
   are known to differ between the backends and would drown other findings.
 - A paint transform (`set_paint_transform`) for gradient and image paints.
 - Clip layers, opacity layers, and supported `SrcOver` blend modes.
-- Non-isolated clip paths (`push_clip_rect`/`push_clip_path`), freely interleaved with layers.
+- Non-isolated clip paths (`push_clip_rect`/`push_clip_path`), interleaved with layers in nested
+  order.
 
 Add new features incrementally so known differences do not hide unrelated failures. libFuzzer grows
 input length slowly; pass `-len_control=0` to reach scenes that use gradients, images, and dashes

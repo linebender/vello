@@ -62,8 +62,7 @@ impl<'a> Arbitrary<'a> for FuzzScene {
     }
 }
 
-/// Layers and non-isolated clip paths form independent stacks on both backends, so the two
-/// kinds of push/pop may interleave freely; only underflow and depth are guarded during replay.
+/// Layers and non-isolated clips are replayed in nested order; see [`NestingStack`].
 #[derive(Arbitrary, Debug)]
 pub(crate) enum Command {
     Draw(DrawCommand),
@@ -71,6 +70,56 @@ pub(crate) enum Command {
     PopLayer,
     PushClip(ClipCommand),
     PopClip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Nested {
+    Layer,
+    Clip,
+}
+
+/// Skips commands that would break clip/layer nesting or exceed the depth limits.
+#[derive(Debug, Default)]
+pub(crate) struct NestingStack(Vec<Nested>);
+
+impl NestingStack {
+    /// Returns whether `command` should be replayed.
+    pub(crate) fn apply(&mut self, command: &Command) -> bool {
+        match command {
+            Command::Draw(_) => true,
+            Command::PushLayer(_) => self.push(Nested::Layer, MAX_LAYER_DEPTH),
+            Command::PushClip(_) => self.push(Nested::Clip, MAX_CLIP_DEPTH),
+            Command::PopLayer => self.pop(Nested::Layer),
+            Command::PopClip => self.pop(Nested::Clip),
+        }
+    }
+
+    /// Pops every entry from the outermost layer inwards, innermost first.
+    pub(crate) fn unwind_layers(&mut self) -> impl Iterator<Item = Nested> + '_ {
+        let outermost_layer = self
+            .0
+            .iter()
+            .position(|&nested| nested == Nested::Layer)
+            .unwrap_or(self.0.len());
+        self.0.drain(outermost_layer..).rev()
+    }
+
+    fn push(&mut self, nested: Nested, max_depth: usize) -> bool {
+        let depth = self.0.iter().filter(|&&entry| entry == nested).count();
+        let fits = depth < max_depth;
+        if fits {
+            self.0.push(nested);
+        }
+        fits
+    }
+
+    fn pop(&mut self, nested: Nested) -> bool {
+        let matches = self.0.last() == Some(&nested);
+        if matches {
+            self.0.pop();
+        }
+        matches
+    }
 }
 
 /// `push_clip_rect` / `push_clip_path`, which use the transform and fill rule current at the call.

@@ -8,7 +8,7 @@ use crate::scene::{
     ClipCommand, Command, DrawCommand, DrawStyle, FuzzCap, FuzzColor, FuzzExtend, FuzzFillRule,
     FuzzGradient, FuzzGradientKind, FuzzImage, FuzzImagePaint, FuzzInterpolation, FuzzJoin,
     FuzzMix, FuzzPaint, FuzzPath, FuzzPathSegment, FuzzPoint, FuzzRect, FuzzScene, FuzzShape,
-    FuzzStroke, FuzzTransform, HEIGHT, LayerKind, MAX_CLIP_DEPTH, MAX_LAYER_DEPTH, WIDTH,
+    FuzzStroke, FuzzTransform, HEIGHT, LayerKind, Nested, NestingStack, WIDTH,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -18,8 +18,7 @@ use vello_common::kurbo::Affine;
 struct ReplaySource {
     body: String,
     next_path: usize,
-    layer_depth: usize,
-    clip_depth: usize,
+    nesting: NestingStack,
     /// Paint transform currently set on `ctx`, mirroring `replay.rs`.
     paint_transform: Affine,
     /// Images referenced so far; each gets an `image_<asset>` binding at the top of the test.
@@ -32,8 +31,7 @@ impl ReplaySource {
         let mut source = Self {
             body: String::new(),
             next_path: 0,
-            layer_depth: 0,
-            clip_depth: 0,
+            nesting: NestingStack::default(),
             paint_transform: Affine::IDENTITY,
             images: BTreeSet::new(),
         };
@@ -51,32 +49,23 @@ impl ReplaySource {
         .unwrap();
 
         for command in &scene.commands {
+            if !source.nesting.apply(command) {
+                continue;
+            }
             match command {
                 Command::Draw(draw) => source.draw(draw),
-                Command::PushLayer(layer) if source.layer_depth < MAX_LAYER_DEPTH => {
-                    source.push_layer(layer);
-                    source.layer_depth += 1;
-                }
-                Command::PopLayer if source.layer_depth > 0 => {
-                    writeln!(source.body, "    ctx.pop_layer();").unwrap();
-                    source.layer_depth -= 1;
-                }
-                Command::PushClip(clip) if source.clip_depth < MAX_CLIP_DEPTH => {
-                    source.push_clip(clip);
-                    source.clip_depth += 1;
-                }
-                Command::PopClip if source.clip_depth > 0 => {
-                    writeln!(source.body, "    ctx.pop_clip();").unwrap();
-                    source.clip_depth -= 1;
-                }
-                Command::PushLayer(_)
-                | Command::PopLayer
-                | Command::PushClip(_)
-                | Command::PopClip => {}
+                Command::PushLayer(layer) => source.push_layer(layer),
+                Command::PopLayer => writeln!(source.body, "    ctx.pop_layer();").unwrap(),
+                Command::PushClip(clip) => source.push_clip(clip),
+                Command::PopClip => writeln!(source.body, "    ctx.pop_clip();").unwrap(),
             }
         }
-        for _ in 0..source.layer_depth {
-            writeln!(source.body, "    ctx.pop_layer();").unwrap();
+        for nested in source.nesting.unwind_layers() {
+            let call = match nested {
+                Nested::Layer => "pop_layer",
+                Nested::Clip => "pop_clip",
+            };
+            writeln!(source.body, "    ctx.{call}();").unwrap();
         }
         // Image sources are obtained up front, like the fuzz harness registers them once per
         // renderer rather than per draw.
