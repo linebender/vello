@@ -17,11 +17,12 @@ use std::io::Cursor;
 use std::iter;
 use std::sync::Arc;
 use vello_common::color::Srgb;
-use vello_common::color::palette::css::{BLACK, BLUE, GREEN, REBECCA_PURPLE, WHITE};
+use vello_common::color::palette::css::{BLACK, BLUE, GOLD, GREEN, REBECCA_PURPLE, WHITE};
 use vello_common::kurbo::{Affine, Diagonal2, Point, Rect, Stroke};
 use vello_common::paint::{Brush, Image, Paint, PremulColor};
 use vello_common::peniko::{
-    Blob, Color, Extend, FontData, Gradient, ImageQuality, ImageSampler, LinearGradientPosition,
+    BlendMode, Blob, Color, Compose, Extend, FontData, Gradient, ImageQuality, ImageSampler,
+    LinearGradientPosition, Mix,
 };
 use vello_common::pixmap::{PixelMetadata, Pixmap};
 use vello_dev_macros::vello_test;
@@ -721,6 +722,38 @@ fn glyphs_transform_composition_rows_colr_hinted(ctx: &mut impl Renderer, enable
     render_transform_composition_rows(ctx, enable_caching, true, 100.0, BLACK, |font_size| {
         layout_glyphs_noto_colr("✅👀🎉🤠", font_size)
     });
+}
+
+#[vello_test(
+    width = 265,
+    height = 198,
+    cpu_u8_tolerance = 3,
+    gpu_tolerance = 3,
+    glyph
+)]
+fn glyphs_colr_blend_mode(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size: f32 = 50_f32;
+    let (font, glyphs) = layout_glyphs_noto_colr("✅👀🎉🤠", font_size);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 265.0, 198.0), GOLD, Affine::IDENTITY);
+
+    let blend_modes = [
+        BlendMode::new(Mix::Multiply, Compose::SrcOver),
+        BlendMode::new(Mix::Difference, Compose::SrcOver),
+        BlendMode::new(Mix::Normal, Compose::DestOut),
+    ];
+    for (i, blend_mode) in blend_modes.into_iter().enumerate() {
+        let transform = Affine::translate((7.0, 57.0 + 60.0 * i as f64));
+        ctx.glyph_run(
+            &font,
+            Paint::from(BLACK).with_blend_mode(blend_mode),
+            transform,
+        )
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .hint(false)
+        .fill_glyphs(glyphs.clone().into_iter())
+        .unwrap();
+    }
 }
 
 #[vello_test(width = 60, height = 12, glyph)]

@@ -21,7 +21,7 @@ use core_maths::CoreFloat as _;
 use kurbo::{Affine, BezPath, Rect, Shape, Stroke};
 use peniko::color::palette::css::BLACK;
 use peniko::color::{AlphaColor, Srgb};
-use peniko::{Extend, ImageQuality, ImageSampler};
+use peniko::{BlendMode, Extend, ImageQuality, ImageSampler};
 use vello_common::paint::{Brush, Image, ImageBrush, ImageSource, Paint, Tint, TintMode};
 
 pub(crate) fn context_color(paint: &Paint) -> AlphaColor<Srgb> {
@@ -281,13 +281,18 @@ fn render_uncached_colr_glyph(
     // 2) We do the clipping as a temporary measure to allow the Vello renderers to get a bounding box
     // of the glyph, necessary to keep the cost of blending operations with
     // destructive blend modes to a minimum.
-    if glyph.has_non_default_blend {
+
+    let blend_layer = paint.blend_mode != BlendMode::default();
+    let clip_layer = glyph.has_non_default_blend && !blend_layer;
+    if clip_layer {
         renderer.push_clip_layer(&glyph.area.to_path(0.1), outline_transform);
     } else {
         renderer.push_clip_rect(&glyph.area, outline_transform);
     }
+    if blend_layer {
+        renderer.push_blend_layer(paint.blend_mode);
+    }
 
-    // TODO: Apply `paint.blend_mode` to the glyph as a whole, like the cached path does.
     // TODO: Maybe ColrPainter can be reused across glyphs?
     let mut colr_painter = ColrPainter::new(
         glyph,
@@ -297,7 +302,10 @@ fn render_uncached_colr_glyph(
         outline_cache,
     );
     colr_painter.paint();
-    if glyph.has_non_default_blend {
+    if blend_layer {
+        renderer.pop_layer();
+    }
+    if clip_layer {
         renderer.pop_layer();
     } else {
         renderer.pop_clip_path();
