@@ -12,17 +12,21 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+## [0.5.0][] - 2026-12-07
+
+This release has an [MSRV][] of 1.89.
+
 ### Added
 
-- `Scene::reset_with`, which resets a scene to a new size and can free the memory it grew in the same step, configured by `ResetOptions`. (by [@LaurenzV][])
+- `Scene::reset_with`, which resets a scene to a new size and can free the memory it grew in the same step, configured by `ResetOptions`. ([#2083][] by [@LaurenzV][])
 - `TextureBindings::get`, `TextureBindings::contains` and `WebGlTextureBindings::contains` for checking which textures are bound. ([#2082][] by [@nicoburns][])
-- Linear filter chains. (by [@LaurenzV][])
-- `RenderSettings::with_hint_cache_config` and a re-export of `HintCacheConfig`, which set how many glyph hinting instances the renderer's resources cache. The setting is kept across `reset_and_shrink`. (by [@grebmeg][])
-- `WebGlRenderOptions::flip_y`, which can be disabled so that `readPixels` returns rows top-down. (by [@LaurenzV][])
+- Linear filter chains. ([#2092][] by [@LaurenzV][])
+- `RenderSettings::with_hint_cache_config` and a re-export of `HintCacheConfig`, which set how many glyph hinting instances the renderer's resources cache. The setting is kept across `Renderer::reset_and_shrink` and `WebGlRenderer::reset_and_shrink`. ([#2102][] by [@grebmeg][])
+- `WebGlRenderOptions::flip_y`, which can be disabled so that `readPixels` returns rows top-down. ([#2108][] by [@LaurenzV][])
 
 ### Changed
 
-- Breaking change: `Scene::reset_and_resize` and `Scene::reset_and_shrink` have been removed in favor of `Scene::reset_with`. (by [@LaurenzV][])
+- Breaking change: `Scene::reset_and_resize` and `Scene::reset_and_shrink` have been removed in favor of `Scene::reset_with`. ([#2083][] by [@LaurenzV][])
 - The WebGL bootstrap module in `webgl_bootstrap::JS_MODULE` uses computed keys (`["gl"]`) for the property names the renderer reads, so formatters and lint fixes that drop redundant quotes can't expose them to minifiers that rename properties. ([#2086][] by [@grebmeg][])
 
 ## [0.4.0][] - 2026-11-11
@@ -497,9 +501,14 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2070]: https://github.com/linebender/vello/pull/2070
 [#2078]: https://github.com/linebender/vello/pull/2078
 [#2082]: https://github.com/linebender/vello/pull/2082
+[#2083]: https://github.com/linebender/vello/pull/2083
 [#2086]: https://github.com/linebender/vello/pull/2086
+[#2092]: https://github.com/linebender/vello/pull/2092
+[#2102]: https://github.com/linebender/vello/pull/2102
+[#2108]: https://github.com/linebender/vello/pull/2108
 
-[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
+[0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
 [0.4.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.3.0...sparse-strips-v0.4.0
 [0.3.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.2.0...sparse-strips-v0.3.0
 [0.2.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.1.0...sparse-strips-v0.2.0
