@@ -552,7 +552,7 @@ impl RenderContext {
 
     /// Push a new layer with the given transform.
     ///
-    /// Note that a layer's mask is not affected by the transform.
+    /// The transform applies to both the clip and the filter of the layer, but not to its mask.
     ///
     /// # Panics
     ///

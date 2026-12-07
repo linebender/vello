@@ -754,6 +754,8 @@ impl Scene {
     }
 
     /// Push a new layer with the given transform.
+    ///
+    /// The transform applies to both the clip and the filter of the layer.
     pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
         let layer_transform = self.path_transform(transform);
         let filter_data = layer
