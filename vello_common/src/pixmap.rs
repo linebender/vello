@@ -54,7 +54,7 @@ impl<'a> PixmapMut<'a> {
     ///
     /// Returns `None` if `buf` is not exactly `width * height * 4` bytes long.
     pub fn new(width: u16, height: u16, buf: &'a mut [u8]) -> Option<Self> {
-        if buf.len() == usize::from(width) * usize::from(height) * 4 {
+        if buf.len() == byte_len(width, height)? {
             Some(Self {
                 width,
                 height,
@@ -100,8 +100,12 @@ impl Pixmap {
     /// Create a new pixmap with the given width and height in pixels.
     ///
     /// All pixels are initialized to transparent black.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `width * height * 4` overflows `usize`.
     pub fn new(width: u16, height: u16) -> Self {
-        let buf = vec![0; usize::from(width) * usize::from(height) * 4];
+        let buf = vec![0; expect_byte_len(width, height)];
         Self {
             width,
             height,
@@ -117,7 +121,8 @@ impl Pixmap {
     ///
     /// # Panics
     ///
-    /// Panics if `data` is not exactly `width * height * 4` bytes long.
+    /// Panics if `data` is not exactly `width * height * 4` bytes long, or if that length
+    /// overflows `usize`.
     pub fn from_parts(
         mut data: Vec<u8>,
         width: u16,
@@ -141,7 +146,7 @@ impl Pixmap {
 
         assert_eq!(
             data.len(),
-            usize::from(width) * usize::from(height) * 4,
+            expect_byte_len(width, height),
             "Expected `data` to have length of exactly `width * height * 4`"
         );
 
@@ -159,8 +164,12 @@ impl Pixmap {
     /// If the pixmap buffer has to grow to fit the new size, those pixels are set to transparent
     /// black. If the pixmap buffer is larger than required, the buffer is truncated and its
     /// reserved capacity is unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `width * height * 4` overflows `usize`.
     pub fn resize(&mut self, width: u16, height: u16) {
-        let new_len = usize::from(width) * usize::from(height) * 4;
+        let new_len = expect_byte_len(width, height);
         // If we're growing, new pixels are transparent black
         if new_len > self.buf.len() {
             self.may_have_transparency = true;
@@ -488,6 +497,14 @@ impl Default for PixelMetadata {
     fn default() -> Self {
         Self::new(ImageAlphaType::AlphaPremultiplied, true)
     }
+}
+
+fn byte_len(width: u16, height: u16) -> Option<usize> {
+    (usize::from(width) * usize::from(height)).checked_mul(4)
+}
+
+fn expect_byte_len(width: u16, height: u16) -> usize {
+    byte_len(width, height).expect("pixmap byte length overflows `usize`")
 }
 
 /// Turn the RGBA buffer into an RGB buffer, assuming that all pixels are fully
