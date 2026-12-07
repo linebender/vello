@@ -6,7 +6,7 @@
 //! This scene is based on the `filter_varying_depths_clips_and_compositions` test.
 //! See: `vello_tests/tests/filter.rs`
 
-use crate::{ExampleScene, Layer, RenderingContext};
+use crate::{ExampleScene, FillDraw, Layer, RenderingContext};
 use vello_common::color::AlphaColor;
 use vello_common::color::palette::css::{PURPLE, ROYAL_BLUE, SEA_GREEN, TOMATO, VIOLET};
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
@@ -53,37 +53,45 @@ impl ExampleScene for FilterScene {
         // Tests that multiple different filters work correctly when deeply nested in layer hierarchy.
         {
             ctx.push_layer(Layer::default(), root_transform);
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_layer(Layer::default(), root_transform);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width / 2.0 + between / 2.0;
                     top = y + width / 2.0 + between / 2.0;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        TOMATO,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            TOMATO,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_filter_layer(filter_gaussian_blur.clone(), root_transform);
                         left = x;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            VIOLET,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                VIOLET,
+                            )
+                            .with_transform(root_transform),
                         );
                         ctx.pop_layer();
                     }
@@ -91,10 +99,12 @@ impl ExampleScene for FilterScene {
                         ctx.push_filter_layer(filter_drop_shadow.clone(), root_transform);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            SEA_GREEN,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                SEA_GREEN,
+                            )
+                            .with_transform(root_transform),
                         );
                         ctx.pop_layer();
                     }
@@ -112,28 +122,34 @@ impl ExampleScene for FilterScene {
         top = y;
         {
             ctx.push_filter_layer(filter_drop_shadow.clone(), root_transform);
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_filter_layer(filter_gaussian_blur.clone(), root_transform);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width / 2.0 + between / 2.0;
                     top = y + width / 2.0 + between / 2.0;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        TOMATO,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            TOMATO,
+                        )
+                        .with_transform(root_transform),
                     );
                     ctx.pop_layer();
                 }
@@ -143,19 +159,23 @@ impl ExampleScene for FilterScene {
                 ctx.push_layer(Layer::default(), root_transform);
                 left = x;
                 top = y + width + between;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    VIOLET,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        VIOLET,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width + between;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        SEA_GREEN,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            SEA_GREEN,
+                        )
+                        .with_transform(root_transform),
                     );
                     ctx.pop_layer();
                 }
@@ -171,46 +191,56 @@ impl ExampleScene for FilterScene {
         top = y;
         {
             ctx.push_filter_layer(filter_gaussian_blur.clone(), root_transform);
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_layer(Layer::default(), root_transform);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width / 2.0 + between / 2.0;
                     top = y + width / 2.0 + between / 2.0;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        TOMATO,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            TOMATO,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_layer(Layer::default(), root_transform);
                         left = x;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            VIOLET,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                VIOLET,
+                            )
+                            .with_transform(root_transform),
                         );
                         {
                             ctx.push_layer(Layer::default(), root_transform);
                             left = x + width + between;
                             top = y + width + between;
-                            ctx.fill_rect(
-                                &Rect::from_points((left, top), (left + width, top + width)),
-                                SEA_GREEN,
-                                root_transform,
+                            ctx.fill(
+                                FillDraw::new(
+                                    Rect::from_points((left, top), (left + width, top + width)),
+                                    SEA_GREEN,
+                                )
+                                .with_transform(root_transform),
                             );
                             ctx.pop_layer();
                         }
@@ -241,46 +271,56 @@ impl ExampleScene for FilterScene {
                     .with_filter(filter_drop_shadow.clone()),
                 root_transform,
             );
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_layer(Layer::default(), root_transform);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width / 2.0 + between / 2.0;
                     top = y + width / 2.0 + between / 2.0;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        TOMATO,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            TOMATO,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_layer(Layer::default(), root_transform);
                         left = x;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            VIOLET,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                VIOLET,
+                            )
+                            .with_transform(root_transform),
                         );
                         {
                             ctx.push_layer(Layer::default(), root_transform);
                             left = x + width + between;
                             top = y + width + between;
-                            ctx.fill_rect(
-                                &Rect::from_points((left, top), (left + width, top + width)),
-                                SEA_GREEN,
-                                root_transform,
+                            ctx.fill(
+                                FillDraw::new(
+                                    Rect::from_points((left, top), (left + width, top + width)),
+                                    SEA_GREEN,
+                                )
+                                .with_transform(root_transform),
                             );
                             ctx.pop_layer();
                         }
@@ -312,46 +352,56 @@ impl ExampleScene for FilterScene {
                     .with_filter(filter_drop_shadow.clone()),
                 root_transform,
             );
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_layer(Layer::default(), root_transform);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width / 2.0 + between / 2.0;
                     top = y + width / 2.0 + between / 2.0;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        TOMATO,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            TOMATO,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_layer(Layer::default(), root_transform);
                         left = x;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            VIOLET,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                VIOLET,
+                            )
+                            .with_transform(root_transform),
                         );
                         {
                             ctx.push_layer(Layer::default(), root_transform);
                             left = x + width + between;
                             top = y + width + between;
-                            ctx.fill_rect(
-                                &Rect::from_points((left, top), (left + width, top + width)),
-                                SEA_GREEN,
-                                root_transform,
+                            ctx.fill(
+                                FillDraw::new(
+                                    Rect::from_points((left, top), (left + width, top + width)),
+                                    SEA_GREEN,
+                                )
+                                .with_transform(root_transform),
                             );
                             ctx.pop_layer();
                         }
@@ -381,46 +431,56 @@ impl ExampleScene for FilterScene {
                     .with_filter(filter_gaussian_blur.clone()),
                 root_transform,
             );
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_layer(Layer::default(), root_transform);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width / 2.0 + between / 2.0;
                     top = y + width / 2.0 + between / 2.0;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        TOMATO,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            TOMATO,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_layer(Layer::default(), root_transform);
                         left = x;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            VIOLET,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                VIOLET,
+                            )
+                            .with_transform(root_transform),
                         );
                         {
                             ctx.push_layer(Layer::default(), root_transform);
                             left = x + width + between;
                             top = y + width + between;
-                            ctx.fill_rect(
-                                &Rect::from_points((left, top), (left + width, top + width)),
-                                SEA_GREEN,
-                                root_transform,
+                            ctx.fill(
+                                FillDraw::new(
+                                    Rect::from_points((left, top), (left + width, top + width)),
+                                    SEA_GREEN,
+                                )
+                                .with_transform(root_transform),
                             );
                             ctx.pop_layer();
                         }
@@ -441,20 +501,24 @@ impl ExampleScene for FilterScene {
         top = y;
         {
             ctx.push_layer(Layer::default().with_opacity(0.5), root_transform);
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 {
                     ctx.push_filter_layer(filter_gaussian_blur.clone(), root_transform);
                     left = x + width + between;
                     top = y;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        PURPLE,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            PURPLE,
+                        )
+                        .with_transform(root_transform),
                     );
                     ctx.pop_layer();
                 }
@@ -462,28 +526,34 @@ impl ExampleScene for FilterScene {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x + width / 2.0 + between / 2.0;
                     top = y + width / 2.0 + between / 2.0;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        TOMATO,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            TOMATO,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_filter_layer(filter_gaussian_blur.clone(), root_transform);
                         left = x;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            VIOLET,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                VIOLET,
+                            )
+                            .with_transform(root_transform),
                         );
                         {
                             ctx.push_layer(Layer::default(), root_transform);
                             left = x + width + between;
                             top = y + width + between;
-                            ctx.fill_rect(
-                                &Rect::from_points((left, top), (left + width, top + width)),
-                                SEA_GREEN,
-                                root_transform,
+                            ctx.fill(
+                                FillDraw::new(
+                                    Rect::from_points((left, top), (left + width, top + width)),
+                                    SEA_GREEN,
+                                )
+                                .with_transform(root_transform),
                             );
                             ctx.pop_layer();
                         }
@@ -502,37 +572,45 @@ impl ExampleScene for FilterScene {
         top = y;
         {
             ctx.push_layer(Layer::default(), root_transform);
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_layer(Layer::default(), root_transform);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), root_transform);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        VIOLET,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            VIOLET,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_layer(Layer::default(), root_transform);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            SEA_GREEN,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                SEA_GREEN,
+                            )
+                            .with_transform(root_transform),
                         );
                         ctx.pop_layer();
                     }
@@ -549,10 +627,12 @@ impl ExampleScene for FilterScene {
                 );
                 left = x + width / 2.0 + between / 2.0;
                 top = y + width / 2.0 + between / 2.0;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    TOMATO,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        TOMATO,
+                    )
+                    .with_transform(root_transform),
                 );
                 ctx.pop_layer();
             }
@@ -569,10 +649,12 @@ impl ExampleScene for FilterScene {
                 Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None)),
                 root_transform,
             );
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                ROYAL_BLUE,
-                root_transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    ROYAL_BLUE,
+                )
+                .with_transform(root_transform),
             );
             {
                 ctx.push_filter_layer(
@@ -581,10 +663,12 @@ impl ExampleScene for FilterScene {
                 );
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    PURPLE,
-                    root_transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        PURPLE,
+                    )
+                    .with_transform(root_transform),
                 );
                 {
                     ctx.push_filter_layer(
@@ -593,10 +677,12 @@ impl ExampleScene for FilterScene {
                     );
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        VIOLET,
-                        root_transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            VIOLET,
+                        )
+                        .with_transform(root_transform),
                     );
                     {
                         ctx.push_filter_layer(
@@ -608,10 +694,12 @@ impl ExampleScene for FilterScene {
                         );
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            SEA_GREEN,
-                            root_transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                SEA_GREEN,
+                            )
+                            .with_transform(root_transform),
                         );
                         {
                             ctx.push_filter_layer(
@@ -623,10 +711,12 @@ impl ExampleScene for FilterScene {
                             );
                             left = x + width / 2.0 + between / 2.0;
                             top = y + width / 2.0 + between / 2.0;
-                            ctx.fill_rect(
-                                &Rect::from_points((left, top), (left + width, top + width)),
-                                TOMATO,
-                                root_transform,
+                            ctx.fill(
+                                FillDraw::new(
+                                    Rect::from_points((left, top), (left + width, top + width)),
+                                    TOMATO,
+                                )
+                                .with_transform(root_transform),
                             );
                             ctx.pop_layer();
                         }

@@ -14,12 +14,12 @@ use vello_common::color::palette::css::{
     BLACK, DEEP_PINK, LIME, PURPLE, REBECCA_PURPLE, ROYAL_BLUE, SEA_GREEN, TOMATO, TRANSPARENT,
     VIOLET,
 };
+use vello_common::draw::{FillDraw, StrokeDraw};
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape, Stroke, Vec2};
 use vello_common::paint::{Image, Paint};
 use vello_common::peniko::{
-    BlendMode, Compose, Extend, Fill, Gradient, ImageQuality, ImageSampler, LinearGradientPosition,
-    Mix,
+    BlendMode, Compose, Extend, Gradient, ImageQuality, ImageSampler, LinearGradientPosition, Mix,
 };
 use vello_cpu::color::palette::css::{BLUE, GREEN, RED, YELLOW};
 use vello_cpu::kurbo::Dashes;
@@ -31,11 +31,10 @@ fn filter_flood(ctx: &mut impl Renderer) {
     let filter_flood = Filter::from_primitive(FilterPrimitive::Flood { color: TOMATO });
 
     ctx.push_filter_layer(filter_flood, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(0.0, 8.0, 256.0, 32.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(0.0, 8.0, 256.0, 32.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -54,7 +53,7 @@ fn filter_flood_star(ctx: &mut impl Renderer) {
     // not trying to test here.
     ctx.push_clip_layer(&star_path, Affine::IDENTITY);
     ctx.push_filter_layer(filter_flood, Affine::IDENTITY);
-    ctx.fill_path(&star_path, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&star_path, REBECCA_PURPLE));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -66,7 +65,7 @@ fn filter_flood_transparent_paint(ctx: &mut impl Renderer) {
 
     ctx.push_clip_layer(&rect.to_path(0.1), Affine::IDENTITY);
     ctx.push_filter_layer(filter_flood, Affine::IDENTITY);
-    ctx.fill_rect(&rect, TRANSPARENT, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, TRANSPARENT));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -75,7 +74,7 @@ fn filter_flood_transparent_paint(ctx: &mut impl Renderer) {
 fn filter_offset_simple(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 15.0, dy: 15.0 });
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 70.0, 70.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 70.0, 70.0), RED));
     ctx.pop_layer();
 }
 
@@ -95,7 +94,7 @@ fn filter_offset_rounds_half_away_from_zero(ctx: &mut impl Renderer) {
             }),
             Affine::IDENTITY,
         );
-        ctx.fill_rect(&rect, RED, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(rect, RED));
         ctx.pop_layer();
 
         ctx.push_filter_layer(
@@ -108,7 +107,7 @@ fn filter_offset_rounds_half_away_from_zero(ctx: &mut impl Renderer) {
             }),
             Affine::IDENTITY,
         );
-        ctx.fill_rect(&(rect + Vec2::new(4.0, 0.0)), GREEN, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(rect + Vec2::new(4.0, 0.0), GREEN));
         ctx.pop_layer();
     }
 }
@@ -117,7 +116,7 @@ fn filter_offset_rounds_half_away_from_zero(ctx: &mut impl Renderer) {
 fn filter_offset_vertical_only(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 10.0 });
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(10.0, 0.0, 90.0, 80.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(10.0, 0.0, 90.0, 80.0), RED));
     ctx.pop_layer();
 }
 
@@ -125,7 +124,7 @@ fn filter_offset_vertical_only(ctx: &mut impl Renderer) {
 fn filter_offset_horizontal_only(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 10.0, dy: 0.0 });
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(0.0, 10.0, 80.0, 90.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 10.0, 80.0, 90.0), RED));
     ctx.pop_layer();
 }
 
@@ -134,7 +133,7 @@ fn filter_offset_flipped(ctx: &mut impl Renderer) {
     let transform = Affine::translate((100.0, 100.0)) * Affine::scale(-1.0);
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 10.0 });
     ctx.push_filter_layer(filter, transform);
-    ctx.fill_rect(&Rect::new(10.0, 0.0, 90.0, 80.0), RED, transform);
+    ctx.fill(FillDraw::new(Rect::new(10.0, 0.0, 90.0, 80.0), RED).with_transform(transform));
     ctx.pop_layer();
 }
 
@@ -142,7 +141,7 @@ fn filter_offset_flipped(ctx: &mut impl Renderer) {
 fn filter_offset_no_offset(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 0.0 });
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 85.0, 85.0), RED));
     ctx.pop_layer();
 }
 
@@ -183,7 +182,7 @@ fn filter_clip_layer_correctly_culls_strips(
         Layer::default().with_clip(&path).with_opacity(0.5),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(&visible_rect, RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(visible_rect, RED));
     ctx.pop_layer();
     ctx.pop_layer();
 
@@ -193,7 +192,7 @@ fn filter_clip_layer_correctly_culls_strips(
         Layer::default().with_clip(&control_clip).with_opacity(0.5),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(&control_rect, RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(control_rect, RED));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -203,7 +202,7 @@ fn filter_offset_nested(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 10.0, dy: 10.0 });
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(5.0, 5.0, 55.0, 55.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(5.0, 5.0, 55.0, 55.0), RED));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -216,7 +215,7 @@ fn filter_gaussian_blur_no_decimation(ctx: &mut impl Renderer) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -228,7 +227,7 @@ fn filter_gaussian_blur_with_decimation(ctx: &mut impl Renderer) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -244,7 +243,7 @@ fn fill_gradient_rect_40(ctx: &mut impl Renderer) {
         ..Default::default()
     };
 
-    ctx.fill_rect(&rect, gradient, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &gradient));
 }
 
 /// A blur along the x-axis only (`std_deviation_y` = 0): the rectangle's top and
@@ -259,7 +258,7 @@ fn filter_gaussian_blur_horizontal(ctx: &mut impl Renderer) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -275,7 +274,7 @@ fn filter_gaussian_blur_vertical(ctx: &mut impl Renderer) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -291,7 +290,7 @@ fn filter_gaussian_blur_anisotropic(ctx: &mut impl Renderer) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -308,7 +307,7 @@ fn filter_gaussian_blur_anisotropic_rotated(ctx: &mut impl Renderer) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, transform);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, transform);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE).with_transform(transform));
     ctx.pop_layer();
 }
 
@@ -325,7 +324,7 @@ fn filter_gaussian_blur_anisotropic_scaled(ctx: &mut impl Renderer) {
     let rect = Rect::new(7.0, 20.0, 27.0, 80.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, transform);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, transform);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE).with_transform(transform));
     ctx.pop_layer();
 }
 
@@ -387,11 +386,7 @@ fn filter_drop_shadow_only_simple(ctx: &mut impl Renderer) {
     });
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(20.0, 20.0, 60.0, 60.0),
-        ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ctx.fill(FillDraw::new(Rect::new(20.0, 20.0, 60.0, 60.0), ROYAL_BLUE));
     ctx.pop_layer();
 }
 
@@ -406,11 +401,10 @@ fn filter_drop_shadow_only_simple_with_opacity(ctx: &mut impl Renderer) {
     });
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(20.0, 20.0, 60.0, 60.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(20.0, 20.0, 60.0, 60.0),
         ROYAL_BLUE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -435,7 +429,7 @@ fn filter_drop_shadow_only_four_directions(ctx: &mut impl Renderer) {
 
         ctx.push_filter_layer(filter, Affine::IDENTITY);
         // Just to double-check that the existing color is ignored.
-        ctx.fill_rect(&rect, BLUE, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(rect, BLUE));
         ctx.pop_layer();
     }
 }
@@ -452,11 +446,10 @@ fn filter_drop_shadow_offscreen(ctx: &mut impl Renderer) {
     });
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(-50.0, -50.0, 50.0, 50.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(-50.0, -50.0, 50.0, 50.0),
         AlphaColor::from_rgba8(0, 0, 255, 128),
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -476,7 +469,7 @@ fn filter_nested_offscreen_pulled_in(ctx: &mut impl Renderer) {
         }),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(&Rect::new(100.0, 25.0, 150.0, 65.0), BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(100.0, 25.0, 150.0, 65.0), BLUE));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -509,11 +502,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_tl, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(left, top, left + size, top + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(left, top, left + size, top + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Top center: shadow upward (dy only)
@@ -525,11 +517,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_tc, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(center_x, top, center_x + size, top + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(center_x, top, center_x + size, top + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Top-right corner: shadow to upper-right
@@ -541,11 +532,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_tr, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(right, top, right + size, top + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(right, top, right + size, top + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Left center: shadow leftward (dx only)
@@ -557,11 +547,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_lc, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(left, center_y, left + size, center_y + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(left, center_y, left + size, center_y + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Center: shadow downward-right
@@ -573,11 +562,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_c, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(center_x, center_y, center_x + size, center_y + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(center_x, center_y, center_x + size, center_y + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Right center: shadow rightward (dx only)
@@ -589,11 +577,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_rc, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(right, center_y, right + size, center_y + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(right, center_y, right + size, center_y + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Bottom-left corner: shadow to lower-left
@@ -605,11 +592,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_bl, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(left, bottom, left + size, bottom + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(left, bottom, left + size, bottom + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Bottom center: shadow downward (dy only)
@@ -621,11 +607,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_bc, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(center_x, bottom, center_x + size, bottom + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(center_x, bottom, center_x + size, bottom + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     // Bottom-right corner: shadow to lower-right
@@ -637,11 +622,10 @@ fn filter_drop_shadow_corners(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::Duplicate,
     });
     ctx.push_filter_layer(filter_br, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(right, bottom, right + size, bottom + size),
+    ctx.fill(FillDraw::new(
+        Rect::new(right, bottom, right + size, bottom + size),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -668,48 +652,43 @@ fn filter_layer_per_draw(ctx: &mut impl Renderer) {
     let mut top = y;
 
     ctx.push_filter_layer(filter_gaussian_blur.clone(), Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::from_points((left, top), (left + width, top + width)),
+    ctx.fill(FillDraw::new(
+        Rect::from_points((left, top), (left + width, top + width)),
         ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     left = x + width + between;
     top = y;
     ctx.push_filter_layer(filter_gaussian_blur, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::from_points((left, top), (left + width, top + width)),
+    ctx.fill(FillDraw::new(
+        Rect::from_points((left, top), (left + width, top + width)),
         PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     left = x + width - overlap;
     top = y + width - overlap;
-    ctx.fill_rect(
-        &Rect::from_points((left, top), (left + width, top + width)),
+    ctx.fill(FillDraw::new(
+        Rect::from_points((left, top), (left + width, top + width)),
         TOMATO,
-        Affine::IDENTITY,
-    );
+    ));
 
     left = x;
     top = y + width + between;
     ctx.push_filter_layer(filter_drop_shadow, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::from_points((left, top), (left + width, top + width)),
+    ctx.fill(FillDraw::new(
+        Rect::from_points((left, top), (left + width, top + width)),
         VIOLET,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 
     left = x + width + between;
     top = y + width + between;
-    ctx.fill_rect(
-        &Rect::from_points((left, top), (left + width, top + width)),
+    ctx.fill(FillDraw::new(
+        Rect::from_points((left, top), (left + width, top + width)),
         SEA_GREEN,
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 /// Test filter interactions with layers, clips, blend modes, and opacity.
@@ -739,49 +718,44 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
     let mut top = y;
     {
         ctx.push_layer(Layer::default(), Affine::IDENTITY);
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_layer(Layer::default(), Affine::IDENTITY);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     TOMATO,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_filter_layer(filter_gaussian_blur.clone(), Affine::IDENTITY);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         VIOLET,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     ctx.pop_layer();
                 }
                 {
                     ctx.push_filter_layer(filter_drop_shadow.clone(), Affine::IDENTITY);
                     left = x + width + between;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         SEA_GREEN,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     ctx.pop_layer();
                 }
                 ctx.pop_layer();
@@ -798,29 +772,26 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
     top = y;
     {
         ctx.push_filter_layer(filter_drop_shadow.clone(), Affine::IDENTITY);
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_filter_layer(filter_gaussian_blur.clone(), Affine::IDENTITY);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     TOMATO,
-                    Affine::IDENTITY,
-                );
+                ));
                 ctx.pop_layer();
             }
             ctx.pop_layer();
@@ -829,20 +800,18 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
             ctx.push_layer(Layer::default(), Affine::IDENTITY);
             left = x;
             top = y + width + between;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 VIOLET,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width + between;
                 top = y + width + between;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     SEA_GREEN,
-                    Affine::IDENTITY,
-                );
+                ));
                 ctx.pop_layer();
             }
             ctx.pop_layer();
@@ -857,47 +826,42 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
     top = y;
     {
         ctx.push_filter_layer(filter_gaussian_blur.clone(), Affine::IDENTITY);
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_layer(Layer::default(), Affine::IDENTITY);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     TOMATO,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_layer(Layer::default(), Affine::IDENTITY);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         VIOLET,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     {
                         ctx.push_layer(Layer::default(), Affine::IDENTITY);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
+                        ctx.fill(FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
                             SEA_GREEN,
-                            Affine::IDENTITY,
-                        );
+                        ));
                         ctx.pop_layer();
                     }
                     ctx.pop_layer();
@@ -923,47 +887,42 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
                 .with_filter(filter_drop_shadow.clone()),
             Affine::IDENTITY,
         );
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_layer(Layer::default(), Affine::IDENTITY);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     TOMATO,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_layer(Layer::default(), Affine::IDENTITY);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         VIOLET,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     {
                         ctx.push_layer(Layer::default(), Affine::IDENTITY);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
+                        ctx.fill(FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
                             SEA_GREEN,
-                            Affine::IDENTITY,
-                        );
+                        ));
                         ctx.pop_layer();
                     }
                     ctx.pop_layer();
@@ -993,47 +952,42 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
                 .with_filter(filter_drop_shadow.clone()),
             Affine::IDENTITY,
         );
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_layer(Layer::default(), Affine::IDENTITY);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     TOMATO,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_layer(Layer::default(), Affine::IDENTITY);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         VIOLET,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     {
                         ctx.push_layer(Layer::default(), Affine::IDENTITY);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
+                        ctx.fill(FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
                             SEA_GREEN,
-                            Affine::IDENTITY,
-                        );
+                        ));
                         ctx.pop_layer();
                     }
                     ctx.pop_layer();
@@ -1058,47 +1012,42 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
                 .with_filter(filter_gaussian_blur.clone()),
             Affine::IDENTITY,
         );
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_layer(Layer::default(), Affine::IDENTITY);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     TOMATO,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_layer(Layer::default(), Affine::IDENTITY);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         VIOLET,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     {
                         ctx.push_layer(Layer::default(), Affine::IDENTITY);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
+                        ctx.fill(FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
                             SEA_GREEN,
-                            Affine::IDENTITY,
-                        );
+                        ));
                         ctx.pop_layer();
                     }
                     ctx.pop_layer();
@@ -1118,50 +1067,45 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
     top = y;
     {
         ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             {
                 ctx.push_filter_layer(filter_gaussian_blur.clone(), Affine::IDENTITY);
                 left = x + width + between;
                 top = y;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     PURPLE,
-                    Affine::IDENTITY,
-                );
+                ));
                 ctx.pop_layer();
             }
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     TOMATO,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_filter_layer(filter_gaussian_blur.clone(), Affine::IDENTITY);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         VIOLET,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     {
                         ctx.push_layer(Layer::default(), Affine::IDENTITY);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
+                        ctx.fill(FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
                             SEA_GREEN,
-                            Affine::IDENTITY,
-                        );
+                        ));
                         ctx.pop_layer();
                     }
                     ctx.pop_layer();
@@ -1179,38 +1123,34 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
     top = y;
     {
         ctx.push_layer(Layer::default(), Affine::IDENTITY);
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_layer(Layer::default(), Affine::IDENTITY);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_layer(Layer::default(), Affine::IDENTITY);
                 left = x;
                 top = y + width + between;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     VIOLET,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_layer(Layer::default(), Affine::IDENTITY);
                     left = x + width + between;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         SEA_GREEN,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     ctx.pop_layer();
                 }
                 ctx.pop_layer();
@@ -1226,11 +1166,10 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
             );
             left = x + width - overlap;
             top = y + width - overlap;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 TOMATO,
-                Affine::IDENTITY,
-            );
+            ));
             ctx.pop_layer();
         }
         ctx.pop_layer();
@@ -1246,11 +1185,10 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
             Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None)),
             Affine::IDENTITY,
         );
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
+        ctx.fill(FillDraw::new(
+            Rect::from_points((left, top), (left + width, top + width)),
             ROYAL_BLUE,
-            Affine::IDENTITY,
-        );
+        ));
         {
             ctx.push_filter_layer(
                 Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None)),
@@ -1258,11 +1196,10 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
             );
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
+            ctx.fill(FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
                 PURPLE,
-                Affine::IDENTITY,
-            );
+            ));
             {
                 ctx.push_filter_layer(
                     Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None)),
@@ -1270,11 +1207,10 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
                 );
                 left = x;
                 top = y + width + between;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
+                ctx.fill(FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
                     VIOLET,
-                    Affine::IDENTITY,
-                );
+                ));
                 {
                     ctx.push_filter_layer(
                         Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None)),
@@ -1282,11 +1218,10 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
                     );
                     left = x + width + between;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
+                    ctx.fill(FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
                         SEA_GREEN,
-                        Affine::IDENTITY,
-                    );
+                    ));
                     {
                         ctx.push_filter_layer(
                             Filter::from_primitive(FilterPrimitive::gaussian_blur(
@@ -1297,11 +1232,10 @@ fn filter_varying_depths_clips_and_compositions(ctx: &mut impl Renderer) {
                         );
                         left = x + width - overlap;
                         top = y + width - overlap;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
+                        ctx.fill(FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
                             TOMATO,
-                            Affine::IDENTITY,
-                        );
+                        ));
                         ctx.pop_layer();
                     }
                     ctx.pop_layer();
@@ -1343,46 +1277,56 @@ fn filter_rotated_blur(ctx: &mut impl Renderer) {
                 .with_filter(filter_gaussian_blur.clone()),
             transform,
         );
-        ctx.fill_rect(
-            &Rect::from_points((left, top), (left + width, top + width)),
-            ROYAL_BLUE,
-            transform,
+        ctx.fill(
+            FillDraw::new(
+                Rect::from_points((left, top), (left + width, top + width)),
+                ROYAL_BLUE,
+            )
+            .with_transform(transform),
         );
         {
             ctx.push_layer(Layer::default(), transform);
             left = x + width + between;
             top = y;
-            ctx.fill_rect(
-                &Rect::from_points((left, top), (left + width, top + width)),
-                PURPLE,
-                transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::from_points((left, top), (left + width, top + width)),
+                    PURPLE,
+                )
+                .with_transform(transform),
             );
             {
                 ctx.push_layer(Layer::default(), transform);
                 left = x + width - overlap;
                 top = y + width - overlap;
-                ctx.fill_rect(
-                    &Rect::from_points((left, top), (left + width, top + width)),
-                    TOMATO,
-                    transform,
+                ctx.fill(
+                    FillDraw::new(
+                        Rect::from_points((left, top), (left + width, top + width)),
+                        TOMATO,
+                    )
+                    .with_transform(transform),
                 );
                 {
                     ctx.push_layer(Layer::default(), transform);
                     left = x;
                     top = y + width + between;
-                    ctx.fill_rect(
-                        &Rect::from_points((left, top), (left + width, top + width)),
-                        VIOLET,
-                        transform,
+                    ctx.fill(
+                        FillDraw::new(
+                            Rect::from_points((left, top), (left + width, top + width)),
+                            VIOLET,
+                        )
+                        .with_transform(transform),
                     );
                     {
                         ctx.push_layer(Layer::default(), transform);
                         left = x + width + between;
                         top = y + width + between;
-                        ctx.fill_rect(
-                            &Rect::from_points((left, top), (left + width, top + width)),
-                            SEA_GREEN,
-                            transform,
+                        ctx.fill(
+                            FillDraw::new(
+                                Rect::from_points((left, top), (left + width, top + width)),
+                                SEA_GREEN,
+                            )
+                            .with_transform(transform),
                         );
                         ctx.pop_layer();
                     }
@@ -1403,7 +1347,7 @@ fn filter_gaussian_blur_zero(ctx: &mut impl Renderer) {
     let rect = Rect::new(25.0, 25.0, 75.0, 75.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -1420,7 +1364,7 @@ fn filter_drop_shadow_fractional_offset(ctx: &mut impl Renderer) {
     let rect = Rect::new(30.0, 30.0, 70.0, 70.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, ROYAL_BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, ROYAL_BLUE));
     ctx.pop_layer();
 }
 
@@ -1437,7 +1381,7 @@ fn filter_drop_shadow_zero_offset(ctx: &mut impl Renderer) {
     let rect = Rect::new(30.0, 30.0, 70.0, 70.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, ROYAL_BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, ROYAL_BLUE));
     ctx.pop_layer();
 }
 
@@ -1454,21 +1398,21 @@ fn filter_offset(ctx: &mut impl Renderer) {
 
     // Draw the unfiltered star as an outline at the original position.
     let stroke = Stroke::new(1.5);
-    ctx.stroke_path(&star_path, &stroke, ROYAL_BLUE, Affine::IDENTITY);
+    ctx.stroke(StrokeDraw::new(&star_path, &stroke, ROYAL_BLUE));
 
     // Draw a marker rect at a known coordinate.
     //
     // This avoids trying to reason about pixel movement from an anti-aliased stroke edge.
     let marker = Rect::new(49.0, 27.0, 53.0, 31.0);
-    ctx.fill_rect(&marker, SEA_GREEN, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(marker, SEA_GREEN));
 
     // Draw the filtered (shifted) star as a fill and stroke, then draw the marker through the
     // filter layer as well.
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&star_path, Fill::NonZero, TOMATO, Affine::IDENTITY);
-    ctx.stroke_path(&star_path, &stroke, BLACK, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&star_path, TOMATO));
+    ctx.stroke(StrokeDraw::new(&star_path, &stroke, BLACK));
     // With (dx, dy) = (18, -12) this should land at (67, 15).
-    ctx.fill_rect(&marker, VIOLET, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(marker, VIOLET));
     ctx.pop_layer();
 }
 
@@ -1484,7 +1428,7 @@ fn filter_transformed_blur(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 20.0, 30.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, transform);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, transform);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE).with_transform(transform));
     ctx.pop_layer();
 }
 
@@ -1516,11 +1460,10 @@ fn filter_nested_layers(ctx: &mut impl Renderer) {
 
     ctx.push_filter_layer(shadow, Affine::IDENTITY);
     ctx.push_filter_layer(blur, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(25.0, 25.0, 75.0, 75.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(25.0, 25.0, 75.0, 75.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1532,7 +1475,7 @@ fn filter_extreme_blur(ctx: &mut impl Renderer) {
     let rect = Rect::new(25.0, 25.0, 75.0, 75.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -1542,7 +1485,7 @@ fn filter_extreme_blur_2(ctx: &mut impl Renderer) {
     let rect = Rect::new(100.0, 100.0, 300.0, 300.0).to_path(0.1);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -1554,18 +1497,16 @@ fn filter_transparent_shapes(ctx: &mut impl Renderer) {
     // Fully opaque shape (left)
     let rect1 = Rect::new(10.0, 25.0, 40.0, 75.0).to_path(0.1);
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_path(&rect1, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect1, REBECCA_PURPLE));
     ctx.pop_layer();
 
     // Semi-transparent shape (right)
     let rect2 = Rect::new(60.0, 25.0, 90.0, 75.0).to_path(0.1);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &rect2,
-        Fill::NonZero,
         AlphaColor::from_rgba8(150, 100, 200, 128),
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -1589,7 +1530,7 @@ fn filter_stroked_paths(ctx: &mut impl Renderer) {
     let rect = Rect::new(25.0, 25.0, 75.0, 75.0);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.stroke_rect(&rect, &stroke, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.stroke(StrokeDraw::new(rect, &stroke, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -1603,25 +1544,25 @@ fn issue_filter_canvas_boundaries(ctx: &mut impl Renderer) {
     // Top-left corner
     let rect_tl = Rect::new(-25.0, -25.0, 35.0, 35.0).to_path(0.1);
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_path(&rect_tl, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect_tl, REBECCA_PURPLE));
     ctx.pop_layer();
 
     // Top-right corner
     let rect_tr = Rect::new(65.0, -25.0, 125.0, 35.0).to_path(0.1);
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_path(&rect_tr, Fill::NonZero, ROYAL_BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect_tr, ROYAL_BLUE));
     ctx.pop_layer();
 
     // Bottom-left corner
     let rect_bl = Rect::new(-25.0, 65.0, 35.0, 125.0).to_path(0.1);
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_path(&rect_bl, Fill::NonZero, TOMATO, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect_bl, TOMATO));
     ctx.pop_layer();
 
     // Bottom-right corner
     let rect_br = Rect::new(65.0, 65.0, 125.0, 125.0).to_path(0.1);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(&rect_br, Fill::NonZero, VIOLET, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect_br, VIOLET));
     ctx.pop_layer();
 }
 
@@ -1634,7 +1575,7 @@ fn filter_with_opacity(ctx: &mut impl Renderer) {
         Layer::default().with_opacity(0.5).with_filter(filter),
         Affine::IDENTITY,
     );
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -1645,7 +1586,7 @@ fn filter_with_nested_opacity(ctx: &mut impl Renderer) {
 
     ctx.push_layer(Layer::default().with_filter(filter), Affine::IDENTITY);
     ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
-    ctx.fill_path(&rect, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect, REBECCA_PURPLE));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1660,7 +1601,7 @@ fn filter_in_nested_layer(ctx: &mut impl Renderer) {
 
     ctx.push_layer(Layer::default(), Affine::IDENTITY);
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_rect(&rect, VIOLET, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, VIOLET));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1676,7 +1617,7 @@ fn filter_in_double_nested_layer(ctx: &mut impl Renderer) {
     ctx.push_layer(Layer::default(), Affine::IDENTITY);
     ctx.push_layer(Layer::default(), Affine::IDENTITY);
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_rect(&rect, VIOLET, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, VIOLET));
     ctx.pop_layer();
     ctx.pop_layer();
     ctx.pop_layer();
@@ -1692,11 +1633,10 @@ fn filter_on_right_of_viewport(ctx: &mut impl Renderer) {
     let size = 100.0;
 
     ctx.push_filter_layer(offset.clone(), Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::from_points((x, y), (x + size, y + size)),
+    ctx.fill(FillDraw::new(
+        Rect::from_points((x, y), (x + size, y + size)),
         SEA_GREEN,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -1706,17 +1646,12 @@ pub(crate) fn blur_with_edge_mode(ctx: &mut impl Renderer, edge_mode: EdgeMode) 
     let step = 256.0 / 3.0;
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, step, 100.0), RED, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(step, 0.0, 2.0 * step, 100.0),
-        BLUE,
-        Affine::IDENTITY,
-    );
-    ctx.fill_rect(
-        &Rect::new(2.0 * step, 0.0, 3.0 * step, 100.0),
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, step, 100.0), RED));
+    ctx.fill(FillDraw::new(Rect::new(step, 0.0, 2.0 * step, 100.0), BLUE));
+    ctx.fill(FillDraw::new(
+        Rect::new(2.0 * step, 0.0, 3.0 * step, 100.0),
         GREEN,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -1762,7 +1697,7 @@ fn filter_blur_with_image(ctx: &mut impl Renderer) {
         },
     })
     .with_transform(Affine::translate((45.0, 45.0)));
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0), &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 85.0, 85.0), &paint));
     ctx.pop_layer();
 }
 
@@ -1776,11 +1711,10 @@ fn filter_over_existing_content_inner<R: Renderer>(ctx: &mut R, draw_bg: impl Fn
 
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 0.0 });
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(30.0, 30.0, 70.0, 70.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(30.0, 30.0, 70.0, 70.0),
         BLUE.with_alpha(0.2),
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -1788,7 +1722,7 @@ fn filter_over_existing_content_inner<R: Renderer>(ctx: &mut R, draw_bg: impl Fn
 #[vello_test(skip_multithreaded)]
 fn filter_over_existing_content_rect(ctx: &mut impl Renderer) {
     filter_over_existing_content_inner(ctx, |ctx| {
-        ctx.fill_rect(&Rect::new(10.0, 10.0, 90.0, 90.0), GREEN, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), GREEN));
     });
 }
 
@@ -1797,23 +1731,23 @@ fn filter_over_existing_content_rect(ctx: &mut impl Renderer) {
 fn filter_over_existing_content_star(ctx: &mut impl Renderer) {
     filter_over_existing_content_inner(ctx, |ctx| {
         let star = circular_star(Point::new(50.0, 50.0), 5, 15.0, 35.0);
-        ctx.fill_path(&star, Fill::NonZero, GREEN, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(&star, GREEN));
     });
 }
 
 #[vello_test(skip_multithreaded)]
 fn filter_interleaved_fast_path(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 0.0 });
-    ctx.fill_rect(&Rect::new(10.0, 10.0, 40.0, 40.0), GREEN, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 40.0, 40.0), GREEN));
 
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(60.0, 10.0, 90.0, 40.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(60.0, 10.0, 90.0, 40.0), RED));
     ctx.pop_layer();
 
-    ctx.fill_rect(&Rect::new(10.0, 60.0, 40.0, 90.0), BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(10.0, 60.0, 40.0, 90.0), BLUE));
 
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(60.0, 60.0, 90.0, 90.0), YELLOW, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(60.0, 60.0, 90.0, 90.0), YELLOW));
     ctx.pop_layer();
 }
 
@@ -1823,10 +1757,10 @@ fn filter_blending_in_layer(ctx: &mut impl Renderer) {
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
     let rect1 = Rect::new(10.5, 10.5, 70.5, 70.5);
-    ctx.fill_rect(&rect1, BLUE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect1, BLUE.with_alpha(0.5)));
     ctx.push_blend_layer(BlendMode::new(Mix::SoftLight, Compose::SrcOver));
     let rect2 = Rect::new(30.5, 30.5, 90.5, 90.5);
-    ctx.fill_rect(&rect2, LIME.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect2, LIME.with_alpha(0.5)));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1836,7 +1770,7 @@ fn filter_layer_with_blending(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 0.0 });
 
     let rect1 = Rect::new(10.5, 10.5, 70.5, 70.5);
-    ctx.fill_rect(&rect1, BLUE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect1, BLUE.with_alpha(0.5)));
     ctx.push_layer(
         Layer::default()
             .with_blend_mode(BlendMode::new(Mix::SoftLight, Compose::SrcOver))
@@ -1844,7 +1778,7 @@ fn filter_layer_with_blending(ctx: &mut impl Renderer) {
         Affine::IDENTITY,
     );
     let rect2 = Rect::new(30.5, 30.5, 90.5, 90.5);
-    ctx.fill_rect(&rect2, LIME.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect2, LIME.with_alpha(0.5)));
     ctx.pop_layer();
 }
 
@@ -1853,7 +1787,7 @@ fn filter_layer_with_blending_and_opacity(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 0.0 });
 
     let rect1 = Rect::new(10.5, 10.5, 70.5, 70.5);
-    ctx.fill_rect(&rect1, BLUE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect1, BLUE.with_alpha(0.5)));
     ctx.push_layer(
         Layer::default()
             .with_blend_mode(BlendMode::new(Mix::SoftLight, Compose::SrcOver))
@@ -1862,7 +1796,7 @@ fn filter_layer_with_blending_and_opacity(ctx: &mut impl Renderer) {
         Affine::IDENTITY,
     );
     let rect2 = Rect::new(30.5, 30.5, 90.5, 90.5);
-    ctx.fill_rect(&rect2, LIME.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect2, LIME.with_alpha(0.5)));
     ctx.pop_layer();
 }
 
@@ -1873,11 +1807,10 @@ fn filter_clip_with_constrained_blur(ctx: &mut impl Renderer) {
 
     ctx.push_clip_layer(&clip, Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(25.0, 25.0, 75.0, 75.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(25.0, 25.0, 75.0, 75.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1891,7 +1824,7 @@ fn filter_and_clip_combined_layer(ctx: &mut impl Renderer) {
         Layer::default().with_clip(&clip).with_filter(filter),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 75.0, 75.0), BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 75.0, 75.0), BLUE));
     ctx.pop_layer();
 }
 
@@ -1900,17 +1833,16 @@ fn filter_clip_blend_nested(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 0.0 });
     let clip = Rect::new(25.0, 25.0, 75.0, 75.0).to_path(0.1);
 
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0), GREEN, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 85.0, 85.0), GREEN));
 
     ctx.push_clip_layer(&clip, Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0), BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 85.0, 85.0), BLUE));
     ctx.push_blend_layer(BlendMode::new(Mix::Multiply, Compose::SrcOver));
-    ctx.fill_rect(
-        &Rect::new(15.0, 15.0, 85.0, 85.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(15.0, 15.0, 85.0, 85.0),
         RED.with_alpha(0.7),
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
     ctx.pop_layer();
     ctx.pop_layer();
@@ -1923,11 +1855,7 @@ fn filter_with_non_rect_clip(ctx: &mut impl Renderer) {
 
     ctx.push_clip_layer(&clip, Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(25.0, 25.0, 75.0, 75.0),
-        ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ctx.fill(FillDraw::new(Rect::new(25.0, 25.0, 75.0, 75.0), ROYAL_BLUE));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1947,7 +1875,7 @@ fn filter_drop_shadow_inside_clip(ctx: &mut impl Renderer) {
 
     ctx.push_clip_layer(&clip, Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(25.0, 25.0, 65.0, 65.0), PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(25.0, 25.0, 65.0, 65.0), PURPLE));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1959,14 +1887,14 @@ fn filter_sequential_clip_layers(ctx: &mut impl Renderer) {
     let clip1 = Rect::new(15.0, 15.0, 45.0, 45.0).to_path(0.1);
     ctx.push_clip_layer(&clip1, Affine::IDENTITY);
     ctx.push_filter_layer(filter.clone(), Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 45.0, 45.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 45.0, 45.0), RED));
     ctx.pop_layer();
     ctx.pop_layer();
 
     let clip2 = Rect::new(55.0, 55.0, 85.0, 85.0).to_path(0.1);
     ctx.push_clip_layer(&clip2, Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(55.0, 55.0, 85.0, 85.0), BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(55.0, 55.0, 85.0, 85.0), BLUE));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1978,7 +1906,7 @@ fn filter_with_out_of_bounds_clip(ctx: &mut impl Renderer) {
 
     ctx.push_clip_layer(&clip, Affine::IDENTITY);
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 85.0, 85.0), RED));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -1990,7 +1918,7 @@ fn filter_with_inner_clip_layer(ctx: &mut impl Renderer) {
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
     ctx.push_clip_layer(&clip, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), RED));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -2002,7 +1930,7 @@ fn filter_with_inner_clip_shifted(ctx: &mut impl Renderer) {
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
     ctx.push_clip_layer(&clip, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(25.0, 25.0, 75.0, 75.0), BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(25.0, 25.0, 75.0, 75.0), BLUE));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -2018,9 +1946,9 @@ fn filter_with_outer_clip_path(ctx: &mut impl Renderer) {
     let rect = clip_rect.inflate(5.0, 5.0);
     let blur = Filter::from_primitive(FilterPrimitive::gaussian_blur(5.0, EdgeMode::None));
 
-    ctx.push_clip_rect(&clip_rect, Affine::IDENTITY);
+    ctx.push_clip(clip_rect, Affine::IDENTITY);
     ctx.push_filter_layer(blur, Affine::IDENTITY);
-    ctx.fill_rect(&rect, RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, RED));
     ctx.pop_layer();
     ctx.pop_clip();
 }
@@ -2030,9 +1958,9 @@ fn filter_with_outer_scaled_clip_rect(ctx: &mut impl Renderer) {
     let clip_rect = Rect::new(10.0, 20.0, 40.0, 80.0);
     let blur = Filter::from_primitive(FilterPrimitive::gaussian_blur(5.0, EdgeMode::None));
 
-    ctx.push_clip_rect(&clip_rect, Affine::scale_non_uniform(2.0, 1.0));
+    ctx.push_clip(clip_rect, Affine::scale_non_uniform(2.0, 1.0));
     ctx.push_filter_layer(blur, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(15.0, 15.0, 85.0, 85.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 15.0, 85.0, 85.0), RED));
     ctx.pop_layer();
     ctx.pop_clip();
 }
@@ -2043,12 +1971,12 @@ fn filter_with_outer_rotated_clip_rect(ctx: &mut impl Renderer) {
     let rect = clip_rect.inflate(15.0, 15.0);
     let blur = Filter::from_primitive(FilterPrimitive::gaussian_blur(5.0, EdgeMode::None));
 
-    ctx.push_clip_rect(
-        &clip_rect,
+    ctx.push_clip(
+        clip_rect,
         Affine::rotate_about(std::f64::consts::PI / 4.0, Point::new(50.0, 50.0)),
     );
     ctx.push_filter_layer(blur, Affine::IDENTITY);
-    ctx.fill_rect(&rect, RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, RED));
     ctx.pop_layer();
     ctx.pop_clip();
 }
@@ -2060,8 +1988,8 @@ fn filter_with_inner_clip_path(ctx: &mut impl Renderer) {
     let blur = Filter::from_primitive(FilterPrimitive::gaussian_blur(5.0, EdgeMode::None));
 
     ctx.push_filter_layer(blur, Affine::IDENTITY);
-    ctx.push_clip_rect(&clip_rect, Affine::IDENTITY);
-    ctx.fill_rect(&rect, RED, Affine::IDENTITY);
+    ctx.push_clip(clip_rect, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, RED));
     ctx.pop_clip();
     ctx.pop_layer();
 }
@@ -2079,10 +2007,10 @@ fn filter_nested_with_outer_clip_path(ctx: &mut impl Renderer) {
         edge_mode: EdgeMode::None,
     });
 
-    ctx.push_clip_path(&clip_rect, Affine::IDENTITY);
+    ctx.push_clip(&clip_rect, Affine::IDENTITY);
     ctx.push_filter_layer(blur, Affine::IDENTITY);
     ctx.push_filter_layer(shadow, Affine::IDENTITY);
-    ctx.fill_path(&shape, Fill::NonZero, RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&shape, RED));
     ctx.pop_layer();
     ctx.pop_layer();
     ctx.pop_clip();
@@ -2132,9 +2060,9 @@ fn filter_with_clip_rects_outside_of_viewport(ctx: &mut impl Renderer) {
             edge_mode: EdgeMode::None,
         });
         let landing = clip_rect + Vec2::new(f64::from(dx), f64::from(dy));
-        ctx.push_clip_rect(&landing, Affine::IDENTITY);
+        ctx.push_clip(landing, Affine::IDENTITY);
         ctx.push_filter_layer(filter, Affine::IDENTITY);
-        ctx.fill_rect(&rect, BLACK, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(rect, BLACK));
         ctx.pop_layer();
         ctx.pop_clip();
     }
@@ -2243,7 +2171,7 @@ fn filter_expansion_grid(ctx: &mut impl Renderer) {
         let circle = Circle::new((0.0, 0.0), RADIUS).to_path(0.1);
 
         ctx.push_filter_layer(filter.clone(), transform);
-        ctx.fill_path(&circle, Fill::NonZero, ROYAL_BLUE, transform);
+        ctx.fill(FillDraw::new(&circle, ROYAL_BLUE).with_transform(transform));
         ctx.pop_layer();
 
         let content_bounds = transform.transform_rect_bbox(CONTENT_BOUNDS);
@@ -2259,13 +2187,8 @@ fn filter_expansion_grid(ctx: &mut impl Renderer) {
         let filter_bounds = expand(filter.filter_expansion(&transform));
 
         let stroke = Stroke::new(0.75);
-        ctx.stroke_path(&source_bounds.to_path(0.1), &stroke, RED, Affine::IDENTITY);
-        ctx.stroke_path(
-            &filter_bounds.to_path(0.1),
-            &stroke,
-            GREEN,
-            Affine::IDENTITY,
-        );
+        ctx.stroke(StrokeDraw::new(&source_bounds.to_path(0.1), &stroke, RED));
+        ctx.stroke(StrokeDraw::new(&filter_bounds.to_path(0.1), &stroke, GREEN));
     }
 
     const CASES: [ExpansionCase; 12] = [
@@ -2309,7 +2232,7 @@ fn filter_with_clip_and_inner_clip(ctx: &mut impl Renderer) {
         Affine::IDENTITY,
     );
     ctx.push_clip_layer(&clip2, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), RED));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -2332,12 +2255,10 @@ fn filter_chain_offset_drop_shadow(ctx: &mut impl Renderer) {
     ]);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &circular_star(Point::new(40.0, 56.0), 5, 12.0, 28.0),
-        Fill::NonZero,
         TOMATO,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -2380,7 +2301,7 @@ fn filter_chain_offset_shadow_only_offset(ctx: &mut impl Renderer) {
     ]);
 
     ctx.push_filter_layer(filter, Affine::IDENTITY);
-    ctx.fill_rect(&Rect::new(24.0, 24.0, 60.0, 60.0), LIME, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(24.0, 24.0, 60.0, 60.0), LIME));
     ctx.pop_layer();
 }
 
@@ -2396,13 +2317,13 @@ fn filter_chain_transformed(ctx: &mut impl Renderer) {
         * Affine::rotate(std::f64::consts::PI / 6.0)
         * Affine::scale_non_uniform(1.5, 1.0);
     ctx.push_filter_layer(filter, transform);
-    ctx.fill_rect(&Rect::new(-16.0, -12.0, 16.0, 12.0), TOMATO, transform);
+    ctx.fill(FillDraw::new(Rect::new(-16.0, -12.0, 16.0, 12.0), TOMATO).with_transform(transform));
     ctx.pop_layer();
 }
 
 #[vello_test(skip_multithreaded, gpu_tolerance = 1)]
 fn filter_in_clip_rect_drop_shadow_of_outside_source(ctx: &mut impl Renderer) {
-    ctx.push_clip_rect(&Rect::new(40.0, 40.0, 80.0, 80.0), Affine::IDENTITY);
+    ctx.push_clip(Rect::new(40.0, 40.0, 80.0, 80.0), Affine::IDENTITY);
     ctx.push_filter_layer(
         Filter::from_primitive(FilterPrimitive::DropShadow {
             dx: 40.0,
@@ -2413,14 +2334,14 @@ fn filter_in_clip_rect_drop_shadow_of_outside_source(ctx: &mut impl Renderer) {
         }),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(&Rect::new(5.0, 5.0, 25.0, 25.0), TOMATO, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(5.0, 5.0, 25.0, 25.0), TOMATO));
     ctx.pop_layer();
     ctx.pop_clip();
 }
 
 #[vello_test(skip_multithreaded, gpu_tolerance = 2)]
 fn filter_layer_with_clip_path_in_clip_rect(ctx: &mut impl Renderer) {
-    ctx.push_clip_rect(&Rect::new(0.0, 0.0, 60.0, 100.0), Affine::IDENTITY);
+    ctx.push_clip(Rect::new(0.0, 0.0, 60.0, 100.0), Affine::IDENTITY);
     ctx.push_layer(
         Layer::default()
             .with_clip(&Circle::new((50.0, 50.0), 35.0).to_path(0.1))
@@ -2430,11 +2351,10 @@ fn filter_layer_with_clip_path_in_clip_rect(ctx: &mut impl Renderer) {
             ))),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(
-        &Rect::new(15.0, 15.0, 85.0, 85.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(15.0, 15.0, 85.0, 85.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
     ctx.pop_clip();
 }
@@ -2449,14 +2369,14 @@ fn filter_layer_in_clip_outside_blend_layer_clip_path(ctx: &mut impl Renderer) {
         path.close_path();
         path
     };
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0), YELLOW, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), YELLOW));
     ctx.push_layer(
         Layer::default()
             .with_clip(&triangle((112.0, 63.0), (22.0, 0.0), (65.0, 14.0)))
             .with_blend_mode(BlendMode::new(Mix::Multiply, Compose::SrcOver)),
         Affine::IDENTITY,
     );
-    ctx.push_clip_path(
+    ctx.push_clip(
         &Circle::new((-8.35, 41.42), 22.88).to_path(0.1),
         Affine::IDENTITY,
     );
@@ -2464,12 +2384,10 @@ fn filter_layer_in_clip_outside_blend_layer_clip_path(ctx: &mut impl Renderer) {
         Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None)),
         Affine::IDENTITY,
     );
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &triangle((78.75, 19.23), (6.72, 80.3), (86.57, 51.61)),
-        Fill::NonZero,
         BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
     ctx.pop_clip();
     ctx.pop_layer();
@@ -2477,39 +2395,34 @@ fn filter_layer_in_clip_outside_blend_layer_clip_path(ctx: &mut impl Renderer) {
 
 #[vello_test(skip_multithreaded)]
 fn filter_in_fractional_clip_rect(ctx: &mut impl Renderer) {
-    ctx.push_clip_rect(&Rect::new(10.5, 10.5, 50.5, 50.5), Affine::IDENTITY);
+    ctx.push_clip(Rect::new(10.5, 10.5, 50.5, 50.5), Affine::IDENTITY);
     ctx.push_filter_layer(
         Filter::from_primitive(FilterPrimitive::Offset { dx: 8.0, dy: 8.0 }),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(
-        &Rect::new(0.0, 0.0, 100.0, 100.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(0.0, 0.0, 100.0, 100.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
     ctx.pop_clip();
 }
 
 #[vello_test(skip_multithreaded)]
 fn filter_in_clip_rect_partly_outside_viewport(ctx: &mut impl Renderer) {
-    ctx.push_clip_rect(&Rect::new(-50.0, 20.0, 50.0, 80.0), Affine::IDENTITY);
+    ctx.push_clip(Rect::new(-50.0, 20.0, 50.0, 80.0), Affine::IDENTITY);
     ctx.push_filter_layer(
         Filter::from_primitive(FilterPrimitive::Offset { dx: 32.0, dy: 0.0 }),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(
-        &Rect::new(-40.0, 30.0, 10.0, 70.0),
-        TOMATO,
-        Affine::IDENTITY,
-    );
+    ctx.fill(FillDraw::new(Rect::new(-40.0, 30.0, 10.0, 70.0), TOMATO));
     ctx.pop_layer();
     ctx.pop_clip();
 }
 
 #[vello_test(skip_multithreaded, gpu_tolerance = 2)]
 fn filter_transformed_in_clip_path(ctx: &mut impl Renderer) {
-    ctx.push_clip_path(
+    ctx.push_clip(
         &Circle::new((50.0, 50.0), 35.0).to_path(0.1),
         Affine::IDENTITY,
     );
@@ -2518,10 +2431,8 @@ fn filter_transformed_in_clip_path(ctx: &mut impl Renderer) {
         Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None)),
         transform,
     );
-    ctx.fill_rect(
-        &Rect::new(10.0, 10.0, 50.0, 50.0),
-        REBECCA_PURPLE,
-        transform,
+    ctx.fill(
+        FillDraw::new(Rect::new(10.0, 10.0, 50.0, 50.0), REBECCA_PURPLE).with_transform(transform),
     );
     ctx.pop_layer();
     ctx.pop_clip();

@@ -26,16 +26,16 @@ pub mod text;
 
 use glifo::GlyphRunBackend;
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
-use vello_common::clip::Clip;
+pub use vello_common::draw::{Clip, FillDraw, Layer, StrokeDraw};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
 pub use vello_common::kurbo::{BezPath, Rect, Shape, Stroke};
 use vello_common::paint::ImageSource;
-pub use vello_common::paint::Paint;
+pub use vello_common::paint::{Paint, PaintRef};
 pub use vello_common::peniko::{BlendMode, Fill, FontData, ImageQuality};
 #[cfg(feature = "cpu")]
 use vello_cpu::{RenderContext, Resources as CpuResources};
-pub use vello_gpu::{Layer, TextureId};
+pub use vello_gpu::TextureId;
 use vello_gpu::{Resources as GpuResources, Scene};
 
 /// Renderer capability flags controlling which scenes are listed by [`get_example_scenes`].
@@ -61,18 +61,10 @@ pub trait RenderingContext: Sized {
     fn width(&self) -> u16;
     /// Height of the render target in pixels.
     fn height(&self) -> u16;
-    /// Fill a path.
-    fn fill_path(&mut self, path: &BezPath, fill: Fill, paint: impl Into<Paint>, transform: Affine);
-    /// Stroke a path.
-    fn stroke_path(
-        &mut self,
-        path: &BezPath,
-        stroke: &Stroke,
-        paint: impl Into<Paint>,
-        transform: Affine,
-    );
-    /// Fill a rectangle.
-    fn fill_rect(&mut self, rect: &Rect, paint: impl Into<Paint>, transform: Affine);
+    /// Fill a shape.
+    fn fill(&mut self, draw: FillDraw<'_>);
+    /// Stroke a shape.
+    fn stroke(&mut self, draw: StrokeDraw<'_>);
     /// Fill a blurred rounded rectangle.
     fn fill_blurred_rounded_rect(
         &mut self,
@@ -85,7 +77,7 @@ pub trait RenderingContext: Sized {
         &'a mut self,
         resources: &'a mut Self::Resources,
         font: &FontData,
-        paint: impl Into<Paint>,
+        paint: impl Into<PaintRef<'a>>,
         transform: Affine,
     ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>>;
     /// Push a layer.
@@ -98,10 +90,8 @@ pub trait RenderingContext: Sized {
     fn push_filter_layer(&mut self, filter: Filter, transform: Affine) {
         self.push_layer(Layer::default().with_filter(filter), transform);
     }
-    /// Push a clip path.
-    fn push_clip_path<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine);
-    /// Push a rectangular clip path.
-    fn push_clip_rect(&mut self, rect: &Rect, transform: Affine);
+    /// Push a clip shape.
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine);
     /// Pop the current layer.
     fn pop_layer(&mut self);
     /// Pop the most recently pushed clip path or clip rectangle.
@@ -121,28 +111,12 @@ impl RenderingContext for RenderContext {
         self.height()
     }
 
-    fn fill_path(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        paint: impl Into<Paint>,
-        transform: Affine,
-    ) {
-        self.fill_path(path, fill, paint, transform, None);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        Self::fill(self, draw);
     }
 
-    fn stroke_path(
-        &mut self,
-        path: &BezPath,
-        stroke: &Stroke,
-        paint: impl Into<Paint>,
-        transform: Affine,
-    ) {
-        self.stroke_path(path, stroke, paint, transform, None);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect, paint: impl Into<Paint>, transform: Affine) {
-        self.fill_rect(rect, paint, transform, None);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        Self::stroke(self, draw);
     }
 
     fn fill_blurred_rounded_rect(
@@ -158,20 +132,13 @@ impl RenderingContext for RenderContext {
         &'a mut self,
         resources: &'a mut Self::Resources,
         font: &FontData,
-        paint: impl Into<Paint>,
+        paint: impl Into<PaintRef<'a>>,
         transform: Affine,
     ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
         self.glyph_run(resources, font, paint, transform, None)
     }
 
     fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
-        let layer = vello_cpu::Layer {
-            clip: layer.clip,
-            blend_mode: layer.blend_mode,
-            opacity: layer.opacity,
-            mask: None,
-            filter: layer.filter,
-        };
         self.push_layer(layer, transform);
     }
 
@@ -179,12 +146,8 @@ impl RenderingContext for RenderContext {
         self.pop_layer();
     }
 
-    fn push_clip_path<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
-        Self::push_clip_path(self, clip, transform);
-    }
-
-    fn push_clip_rect(&mut self, rect: &Rect, transform: Affine) {
-        Self::push_clip_rect(self, rect, transform);
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        Self::push_clip(self, clip, transform);
     }
 
     fn pop_clip(&mut self) {
@@ -204,28 +167,12 @@ impl RenderingContext for Scene {
         self.height()
     }
 
-    fn fill_path(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        paint: impl Into<Paint>,
-        transform: Affine,
-    ) {
-        self.fill_path(path, fill, paint, transform);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        Self::fill(self, draw);
     }
 
-    fn stroke_path(
-        &mut self,
-        path: &BezPath,
-        stroke: &Stroke,
-        paint: impl Into<Paint>,
-        transform: Affine,
-    ) {
-        self.stroke_path(path, stroke, paint, transform);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect, paint: impl Into<Paint>, transform: Affine) {
-        self.fill_rect(rect, paint, transform);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        Self::stroke(self, draw);
     }
 
     fn fill_blurred_rounded_rect(
@@ -241,7 +188,7 @@ impl RenderingContext for Scene {
         &'a mut self,
         resources: &'a mut Self::Resources,
         font: &FontData,
-        paint: impl Into<Paint>,
+        paint: impl Into<PaintRef<'a>>,
         transform: Affine,
     ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
         self.glyph_run(resources, font, paint, transform)
@@ -255,12 +202,8 @@ impl RenderingContext for Scene {
         self.pop_layer();
     }
 
-    fn push_clip_path<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
-        Self::push_clip_path(self, clip, transform);
-    }
-
-    fn push_clip_rect(&mut self, rect: &Rect, transform: Affine) {
-        Self::push_clip_rect(self, rect, transform);
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        Self::push_clip(self, clip, transform);
     }
 
     fn pop_clip(&mut self) {

@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 
 use vello_common::ResetOptions;
 use vello_common::color::{AlphaColor, Srgb};
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::multi_atlas::AtlasConfig;
 use vello_common::pixmap::Pixmap;
@@ -185,7 +186,8 @@ struct CpuSink<'a> {
 
 impl TextSink for CpuSink<'_> {
     fn fill_rect(&mut self, rect: &Rect, color: AlphaColor<Srgb>, transform: Affine) {
-        self.ctx.fill_rect(rect, color, transform, None);
+        self.ctx
+            .fill(FillDraw::new(rect, color).with_transform(transform));
     }
 
     fn fill_glyphs(
@@ -354,7 +356,8 @@ struct GpuSink<'a> {
 
 impl TextSink for GpuSink<'_> {
     fn fill_rect(&mut self, rect: &Rect, color: AlphaColor<Srgb>, transform: Affine) {
-        self.scene.fill_rect(rect, color, transform);
+        self.scene
+            .fill(FillDraw::new(rect, color).with_transform(transform));
     }
 
     fn fill_glyphs(

@@ -11,8 +11,8 @@ use crate::scene::{
     ClipCommand, Command, DrawCommand, DrawStyle, FuzzScene, FuzzShape, HEIGHT, LayerKind, Nested,
     NestingStack, WIDTH,
 };
-use vello_common::clip::Clip;
-use vello_common::kurbo::{Affine, Rect};
+use vello_common::draw::{Clip, FillDraw, StrokeDraw};
+use vello_common::kurbo::Rect;
 use vello_common::paint::Paint;
 use vello_tests::renderer::Renderer;
 
@@ -20,11 +20,10 @@ use vello_tests::renderer::Renderer;
 ///
 /// `images` must have been registered on `renderer`, which starts from a reset state.
 pub(crate) fn replay_scene(scene: &FuzzScene, renderer: &mut impl Renderer, images: &ImageTable) {
-    renderer.fill_rect(
-        &Rect::new(0.0, 0.0, f64::from(WIDTH), f64::from(HEIGHT)),
+    renderer.fill(FillDraw::new(
+        Rect::new(0.0, 0.0, f64::from(WIDTH), f64::from(HEIGHT)),
         scene.background.to_color(),
-        Affine::IDENTITY,
-    );
+    ));
 
     let mut nesting = NestingStack::default();
     for command in &scene.commands {
@@ -38,7 +37,7 @@ pub(crate) fn replay_scene(scene: &FuzzScene, renderer: &mut impl Renderer, imag
                     let path = clip.shape.to_path();
                     let fill = clip.fill_rule.to_fill();
                     let transform = clip.transform.to_affine();
-                    renderer.push_clip_layer(Clip { path: &path, fill }, transform);
+                    renderer.push_clip_layer(Clip::new(&path).with_fill_rule(fill), transform);
                 }
                 LayerKind::Opacity(opacity) => {
                     renderer.push_opacity_layer(LayerKind::opacity(*opacity));
@@ -61,14 +60,11 @@ pub(crate) fn replay_scene(scene: &FuzzScene, renderer: &mut impl Renderer, imag
 fn replay_clip(clip: &ClipCommand, renderer: &mut impl Renderer) {
     let transform = clip.transform.to_affine();
     match &clip.shape {
-        FuzzShape::Rect(rect) => renderer.push_clip_rect(&rect.to_rect(), transform),
+        FuzzShape::Rect(rect) => renderer.push_clip(rect.to_rect(), transform),
         FuzzShape::Path(path) => {
             let path = path.to_path();
-            let clip = Clip {
-                path: &path,
-                fill: clip.fill_rule.to_fill(),
-            };
-            renderer.push_clip_path(clip, transform);
+            let clip = Clip::new(&path).with_fill_rule(clip.fill_rule.to_fill());
+            renderer.push_clip(clip, transform);
         }
     }
 }
@@ -81,19 +77,29 @@ fn replay_draw(draw: &DrawCommand, renderer: &mut impl Renderer, images: &ImageT
     }
     match &draw.style {
         DrawStyle::Fill(fill_rule) => match &draw.shape {
-            FuzzShape::Rect(rect) => renderer.fill_rect(&rect.to_rect(), paint, transform),
+            FuzzShape::Rect(rect) => {
+                renderer.fill(FillDraw::new(rect.to_rect(), &paint).with_transform(transform))
+            }
             FuzzShape::Path(path) => {
-                renderer.fill_path(&path.to_path(), fill_rule.to_fill(), paint, transform);
+                renderer.fill(
+                    FillDraw::new(&path.to_path(), &paint)
+                        .with_fill_rule(fill_rule.to_fill())
+                        .with_transform(transform),
+                );
             }
         },
         DrawStyle::Stroke(stroke) => {
             let stroke = stroke.to_stroke();
             match &draw.shape {
                 FuzzShape::Rect(rect) => {
-                    renderer.stroke_rect(&rect.to_rect(), &stroke, paint, transform);
+                    renderer.stroke(
+                        StrokeDraw::new(rect.to_rect(), &stroke, &paint).with_transform(transform),
+                    );
                 }
                 FuzzShape::Path(path) => {
-                    renderer.stroke_path(&path.to_path(), &stroke, paint, transform);
+                    renderer.stroke(
+                        StrokeDraw::new(&path.to_path(), &stroke, &paint).with_transform(transform),
+                    );
                 }
             }
         }

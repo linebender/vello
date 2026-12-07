@@ -4,11 +4,11 @@
 //! Scene with many elements each wrapped in a random filter effect.
 //! Press +/= to add 10 elements, - to remove 10.
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext, StrokeDraw};
 use vello_common::color::palette::css;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, BezPath, Circle, Rect, RoundedRect, Shape, Stroke};
-use vello_common::peniko::{Color, Fill};
+use vello_common::peniko::Color;
 
 const BATCH_SIZE: usize = 10;
 
@@ -180,24 +180,29 @@ impl ExampleScene for FilterElementsScene {
             // Draw the shape.
             match el.shape {
                 ShapeKind::FilledRect => {
-                    ctx.fill_rect(&Rect::new(0.0, 0.0, s, s), color, transform);
+                    ctx.fill(
+                        FillDraw::new(Rect::new(0.0, 0.0, s, s), color).with_transform(transform),
+                    );
                 }
                 ShapeKind::RoundedRect => {
                     let r = s * 0.2;
                     let path = RoundedRect::new(0.0, 0.0, s, s, r).to_path(0.1);
-                    ctx.fill_path(&path, Fill::NonZero, color, transform);
+                    ctx.fill(FillDraw::new(&path, color).with_transform(transform));
                 }
                 ShapeKind::Star => {
                     let path = star_path(s / 2.0, s / 2.0, s * 0.45, s * 0.2, 5);
-                    ctx.fill_path(&path, Fill::NonZero, color, transform);
+                    ctx.fill(FillDraw::new(&path, color).with_transform(transform));
                 }
                 ShapeKind::StrokedCircle => {
                     let circle = Circle::new((s / 2.0, s / 2.0), s * 0.4).to_path(0.1);
-                    ctx.stroke_path(&circle, &Stroke::new(s * 0.08), color, transform);
+                    ctx.stroke(
+                        StrokeDraw::new(&circle, &Stroke::new(s * 0.08), color)
+                            .with_transform(transform),
+                    );
                 }
                 ShapeKind::FilledCircle => {
                     let circle = Circle::new((s / 2.0, s / 2.0), s * 0.4).to_path(0.1);
-                    ctx.fill_path(&circle, Fill::NonZero, color, transform);
+                    ctx.fill(FillDraw::new(&circle, color).with_transform(transform));
                 }
             }
 

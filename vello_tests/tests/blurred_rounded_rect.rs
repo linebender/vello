@@ -4,6 +4,7 @@
 use crate::renderer::Renderer;
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::palette::css::{PALE_GOLDENROD, REBECCA_PURPLE};
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Vec2};
 use vello_common::peniko::{BlendMode, Fill};
 use vello_dev_macros::vello_test;
@@ -212,7 +213,7 @@ fn inset_box_shadow(
     let shadow_rect = border_box.inflate(-spread, -spread) + offset;
     let shadow_radius = (radius - spread as f32).max(0.0);
 
-    ctx.fill_path(&path, Fill::NonZero, PALE_GOLDENROD, affine);
+    ctx.fill(FillDraw::new(&path, PALE_GOLDENROD).with_transform(affine));
 
     ctx.fill_blurred_rounded_rect_in(
         &path,

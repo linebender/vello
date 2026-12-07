@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::renderer::Renderer;
+use vello_common::draw::StrokeDraw;
 use vello_common::kurbo::{Affine, BezPath, Cap, CubicBez, Join, Rect, Shape, Stroke};
 use vello_cpu::color::AlphaColor;
 use vello_dev_macros::vello_test;
@@ -156,7 +157,7 @@ fn tricky_strokes(ctx: &mut impl Renderer) {
             end_cap: Cap::Butt,
             ..Default::default()
         };
-        ctx.stroke_path(&path, &stroke, colors[color_idx], t);
+        ctx.stroke(StrokeDraw::new(&path, &stroke, colors[color_idx]).with_transform(t));
 
         color_idx = (color_idx + 1) % colors.len();
     }
@@ -187,7 +188,7 @@ fn tricky_strokes(ctx: &mut impl Renderer) {
             end_cap: Cap::Butt,
             ..Default::default()
         };
-        ctx.stroke_path(&path, &stroke, colors[color_idx], t);
+        ctx.stroke(StrokeDraw::new(&path, &stroke, colors[color_idx]).with_transform(t));
 
         color_idx = (color_idx + 1) % colors.len();
         idx += 1;

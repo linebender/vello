@@ -20,7 +20,9 @@ use usvg::{Node, Paint, PaintOrder};
 use vello_cpu::color::AlphaColor;
 use vello_cpu::kurbo::{Affine, BezPath, Stroke};
 use vello_cpu::peniko::{Fill, ImageAlphaType};
-use vello_cpu::{Clip, Layer, Level, Pixmap, RenderContext, RenderSettings, Resources};
+use vello_cpu::{
+    Clip, FillDraw, Layer, Level, Pixmap, RenderContext, RenderSettings, Resources, StrokeDraw,
+};
 
 fn main() {
     let args = Args::parse();
@@ -36,7 +38,6 @@ fn main() {
     let settings = RenderSettings {
         level: Level::new(),
         num_threads: args.num_threads as u16,
-        aliasing_threshold: None,
     };
     let mut ctx = RenderContext::new_with(width, height, settings);
     let mut resources = Resources::new();
@@ -212,12 +213,10 @@ fn render_path(ctx: &mut RenderContext, sctx: &mut SVGContext, path: &usvg::Path
                 _ => return,
             };
 
-            rctx.fill_path(
-                &convert_path_data(p),
-                convert_fill_rule(fill.rule()),
-                color,
-                transform,
-                None,
+            rctx.fill(
+                FillDraw::new(&convert_path_data(p), color)
+                    .with_fill_rule(convert_fill_rule(fill.rule()))
+                    .with_transform(transform),
             );
         }
     };
@@ -233,7 +232,9 @@ fn render_path(ctx: &mut RenderContext, sctx: &mut SVGContext, path: &usvg::Path
 
             let stroke = Stroke::new(stroke.width().get() as f64);
 
-            rctx.stroke_path(&convert_path_data(p), &stroke, color, transform, None);
+            rctx.stroke(
+                StrokeDraw::new(&convert_path_data(p), &stroke, color).with_transform(transform),
+            );
         }
     };
 

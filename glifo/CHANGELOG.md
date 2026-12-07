@@ -20,7 +20,8 @@ This release has an [MSRV][] of 1.89.
 
 - Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing.
 - Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. ([#2121][] by [@LaurenzV][])
-- Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. Their methods take the paint and transform as arguments, `GlyphRunBuilder::new` takes the `Paint` of the run, `AtlasPaint` has been removed, and `AtlasCommand` records the paint and transform of each command. ([#2121][] by [@LaurenzV][])
+- Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. `DrawSink::fill` takes a `FillDraw` and replaces `set_transform`, `set_paint`, `set_paint_transform`, `fill_path` and `fill_rect`. `push_clip_layer` and `push_clip` take a `Clip` and a transform, `push_clip` replaces `push_clip_path` and `push_clip_rect`, and `pop_clip_path` has been renamed to `pop_clip`. `GlyphRenderer::stroke` takes a `StrokeDraw` and replaces `stroke_path`, and the state methods of `GlyphRenderer` have been removed. ([#2121][] by [@LaurenzV][])
+- Breaking change: `GlyphRunBuilder::new` takes the paint of the run as a `PaintRef` instead of its paint transform. `AtlasPaint` has been removed, `AtlasCommand` records the paint, fill rule and transform of each command, and `AtlasCommand::PopClipPath` has been renamed to `PopClip`. ([#2121][] by [@LaurenzV][])
 
 ### Fixed
 

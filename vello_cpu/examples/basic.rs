@@ -7,7 +7,7 @@
 
 use vello_cpu::color::palette::css::YELLOW;
 use vello_cpu::kurbo::{Affine, Stroke};
-use vello_cpu::peniko::Fill;
+use vello_cpu::{FillDraw, StrokeDraw};
 use vello_cpu::{
     Level, Pixmap, RasterizerSettings, RenderContext, RenderMode, RenderSettings, Resources,
     color::palette::css::{BLUE, GREEN, RED},
@@ -53,7 +53,6 @@ fn main() {
         // using 4+ threads might result in diminishing results, depending on
         // the workload.
         num_threads: 0,
-        aliasing_threshold: None,
     };
     let rasterizer_settings = RasterizerSettings {
         // Define whether the renderer should prioritize speed or quality
@@ -92,34 +91,27 @@ fn main() {
     // specific render context.
     let mut resources = Resources::new();
 
-    // Each drawing command takes the shape, the paint, the transform and an optional mask.
+    // Each draw takes a shape and a paint, plus an optional transform, fill rule and mask.
     // Apart from colors, you can also paint your shapes using gradients or images (see the
     // `paints` example).
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &Rect::new(25.0, 25.0, 75.0, 75.0).to_path(0.1),
-        Fill::NonZero,
         BLUE,
-        Affine::IDENTITY,
-        None,
-    );
+    ));
 
     // We can then draw a different rectangle in red with 50% opacity that overlaps the
-    // previous one. You can also use the `fill_rect` convenience method for that.
-    ctx.fill_rect(
-        &Rect::new(50.0, 50.0, 85.0, 85.0),
+    // previous one. You can also pass a `Rect` directly instead of a path for that.
+    ctx.fill(FillDraw::new(
+        Rect::new(50.0, 50.0, 85.0, 85.0),
         RED.with_alpha(0.5),
-        Affine::IDENTITY,
-        None,
-    );
+    ));
 
     // Stroking is also supported.
-    ctx.stroke_path(
+    ctx.stroke(StrokeDraw::new(
         &Circle::new((50.0, 50.0), 30.0).to_path(0.1),
         &Stroke::new(1.0),
         GREEN,
-        Affine::IDENTITY,
-        None,
-    );
+    ));
 
     // Let's say that we have drawn everything we wanted to now. Next, it is
     // recommended that you call the `flush` method. In theory, this call
@@ -158,11 +150,8 @@ fn main() {
     // Vello CPU supports arbitrary affine transformations. The rectangle will
     // actually have the dimensions 60x60 since we apply an affine transform that
     // scales it by 3x.
-    ctx.fill_rect(
-        &Rect::new(0.0, 0.0, 20.0, 20.0),
-        YELLOW,
-        Affine::scale(3.0),
-        None,
+    ctx.fill(
+        FillDraw::new(Rect::new(0.0, 0.0, 20.0, 20.0), YELLOW).with_transform(Affine::scale(3.0)),
     );
     ctx.flush();
 

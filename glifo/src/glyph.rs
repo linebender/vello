@@ -41,7 +41,8 @@ use skrifa::raw::TableProvider;
 use skrifa::{FontRef, OutlineGlyphCollection};
 use skrifa::{GlyphId, MetadataProvider};
 use smallvec::SmallVec;
-use vello_common::paint::{Brush, Paint};
+use vello_common::draw::FillDraw;
+use vello_common::paint::{BrushRef, PaintRef};
 
 /// Positioned glyph.
 #[derive(Copy, Clone, Default, Debug, PartialEq)]
@@ -544,7 +545,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         } else {
             Style::Fill
         };
-        let paint = &self.prepared_run.paint;
+        let paint = self.prepared_run.paint;
         let font_ref = self.prepared_run.font.as_skrifa();
 
         let outlines = font_ref.outline_glyphs();
@@ -584,7 +585,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             && style == Style::Fill
             // We use image tinting to color cached glyphs, which is not 
             // supported for complex paints.
-            && matches!(paint.brush, Brush::Solid(_));
+            && matches!(paint.brush, BrushRef::Solid(_));
 
         let context_color = crate::renderer::context_color(paint);
         let context_color_packed = pack_color(context_color);
@@ -956,12 +957,11 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         buffer: f32,
         renderer: &mut impl crate::DrawSink,
     ) {
-        // TODO: Avoid clone?
-        let paint = self.prepared_run.paint.clone();
+        let paint = self.prepared_run.paint;
         let transform = self.prepared_run.transform;
         self.decoration_spans(x_range, baseline_y, offset, size, buffer)
             .for_each(|rect| {
-                renderer.fill_rect(&rect, &paint, transform);
+                renderer.fill(FillDraw::new(rect, paint).with_transform(transform));
             });
     }
 
@@ -1127,7 +1127,7 @@ pub struct GlyphRunBuilder<'a, B> {
 
 impl<'a, B> GlyphRunBuilder<'a, B> {
     /// Creates a new builder for drawing glyphs with a pre-bound backend.
-    pub fn new(font: FontData, transform: Affine, paint: Paint, backend: B) -> Self {
+    pub fn new(font: FontData, transform: Affine, paint: PaintRef<'a>, backend: B) -> Self {
         Self {
             // Note: This needs to be kept in sync with the default in vello_common!
             run: GlyphRun {
@@ -1771,7 +1771,7 @@ pub struct GlyphRun<'a> {
     /// Global transform.
     transform: Affine,
     /// The paint of the glyphs, relative to `transform`.
-    paint: Paint,
+    paint: PaintRef<'a>,
     /// Per-glyph transform. Use [`Affine::skew`] with horizontal-skew only to simulate italic
     /// text.
     glyph_transform: Option<Affine>,
@@ -1821,7 +1821,7 @@ struct PreparedGlyphRun<'a> {
     /// The transform of the run.
     transform: Affine,
     /// The paint of the run.
-    paint: Paint,
+    paint: PaintRef<'a>,
     normalized_coords: &'a [skrifa::instance::NormalizedCoord],
     hinting_instance: Option<&'a HintingInstance>,
     bitmap_provider: Option<BitmapProviderRef<'a>>,
@@ -2525,7 +2525,8 @@ mod tests {
     use crate::peniko::Blob;
     use alloc::sync::Arc;
     use core::cell::{Cell, RefCell};
-    use vello_common::paint::{Brush, ImageId, ImageSource};
+    use vello_common::draw::{Clip, Shape, StrokeDraw};
+    use vello_common::paint::{BrushRef, ImageId, ImageSource};
 
     const _NORMALISED_COORD_SIZE_MATCHES: () =
         assert!(size_of::<skrifa::instance::NormalizedCoord>() == size_of::<NormalizedCoord>());
@@ -2575,18 +2576,19 @@ mod tests {
     }
 
     impl DrawSink for TestRenderer {
-        fn fill_path(&mut self, _path: &BezPath, _paint: &Paint, _transform: Affine) {}
-
-        fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
-            self.filled_rects.push((transform, *rect));
-            if let Brush::Image(image) = &paint.brush
+        fn fill(&mut self, draw: FillDraw<'_>) {
+            let Shape::Rect(rect) = draw.shape else {
+                return;
+            };
+            self.filled_rects.push((draw.transform, rect));
+            if let BrushRef::Image(image) = draw.paint.brush
                 && let ImageSource::Pixmap(pixmap) = &image.image.image
             {
                 self.painted_pixmaps.push(pixmap.clone());
             }
         }
 
-        fn push_clip_layer(&mut self, _clip: &BezPath, _transform: Affine) {}
+        fn push_clip_layer(&mut self, _clip: Clip<'_>, _transform: Affine) {}
 
         fn push_blend_layer(&mut self, _blend_mode: BlendMode) {}
 
@@ -2602,14 +2604,7 @@ mod tests {
     }
 
     impl GlyphRenderer for TestRenderer {
-        fn stroke_path(
-            &mut self,
-            _path: &BezPath,
-            _stroke: &kurbo::Stroke,
-            _paint: &Paint,
-            _transform: Affine,
-        ) {
-        }
+        fn stroke(&mut self, _draw: StrokeDraw<'_>) {}
 
         fn atlas_image_source(&self, atlas_slot: &AtlasSlot) -> ImageSource {
             ImageSource::Atlas(ImageId::new(atlas_slot.page_index))
@@ -2676,7 +2671,7 @@ mod tests {
             font_size: 20.0,
             font_embolden: FontEmbolden::default(),
             transform,
-            paint: Paint::default(),
+            paint: PaintRef::default(),
             glyph_transform: None,
             normalized_coords: &[],
             hint: false,
@@ -3152,7 +3147,7 @@ mod tests {
             font_size: 20.0,
             font_embolden: FontEmbolden::default(),
             transform: Affine::IDENTITY,
-            paint: Paint::default(),
+            paint: PaintRef::default(),
             glyph_transform: None,
             normalized_coords: &[],
             hint: false,

@@ -6,11 +6,10 @@
 //! This reproduces element `#0` of [`crate::filter_elements::FilterElementsScene`]
 //! (seeded with `0xCAFE_BABE`): a `DEEP_SKY_BLUE` circle with a heavy Gaussian blur.
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext};
 use vello_common::color::palette::css;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Circle, Shape};
-use vello_common::peniko::Fill;
 
 /// Blur standard deviation matching element `#0` of `FilterElementsScene`.
 const STD_DEVIATION: f32 = 190.;
@@ -52,7 +51,7 @@ impl ExampleScene for FilterBlurCircleScene {
         ctx.push_filter_layer(filter, root_transform);
 
         let circle = Circle::new((cx, cy), radius).to_path(0.1);
-        ctx.fill_path(&circle, Fill::NonZero, css::DEEP_SKY_BLUE, root_transform);
+        ctx.fill(FillDraw::new(&circle, css::DEEP_SKY_BLUE).with_transform(root_transform));
 
         ctx.pop_layer();
     }

@@ -23,10 +23,10 @@ See https://linebender.org/blog/doc-include/ for related discussion. -->
 
 [`RenderContext`]:
   https://docs.rs/vello_cpu/latest/vello_cpu/struct.RenderContext.html
-[RenderContext::fill_path]:
-  https://docs.rs/vello_cpu/latest/vello_cpu/struct.RenderContext.html#method.fill_path
-[RenderContext::stroke_path]:
-  https://docs.rs/vello_cpu/latest/vello_cpu/struct.RenderContext.html#method.stroke_path
+[RenderContext::fill]:
+  https://docs.rs/vello_cpu/latest/vello_cpu/struct.RenderContext.html#method.fill
+[RenderContext::stroke]:
+  https://docs.rs/vello_cpu/latest/vello_cpu/struct.RenderContext.html#method.stroke
 [RenderContext::glyph_run]:
   https://docs.rs/vello_cpu/latest/vello_cpu/struct.RenderContext.html#method.glyph_run
 [RenderMode::OptimizeSpeed]:
@@ -57,19 +57,19 @@ To use Vello CPU, you need to:
 - Create a [`RenderContext`][], a 2D drawing context for a fixed-size scene
   area.
 - Draw each object in your scene using methods like
-  [`fill_path`][RenderContext::fill_path],
-  [`stroke_path`][RenderContext::stroke_path], or
+  [`fill`][RenderContext::fill],
+  [`stroke`][RenderContext::stroke], or
   [`glyph_run`][RenderContext::glyph_run].
 - Render it to an image using [`RenderContext::render`][].
 
 ```rust
-use vello_cpu::{RenderContext, Resources, Pixmap};
-use vello_cpu::{color::{palette::css, PremulRgba8}, kurbo::{Affine, Rect}};
+use vello_cpu::{FillDraw, RenderContext, Resources, Pixmap};
+use vello_cpu::{color::{palette::css, PremulRgba8}, kurbo::Rect};
 let width = 10;
 let height = 5;
 let mut context = RenderContext::new(width, height);
 let mut resources = Resources::new();
-context.fill_rect(&Rect::from_points((3., 1.), (7., 4.)), css::MAGENTA, Affine::IDENTITY, None);
+context.fill(FillDraw::new(Rect::from_points((3., 1.), (7., 4.)), css::MAGENTA));
 
 let mut target = Pixmap::new(width, height);
 // While calling `flush` is only strictly necessary if you are rendering using

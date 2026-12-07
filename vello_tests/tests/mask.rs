@@ -5,7 +5,8 @@ use crate::renderer::Renderer;
 use smallvec::smallvec;
 use vello_common::color::DynamicColor;
 use vello_common::color::palette::css::{BLACK, LIME, RED, YELLOW};
-use vello_common::kurbo::{Affine, Point, Rect};
+use vello_common::draw::FillDraw;
+use vello_common::kurbo::{Point, Rect};
 use vello_common::mask::Mask;
 use vello_common::peniko::{ColorStop, ColorStops, Gradient};
 use vello_cpu::peniko::LinearGradientPosition;
@@ -19,7 +20,6 @@ pub(crate) fn example_mask(alpha_mask: bool) -> Mask {
     let settings = RenderSettings {
         level: Level::baseline(),
         num_threads: 0,
-        aliasing_threshold: None,
     };
     let mut mask_ctx = RenderContext::new_with(100, 100, settings);
     let mut resources = vello_cpu::Resources::new();
@@ -47,12 +47,7 @@ pub(crate) fn example_mask(alpha_mask: bool) -> Mask {
         ..Default::default()
     };
 
-    mask_ctx.fill_rect(
-        &Rect::new(10.0, 10.0, 90.0, 90.0),
-        grad,
-        Affine::IDENTITY,
-        None,
-    );
+    mask_ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), &grad));
     mask_ctx.render(&mut mask_pix, &mut resources);
 
     if alpha_mask {
@@ -65,9 +60,9 @@ pub(crate) fn example_mask(alpha_mask: bool) -> Mask {
 fn mask(ctx: &mut impl Renderer, alpha_mask: bool) {
     let mask = example_mask(alpha_mask);
 
-    ctx.fill_rect(&Rect::new(10.0, 10.0, 90.0, 90.0), BLACK, Affine::IDENTITY);
-    ctx.push_mask_layer(mask);
-    ctx.fill_rect(&Rect::new(10.0, 10.0, 90.0, 90.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), BLACK));
+    ctx.push_mask_layer(&mask);
+    ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), RED));
     ctx.pop_layer();
 }
 
@@ -85,11 +80,6 @@ fn mask_luminance(ctx: &mut impl Renderer) {
 fn mask_non_isolated(ctx: &mut impl Renderer) {
     let mask = example_mask(false);
 
-    ctx.fill_rect(&Rect::new(10.0, 10.0, 90.0, 90.0), BLACK, Affine::IDENTITY);
-    ctx.fill_rect_with_mask(
-        &Rect::new(10.0, 10.0, 90.0, 90.0),
-        RED,
-        Affine::IDENTITY,
-        &mask,
-    );
+    ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), BLACK));
+    ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), RED).with_mask(&mask));
 }

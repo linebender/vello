@@ -6,11 +6,12 @@
 
 use crate::blurred_rounded_rect::BlurredRoundedRect;
 use crate::color::palette::css;
+use crate::draw::{FillDraw, Layer};
 use crate::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 #[cfg(not(feature = "std"))]
 use crate::kurbo::common::FloatFuncs as _;
-use crate::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape, Vec2};
-use crate::paint::{Image, ImageSource, Paint};
+use crate::kurbo::{Affine, Circle, Point, Rect, Shape, Vec2};
+use crate::paint::{Image, ImageSource, PaintRef};
 use crate::peniko::{
     BlendMode, ColorStop, ColorStops, Compose, Extend, Gradient, ImageAlphaType, ImageQuality,
     ImageSampler, LinearGradientPosition, Mix,
@@ -192,10 +193,9 @@ impl ProbeImage {
 
 /// API necessary to draw the probe scene.
 pub trait ProbeRenderer {
-    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine);
-    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine);
+    fn fill(&mut self, draw: FillDraw<'_>);
     fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect);
-    fn push_layer(&mut self, blend_mode: BlendMode, opacity: f32, filter: Option<Filter>);
+    fn push_layer(&mut self, layer: Layer<'_>);
     fn pop_layer(&mut self);
 }
 
@@ -375,11 +375,10 @@ fn draw_probe_element(
 ) {
     match element {
         ProbeFeature::SolidRect => {
-            ctx.fill_rect(
-                &centered_rect(cell, ANTI_ALIASED_RECT_SIZE, ANTI_ALIASED_RECT_SIZE),
-                &css::BLUE.into(),
-                Affine::IDENTITY,
-            );
+            ctx.fill(FillDraw::new(
+                centered_rect(cell, ANTI_ALIASED_RECT_SIZE, ANTI_ALIASED_RECT_SIZE),
+                css::BLUE,
+            ));
         }
         ProbeFeature::Transformed => {
             draw_transformed_rect(
@@ -389,22 +388,20 @@ fn draw_probe_element(
         }
         ProbeFeature::AlphaBlending => {
             let center = cell.center();
-            ctx.fill_path(
+            ctx.fill(FillDraw::new(
                 &Circle::new((center.x - CIRCLE_CENTER_OFFSET_X, center.y), CIRCLE_RADIUS)
                     .to_path(PATH_TOLERANCE),
-                &css::YELLOW.with_alpha(0.5).into(),
-                Affine::IDENTITY,
-            );
-            ctx.fill_path(
+                css::YELLOW.with_alpha(0.5),
+            ));
+            ctx.fill(FillDraw::new(
                 &Circle::new((center.x + CIRCLE_CENTER_OFFSET_X, center.y), CIRCLE_RADIUS)
                     .to_path(PATH_TOLERANCE),
-                &css::GREEN.with_alpha(0.5).into(),
-                Affine::IDENTITY,
-            );
+                css::GREEN.with_alpha(0.5),
+            ));
         }
         ProbeFeature::LinearGradient => {
             let rect = centered_rect(cell, RECT_SIZE, RECT_SIZE);
-            ctx.fill_rect(&rect, &linear_gradient(&rect).into(), Affine::IDENTITY);
+            ctx.fill(FillDraw::new(rect, &linear_gradient(&rect)));
         }
         ProbeFeature::ImageNearest => draw_centered_image(ctx, cell, image_nearest),
         ProbeFeature::GaussianBlur => {
@@ -429,13 +426,13 @@ fn draw_probe_element(
             let rect = centered_rect(cell, RECT_SIZE, RECT_SIZE);
             let gradient = Gradient::new_radial(rect.center(), (RECT_SIZE * 0.5) as f32)
                 .with_stops([css::BLUE, css::RED]);
-            ctx.fill_rect(&rect, &gradient.into(), Affine::IDENTITY);
+            ctx.fill(FillDraw::new(rect, &gradient));
         }
         ProbeFeature::SweepGradient => {
             let rect = centered_rect(cell, RECT_SIZE, RECT_SIZE);
             let gradient = Gradient::new_sweep(rect.center(), 0.0, core::f32::consts::TAU)
                 .with_stops([css::BLUE, css::RED]);
-            ctx.fill_rect(&rect, &gradient.into(), Affine::IDENTITY);
+            ctx.fill(FillDraw::new(rect, &gradient));
         }
         ProbeFeature::ImageBicubic => draw_centered_image(ctx, cell, image_bicubic),
     }
@@ -453,11 +450,11 @@ fn centered_rect(cell: Rect, width: f64, height: f64) -> Rect {
 
 fn draw_centered_image(ctx: &mut impl ProbeRenderer, cell: Rect, image: &Image) {
     let dst_rect = centered_rect(cell, RECT_SIZE, RECT_SIZE);
-    let paint = Paint::new_image(image.clone()).with_transform(
+    let paint = PaintRef::from(image).with_transform(
         Affine::translate((dst_rect.x0, dst_rect.y0))
             * Affine::scale(RECT_SIZE / IMAGE_SOURCE_SIZE),
     );
-    ctx.fill_rect(&dst_rect, &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(dst_rect, paint));
 }
 
 fn draw_transformed_rect(ctx: &mut impl ProbeRenderer, rect: Rect) {
@@ -465,13 +462,13 @@ fn draw_transformed_rect(ctx: &mut impl ProbeRenderer, rect: Rect) {
     let transform = Affine::translate((center.x, center.y))
         * Affine::rotate(core::f64::consts::FRAC_PI_4)
         * Affine::translate((-center.x, -center.y));
-    ctx.fill_rect(&rect, &css::BLUE.into(), transform);
+    ctx.fill(FillDraw::new(rect, css::BLUE).with_transform(transform));
 }
 
 fn draw_blurred_rect(ctx: &mut impl ProbeRenderer, rect: Rect) {
     let blur = Filter::from_primitive(FilterPrimitive::gaussian_blur(0.5, EdgeMode::None));
-    ctx.push_layer(BlendMode::default(), 1.0, Some(blur));
-    ctx.fill_rect(&rect, &css::REBECCA_PURPLE.into(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default().with_filter(blur));
+    ctx.fill(FillDraw::new(rect, css::REBECCA_PURPLE));
     ctx.pop_layer();
 }
 
@@ -487,14 +484,14 @@ fn draw_drop_shadow_rect(ctx: &mut impl ProbeRenderer, cell: Rect) {
         color: css::BLACK.with_alpha(0.75),
         edge_mode: EdgeMode::None,
     });
-    ctx.push_layer(BlendMode::default(), 1.0, Some(shadow));
-    ctx.fill_rect(&rect, &css::BLUE.into(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default().with_filter(shadow));
+    ctx.fill(FillDraw::new(rect, css::BLUE));
     ctx.pop_layer();
 }
 
 fn draw_opacity_layer_rect(ctx: &mut impl ProbeRenderer, rect: Rect) {
-    ctx.push_layer(BlendMode::default(), 0.5, None);
-    ctx.fill_rect(&rect, &css::ORANGE_RED.into(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default().with_opacity(0.5));
+    ctx.fill(FillDraw::new(rect, css::ORANGE_RED));
     ctx.pop_layer();
 }
 
@@ -515,45 +512,33 @@ fn draw_depth_buffer_rects(ctx: &mut impl ProbeRenderer, cell: Rect) {
     let yellow_rect = rect(RECT_SIZE * 0.5 - 3.0);
     let green_rect = rect(RECT_SIZE * 0.5 - 4.0);
 
-    ctx.fill_rect(&blue_rect, &css::BLUE.into(), Affine::IDENTITY);
-    ctx.fill_rect(
-        &red_rect,
-        &css::RED.with_alpha(0.5).into(),
-        Affine::IDENTITY,
-    );
-    ctx.fill_rect(&pink_rect, &css::PINK.into(), Affine::IDENTITY);
-    ctx.fill_rect(
-        &yellow_rect,
-        &css::YELLOW.with_alpha(0.5).into(),
-        Affine::IDENTITY,
-    );
-    ctx.fill_rect(&green_rect, &css::GREEN.into(), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(blue_rect, css::BLUE));
+    ctx.fill(FillDraw::new(red_rect, css::RED.with_alpha(0.5)));
+    ctx.fill(FillDraw::new(pink_rect, css::PINK));
+    ctx.fill(FillDraw::new(yellow_rect, css::YELLOW.with_alpha(0.5)));
+    ctx.fill(FillDraw::new(green_rect, css::GREEN));
     // Unlike the other two translucent rectangles, this one should be visible!
-    ctx.fill_rect(
-        &green_rect,
-        &css::CYAN.with_alpha(0.5).into(),
-        Affine::IDENTITY,
-    );
+    ctx.fill(FillDraw::new(green_rect, css::CYAN.with_alpha(0.5)));
 }
 
 fn draw_layered_difference_circles(ctx: &mut impl ProbeRenderer, cell: Rect) {
     let center = cell.center();
 
-    ctx.push_layer(BlendMode::default(), 1.0, None);
-    ctx.fill_path(
+    ctx.push_layer(Layer::default());
+    ctx.fill(FillDraw::new(
         &Circle::new((center.x - CIRCLE_CENTER_OFFSET_X, center.y), CIRCLE_RADIUS)
             .to_path(PATH_TOLERANCE),
-        &css::YELLOW.with_alpha(0.5).into(),
-        Affine::IDENTITY,
-    );
+        css::YELLOW.with_alpha(0.5),
+    ));
 
-    ctx.push_layer(BlendMode::new(Mix::Difference, Compose::SrcOver), 1.0, None);
-    ctx.fill_path(
+    ctx.push_layer(
+        Layer::default().with_blend_mode(BlendMode::new(Mix::Difference, Compose::SrcOver)),
+    );
+    ctx.fill(FillDraw::new(
         &Circle::new((center.x + CIRCLE_CENTER_OFFSET_X, center.y), CIRCLE_RADIUS)
             .to_path(PATH_TOLERANCE),
-        &css::GREEN.with_alpha(0.5).into(),
-        Affine::IDENTITY,
-    );
+        css::GREEN.with_alpha(0.5),
+    ));
     ctx.pop_layer();
     ctx.pop_layer();
 }

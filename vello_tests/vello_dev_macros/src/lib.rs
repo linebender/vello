@@ -33,14 +33,15 @@ use proc_macro::TokenStream;
 /// ## Example
 /// ```ignore
 /// use vello_dev_macros::vello_test;
-/// use vello_common::kurbo::{Affine, Rect};
+/// use vello_common::draw::FillDraw;
+/// use vello_common::kurbo::Rect;
 /// use vello_common::color::palette::css::REBECCA_PURPLE;
 ///
 /// #[vello_test(width = 10, height = 10)]
 /// fn rectangle_above_viewport(ctx: &mut impl Renderer) {
 ///     let rect = Rect::new(2.0, -5.0, 8.0, 8.0);
 ///
-///     ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+///     ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 /// }
 /// ```
 #[proc_macro_attribute]

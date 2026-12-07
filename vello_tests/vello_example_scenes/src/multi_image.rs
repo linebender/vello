@@ -4,7 +4,7 @@
 //! Scene that renders multiple axis-aligned images at randomized positions across the viewport.
 //! Press "a"/"A" to add 50/1 images, "d"/"D" to remove 50/1 images.
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext};
 use std::fmt::{Debug, Formatter, Result};
 use vello_common::color::palette::css::WHITE;
 use vello_common::kurbo::{Affine, Rect, Vec2};
@@ -99,10 +99,10 @@ impl ExampleScene for MultiImageScene {
                 },
             })
             .with_transform(Affine::scale(p.scale));
-            ctx.fill_rect(&Rect::new(0.0, 0.0, w, h), &paint, transform);
+            ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, w, h), &paint).with_transform(transform));
         }
 
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 1.0, 1.0), WHITE, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 1.0, 1.0), WHITE));
     }
 
     fn handle_key(&mut self, key: &str) -> bool {

@@ -12,18 +12,17 @@
 
 use core::ops::RangeInclusive;
 
-use crate::scene::Layer;
-use crate::{Resources, Scene};
+use crate::{Clip, FillDraw, Layer, Resources, Scene, StrokeDraw};
 use glifo::atlas::{PendingBitmapUpload, PendingClearRect};
 use glifo::renderer::replay_atlas_commands;
 use glifo::{
     AtlasCacher, AtlasSlot, DrawSink, GLYPH_PADDING, Glyph, GlyphAtlas, GlyphCacheConfig,
     GlyphRunBackend, ImageCache,
 };
-use peniko::{BlendMode, Fill};
-use vello_common::kurbo::{Affine, BezPath, Rect, Stroke};
+use peniko::BlendMode;
+use vello_common::kurbo::{Affine, Stroke};
 use vello_common::multi_atlas::{AtlasConfig, AtlasId};
-use vello_common::paint::{ImageSource, Paint};
+use vello_common::paint::ImageSource;
 use vello_common::peniko;
 
 /// Glyph atlas cache for the GPU renderer.
@@ -258,29 +257,19 @@ pub(crate) struct GlyphTarget<'a> {
 
 impl DrawSink for GlyphTarget<'_> {
     #[inline]
-    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
-        self.scene.fill_path(path, Fill::NonZero, paint, transform);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        self.scene.fill(draw);
     }
 
     #[inline]
-    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
-        self.scene.fill_rect(rect, paint, transform);
-    }
-
-    #[inline]
-    fn push_clip_layer(&mut self, clip: &BezPath, transform: Affine) {
+    fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
         let layer = Layer::default().with_clip(clip);
         self.scene.push_layer(layer, transform);
     }
 
     #[inline]
-    fn push_clip_path(&mut self, clip: &BezPath, transform: Affine) {
-        self.scene.push_clip_path(clip, transform);
-    }
-
-    #[inline]
-    fn push_clip_rect(&mut self, clip: &Rect, transform: Affine) {
-        self.scene.push_clip_rect(clip, transform);
+    fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
+        self.scene.push_clip(clip, transform);
     }
 
     #[inline]
@@ -295,7 +284,7 @@ impl DrawSink for GlyphTarget<'_> {
     }
 
     #[inline]
-    fn pop_clip_path(&mut self) {
+    fn pop_clip(&mut self) {
         self.scene.pop_clip();
     }
 
@@ -312,8 +301,8 @@ impl DrawSink for GlyphTarget<'_> {
 
 impl glifo::GlyphRenderer for GlyphTarget<'_> {
     #[inline]
-    fn stroke_path(&mut self, path: &BezPath, stroke: &Stroke, paint: &Paint, transform: Affine) {
-        self.scene.stroke_path(path, stroke, paint, transform);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        self.scene.stroke(draw);
     }
 
     #[inline]

@@ -5,13 +5,12 @@
 
 use std::fmt;
 use vello_common::kurbo::{Affine, Stroke};
-use vello_common::peniko::Fill;
 use vello_common::pico_svg::{Item, PicoSvg};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext, StrokeDraw};
 
 /// SVG scene that renders an SVG file
 pub struct SvgScene {
@@ -75,11 +74,14 @@ fn render_svg(ctx: &mut impl RenderingContext, items: &[Item], transform: Affine
     for item in items {
         match item {
             Item::Fill(fill_item) => {
-                ctx.fill_path(&fill_item.path, Fill::NonZero, fill_item.color, transform);
+                ctx.fill(FillDraw::new(&fill_item.path, fill_item.color).with_transform(transform));
             }
             Item::Stroke(stroke_item) => {
                 let style = Stroke::new(stroke_item.width);
-                ctx.stroke_path(&stroke_item.path, &style, stroke_item.color, transform);
+                ctx.stroke(
+                    StrokeDraw::new(&stroke_item.path, &style, stroke_item.color)
+                        .with_transform(transform),
+                );
             }
             Item::Group(group_item) => {
                 render_svg(ctx, &group_item.children, transform * group_item.affine);

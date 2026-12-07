@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use criterion::Criterion;
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::paint::{Image, ImageSource, Paint};
 use vello_common::peniko::ImageSampler;
@@ -56,12 +57,7 @@ pub fn images(c: &mut Criterion) {
                     },
                 };
                 let paint = Paint::new_image(image).with_transform(Affine::scale(scale));
-                renderer.fill_rect(
-                    &Rect::new(0.0, 0.0, width, height),
-                    paint,
-                    Affine::IDENTITY,
-                    None,
-                );
+                renderer.fill(FillDraw::new(Rect::new(0.0, 0.0, width, height), &paint));
             }
 
             renderer.flush();

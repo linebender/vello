@@ -9,7 +9,7 @@ use vello_common::peniko::BlendMode;
 use vello_common::peniko::color::palette;
 use vello_common::peniko::color::{AlphaColor, Srgb};
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext};
 
 /// Scene state for blurred rounded rectangle examples.
 #[derive(Debug)]
@@ -42,7 +42,7 @@ impl ExampleScene for BlurredRoundedRectScene {
 /// Draw blurred rounded rectangles adapted from Vello Classic's test scene.
 pub fn render(ctx: &mut impl RenderingContext, root_transform: Affine) {
     let bounds = Rect::new(0.0, 0.0, f64::from(ctx.width()), f64::from(ctx.height()));
-    ctx.fill_rect(&bounds, palette::css::WHITE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(bounds, palette::css::WHITE));
 
     let scene_transform = root_transform
         * Affine::scale_non_uniform(ctx.width() as f64 / 1200.0, ctx.height() as f64 / 1200.0);

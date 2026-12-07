@@ -145,7 +145,7 @@ pub use render::{WebGlPendingProbe, WebGlProbeError, WebGlProbeOperation, WebGlP
 #[cfg(all(feature = "wgpu", feature = "probe"))]
 pub use render::{WgpuPendingProbe, WgpuProbeError, WgpuProbeStatus};
 pub use resources::Resources;
-pub use scene::{Layer, LayersConfig, MemorySettings, RenderSettings, Scene, SceneSettings};
+pub use scene::{LayersConfig, MemorySettings, RenderSettings, Scene};
 #[cfg(feature = "text")]
 pub use text::{GlyphRunBuilder, GpuGlyphRunBackend};
 pub use util::DimensionConstraints;

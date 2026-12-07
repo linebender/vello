@@ -14,15 +14,15 @@ use core::ops::Range;
 #[cfg(feature = "text")]
 use glifo::HintCacheConfig;
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
-use vello_common::clip::{Clip, ClipRef, ClipShape};
+use vello_common::clip::{ClipRef, ClipShape};
+use vello_common::draw::{Clip, FillDraw, Layer, Shape, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
-use vello_common::filter_effects::Filter;
 use vello_common::geometry::{RectU16, SizeU16};
-use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Stroke};
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape as _, Stroke};
 use vello_common::multi_atlas::AtlasConfig;
-use vello_common::paint::{Brush, Paint, PaintHandle, PremulColor};
+use vello_common::paint::{BrushRef, PaintHandle, PaintRef, PremulColor};
 #[cfg(feature = "text")]
 use vello_common::peniko::FontData;
 use vello_common::peniko::{BlendMode, Fill, GradientKind};
@@ -268,102 +268,30 @@ pub struct Scene {
     pub(crate) strip_storage: RefCell<StripStorage>,
     /// The command recorder.
     pub(crate) recorder: CommandRecorder<RecordedDraw>,
-    settings: SceneSettings,
-}
-
-/// Settings to apply to a [`Scene`].
-#[derive(Copy, Clone, Debug)]
-pub struct SceneSettings {
     /// SIMD level used for strip generation.
-    pub level: Level,
-    /// Disables anti-aliasing, painting only pixels whose coverage exceeds this threshold.
-    pub aliasing_threshold: Option<u8>,
-}
-
-impl Default for SceneSettings {
-    fn default() -> Self {
-        Self {
-            level: Level::try_detect().unwrap_or(Level::baseline()),
-            aliasing_threshold: None,
-        }
-    }
-}
-
-/// A layer pushed with [`Scene::push_layer`].
-#[derive(Debug, Clone)]
-pub struct Layer<'a> {
-    /// Clip the layer to this path.
-    pub clip: Option<Clip<'a>>,
-    /// The blend mode used to composite the layer.
-    pub blend_mode: BlendMode,
-    /// The opacity of the layer, between 0 and 1.
-    pub opacity: f32,
-    /// A filter applied to the layer.
-    pub filter: Option<Filter>,
-}
-
-impl Default for Layer<'_> {
-    fn default() -> Self {
-        Self {
-            clip: None,
-            blend_mode: BlendMode::default(),
-            opacity: 1.0,
-            filter: None,
-        }
-    }
-}
-
-impl<'a> Layer<'a> {
-    /// Clip the layer to `clip`.
-    #[must_use]
-    pub fn with_clip(mut self, clip: impl Into<Clip<'a>>) -> Self {
-        self.clip = Some(clip.into());
-        self
-    }
-
-    /// Set the blend mode.
-    #[must_use]
-    pub fn with_blend_mode(mut self, blend_mode: BlendMode) -> Self {
-        self.blend_mode = blend_mode;
-        self
-    }
-
-    /// Set the opacity.
-    #[must_use]
-    pub fn with_opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity;
-        self
-    }
-
-    /// Set the filter.
-    #[must_use]
-    pub fn with_filter(mut self, filter: Filter) -> Self {
-        self.filter = Some(filter);
-        self
-    }
+    level: Level,
 }
 
 impl Scene {
     /// Create a new render context with the given width and height in pixels.
     pub fn new(width: u16, height: u16) -> Self {
-        Self::new_with(width, height, SceneSettings::default())
+        Self::new_with(
+            width,
+            height,
+            Level::try_detect().unwrap_or(Level::baseline()),
+        )
     }
 
-    /// Create a new render context with specific settings.
-    pub fn new_with(width: u16, height: u16, settings: SceneSettings) -> Self {
+    /// Create a new render context with a specific SIMD level.
+    pub fn new_with(width: u16, height: u16, level: Level) -> Self {
         Self {
             width,
             height,
-            viewport_state: ViewportState::new(
-                width,
-                height,
-                settings.level,
-                settings.aliasing_threshold,
-            ),
+            viewport_state: ViewportState::new(width, height, level),
             encoded_paints: vec![],
             strip_storage: RefCell::new(StripStorage::new(GenerationMode::Append)),
             recorder: CommandRecorder::new(width, height),
-            settings,
+            level,
         }
     }
 
@@ -380,53 +308,94 @@ impl Scene {
         self.viewport_state.root_transform() * transform
     }
 
-    fn aliasing_threshold(&self) -> Option<u8> {
-        self.settings.aliasing_threshold
-    }
-
     /// Encode `paint` into an `PaintHandle` that can be used for rendering.
     ///
     /// For solid colors, this is a simple conversion. For gradients and images,
     /// this encodes the paint data into the `encoded_paints` buffer and returns
     /// an `PaintHandle` that references that data. The combined transform (geometry + paint)
     /// is applied during encoding.
-    fn encode_paint(&mut self, paint: &Paint, path_transform: Affine) -> Option<PaintHandle> {
+    fn encode_paint(&mut self, paint: PaintRef<'_>, path_transform: Affine) -> Option<PaintHandle> {
         // Note: In vello_cpu, during fine rasterization we apply a 0.5 offset to the location
         // to account for the fact that we want to sample the pixel center instead of the top-left
         // corner. For vello_gpu, we don't need this, because the GPU itself already applies
         // this shift automatically.
         let transform = path_transform * paint.transform;
-        match &paint.brush {
-            Brush::Solid(s) => Some(PaintHandle::Solid(PremulColor::from_alpha_color(*s))),
-            Brush::Gradient(g) => g.encode_into(&mut self.encoded_paints, transform, None),
-            Brush::Image(i) => i
+        match paint.brush {
+            BrushRef::Solid(s) => Some(PaintHandle::Solid(PremulColor::from_alpha_color(s))),
+            BrushRef::Gradient(g) => g.encode_into(&mut self.encoded_paints, transform, None),
+            BrushRef::Image(i) => i
                 .image
                 .encode_into(&mut self.encoded_paints, transform, i.tint),
         }
     }
 
-    /// Fill a path.
+    /// Fill a shape.
     ///
     /// # Panics
     ///
-    /// Panics if the paint uses a destructive blend mode or requires a disabled feature.
+    /// Panics if the draw has a mask, or if the paint uses a destructive blend mode or requires a
+    /// disabled feature.
     #[track_caller]
-    pub fn fill_path(
+    pub fn fill(&mut self, draw: FillDraw<'_>) {
+        assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
+        match draw.shape {
+            Shape::Rect(rect) => {
+                self.fill_rect(&rect, draw.paint, draw.transform, draw.aliasing_threshold);
+            }
+            Shape::Path(path) => self.fill_path(
+                path,
+                draw.fill_rule,
+                draw.paint,
+                draw.transform,
+                draw.aliasing_threshold,
+            ),
+        }
+    }
+
+    /// Stroke a shape.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the draw has a mask, or if the paint uses a destructive blend mode or requires a
+    /// disabled feature.
+    #[track_caller]
+    pub fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
+        match draw.shape {
+            Shape::Rect(rect) => self.stroke_path(
+                &rect.to_path(DEFAULT_TOLERANCE),
+                draw.stroke,
+                draw.paint,
+                draw.transform,
+                draw.aliasing_threshold,
+            ),
+            Shape::Path(path) => self.stroke_path(
+                path,
+                draw.stroke,
+                draw.paint,
+                draw.transform,
+                draw.aliasing_threshold,
+            ),
+        }
+    }
+
+    #[track_caller]
+    fn fill_path(
         &mut self,
         path: &BezPath,
         fill: Fill,
-        paint: impl Into<Paint>,
+        paint: PaintRef<'_>,
         transform: Affine,
+        aliasing_threshold: Option<u8>,
     ) {
-        let paint = paint.into();
-        assert_paint_supported(&paint.brush);
+        assert_paint_supported(paint.brush);
         let transform = self.path_transform(transform);
-        let Some(encoded) = self.encode_paint(&paint, transform) else {
+        let Some(encoded) = self.encode_paint(paint, transform) else {
             return;
         };
 
         self.with_optional_blend_layer(paint.blend_mode, |ctx| {
-            ctx.fill_path_with(path, transform, fill, encoded);
+            ctx.fill_path_with(path, transform, fill, encoded, aliasing_threshold);
         });
     }
 
@@ -437,35 +406,48 @@ impl Scene {
         transform: Affine,
         fill_rule: Fill,
         paint: PaintHandle,
+        aliasing_threshold: Option<u8>,
     ) {
         self.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
             strip_generator.generate_filled_path(
                 path,
                 fill_rule,
                 transform,
+                aliasing_threshold,
                 strip_storage,
                 clip_path.map(|clip| clip.path),
             );
         });
     }
 
-    /// Push a new clip path to the clip stack.
+    /// Push a new clip shape to the clip stack.
     ///
     /// See the explanation in the [clipping](https://github.com/linebender/vello/tree/main/vello_cpu/examples)
     /// example for how this method differs from clip layers.
-    pub fn push_clip_path<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+    pub fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
         let clip = clip.into();
-        self.viewport_state
-            .push_clip_path(clip.path, clip.fill, transform);
-    }
-
-    /// Push a rectangular clip path.
-    pub fn push_clip_rect(&mut self, rect: &Rect, transform: Affine) {
-        if let Some(rect) = into_fast_path_rect(*rect, &transform, self.aliasing_threshold()) {
-            self.viewport_state.push_clip_rect(&rect);
-        } else {
-            let path = rect.to_path(DEFAULT_TOLERANCE);
-            self.push_clip_path(&path, transform);
+        match clip.shape {
+            Shape::Rect(rect) => {
+                if let Some(rect) = into_fast_path_rect(rect, &transform, clip.aliasing_threshold) {
+                    self.viewport_state.push_clip_rect(&rect);
+                } else {
+                    let path = rect.to_path(DEFAULT_TOLERANCE);
+                    self.viewport_state.push_clip_path(
+                        &path,
+                        clip.fill_rule,
+                        transform,
+                        clip.aliasing_threshold,
+                    );
+                }
+            }
+            Shape::Path(path) => {
+                self.viewport_state.push_clip_path(
+                    path,
+                    clip.fill_rule,
+                    transform,
+                    clip.aliasing_threshold,
+                );
+            }
         }
     }
 
@@ -481,23 +463,18 @@ impl Scene {
         self.viewport_state.pop_clip();
     }
 
-    /// Stroke a path.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the paint uses a destructive blend mode or requires a disabled feature.
     #[track_caller]
-    pub fn stroke_path(
+    fn stroke_path(
         &mut self,
         path: &BezPath,
         stroke: &Stroke,
-        paint: impl Into<Paint>,
+        paint: PaintRef<'_>,
         transform: Affine,
+        aliasing_threshold: Option<u8>,
     ) {
-        let paint = paint.into();
-        assert_paint_supported(&paint.brush);
+        assert_paint_supported(paint.brush);
         let transform = self.path_transform(transform);
-        let Some(encoded) = self.encode_paint(&paint, transform) else {
+        let Some(encoded) = self.encode_paint(paint, transform) else {
             return;
         };
 
@@ -507,6 +484,7 @@ impl Scene {
                     path,
                     stroke,
                     transform,
+                    aliasing_threshold,
                     strip_storage,
                     clip_path.map(|clip| clip.path),
                 );
@@ -514,26 +492,26 @@ impl Scene {
         });
     }
 
-    /// Fill a rectangle.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the paint uses a destructive blend mode or requires a disabled feature.
     #[track_caller]
-    pub fn fill_rect(&mut self, rect: &Rect, paint: impl Into<Paint>, transform: Affine) {
-        let paint = paint.into();
-        assert_paint_supported(&paint.brush);
+    fn fill_rect(
+        &mut self,
+        rect: &Rect,
+        paint: PaintRef<'_>,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+    ) {
+        assert_paint_supported(paint.brush);
         let transform = self.path_transform(transform);
         if rect.is_zero_area() {
             return;
         }
 
-        let Some(encoded) = self.encode_paint(&paint, transform) else {
+        let Some(encoded) = self.encode_paint(paint, transform) else {
             return;
         };
 
         self.with_optional_blend_layer(paint.blend_mode, |ctx| {
-            if let Some(bounds) = ctx.fast_rect_bounds(rect, transform) {
+            if let Some(bounds) = ctx.fast_rect_bounds(rect, transform, aliasing_threshold) {
                 ctx.recorder
                     .push_draw(RecordedDraw::new_rect(bounds, encoded), &[]);
 
@@ -541,7 +519,7 @@ impl Scene {
             }
 
             if let Some(transformed_rect) =
-                into_fast_path_rect(*rect, &transform, ctx.aliasing_threshold())
+                into_fast_path_rect(*rect, &transform, aliasing_threshold)
             {
                 ctx.record_generated_path(encoded, |strip_generator, strip_storage, clip_path| {
                     strip_generator.generate_filled_rect_fast(
@@ -557,6 +535,7 @@ impl Scene {
                     transform,
                     Fill::NonZero,
                     encoded,
+                    aliasing_threshold,
                 );
             }
         });
@@ -585,13 +564,17 @@ impl Scene {
         self.recorder.push_draw(draw, &strip_storage.strips[strips]);
     }
 
-    fn fast_rect_bounds(&self, rect: &Rect, transform: Affine) -> Option<Rect> {
+    fn fast_rect_bounds(
+        &self,
+        rect: &Rect,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+    ) -> Option<Rect> {
         // We can't handle skewed rectangles.
         // TODO: Maybe support rotated rectangles (https://github.com/linebender/vello/pull/1482#discussion_r2881223621)
 
-        let mut transformed_rect =
-            into_fast_path_rect(*rect, &transform, self.aliasing_threshold())?
-                .intersect(self.active_rect());
+        let mut transformed_rect = into_fast_path_rect(*rect, &transform, aliasing_threshold)?
+            .intersect(self.active_rect());
 
         if let Some(clip) = self.viewport_state.clip() {
             let ClipShape::AxisAlignedRect(clip_rect) = clip.shape else {
@@ -606,22 +589,6 @@ impl Scene {
         }
 
         Some(transformed_rect)
-    }
-
-    /// Stroke a rectangle.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the paint uses a destructive blend mode or requires a disabled feature.
-    #[track_caller]
-    pub fn stroke_rect(
-        &mut self,
-        rect: &Rect,
-        stroke: &Stroke,
-        paint: impl Into<Paint>,
-        transform: Affine,
-    ) {
-        self.stroke_path(&rect.to_path(DEFAULT_TOLERANCE), stroke, paint, transform);
     }
 
     /// Fill a blurred rounded rectangle.
@@ -650,15 +617,13 @@ impl Scene {
             let kernel_size = 2.5 * shape.std_dev;
             let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
 
-            if let Some(bounds) = ctx.fast_rect_bounds(&inflated_rect, transform) {
+            if let Some(bounds) = ctx.fast_rect_bounds(&inflated_rect, transform, None) {
                 ctx.recorder
                     .push_draw(RecordedDraw::new_rect(bounds, encoded), &[]);
                 return;
             }
 
-            if let Some(transformed_rect) =
-                into_fast_path_rect(inflated_rect, &transform, ctx.aliasing_threshold())
-            {
+            if let Some(transformed_rect) = into_fast_path_rect(inflated_rect, &transform, None) {
                 ctx.record_generated_path(encoded, |strip_generator, strip_storage, clip_path| {
                     strip_generator.generate_filled_rect_fast(
                         &transformed_rect,
@@ -672,6 +637,7 @@ impl Scene {
                     transform,
                     Fill::NonZero,
                     encoded,
+                    None,
                 );
             }
         });
@@ -721,7 +687,7 @@ impl Scene {
         };
 
         self.with_optional_blend_layer(blend_mode, |ctx| {
-            ctx.fill_path_with(path, transform, fill, encoded);
+            ctx.fill_path_with(path, transform, fill, encoded, None);
         });
     }
 
@@ -736,11 +702,11 @@ impl Scene {
         &'a mut self,
         resources: &'a mut Resources,
         font: &FontData,
-        paint: impl Into<Paint>,
+        paint: impl Into<PaintRef<'a>>,
         transform: Affine,
     ) -> GlyphRunBuilder<'a> {
         let paint = paint.into();
-        assert_paint_supported(&paint.brush);
+        assert_paint_supported(paint.brush);
         glifo::GlyphRunBuilder::new(
             font.clone(),
             transform,
@@ -756,15 +722,35 @@ impl Scene {
     /// Push a new layer with the given transform.
     ///
     /// The transform applies to both the clip and the filter of the layer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the layer has a mask.
     pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        assert!(layer.mask.is_none(), "Vello GPU doesn't support masks");
         let layer_transform = self.path_transform(transform);
         let filter_data = layer
             .filter
             .map(|filter| FilterData::new(filter, layer_transform));
+        let rect_path;
+        let clip = match layer.clip {
+            Some(Clip {
+                shape: Shape::Rect(rect),
+                fill_rule,
+                aliasing_threshold,
+            }) => {
+                rect_path = rect.to_path(DEFAULT_TOLERANCE);
+                Some((&rect_path, fill_rule, layer_transform, aliasing_threshold))
+            }
+            Some(Clip {
+                shape: Shape::Path(path),
+                fill_rule,
+                aliasing_threshold,
+            }) => Some((path, fill_rule, layer_transform, aliasing_threshold)),
+            None => None,
+        };
         let clip_path = self.viewport_state.push_layer(
-            layer
-                .clip
-                .map(|clip| (clip.path, clip.fill, layer_transform)),
+            clip,
             layer.blend_mode,
             filter_data.as_ref(),
             &mut self.strip_storage.borrow_mut(),
@@ -826,7 +812,7 @@ impl Scene {
     pub fn reset_with(&mut self, options: ResetOptions) {
         let (width, height) = options.size.unwrap_or((self.width, self.height));
         if options.shrink {
-            *self = Self::new_with(width, height, self.settings);
+            *self = Self::new_with(width, height, self.level);
         } else {
             self.width = width;
             self.height = height;
@@ -847,25 +833,15 @@ impl Scene {
 
 #[cfg(feature = "probe")]
 impl vello_common::probe::ProbeRenderer for Scene {
-    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
-        Self::fill_path(self, path, Fill::NonZero, paint, transform);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
-        Self::fill_rect(self, rect, paint, transform);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        Self::fill(self, draw);
     }
 
     fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect) {
         Self::fill_blurred_rounded_rect(self, shape, BlendMode::default(), Affine::IDENTITY);
     }
 
-    fn push_layer(&mut self, blend_mode: BlendMode, opacity: f32, filter: Option<Filter>) {
-        let layer = Layer {
-            blend_mode,
-            opacity,
-            filter,
-            ..Layer::default()
-        };
+    fn push_layer(&mut self, layer: Layer<'_>) {
         Self::push_layer(self, layer, Affine::IDENTITY);
     }
 
@@ -875,14 +851,14 @@ impl vello_common::probe::ProbeRenderer for Scene {
 }
 
 #[track_caller]
-fn assert_paint_supported(paint: &Brush) {
+fn assert_paint_supported(paint: BrushRef<'_>) {
     match paint {
-        Brush::Solid(_) => {}
-        Brush::Gradient(gradient) => assert!(
+        BrushRef::Solid(_) => {}
+        BrushRef::Gradient(gradient) => assert!(
             cfg!(feature = "gradient_sweep") || !matches!(gradient.kind, GradientKind::Sweep(_)),
             "sweep gradients require the `gradient_sweep` feature"
         ),
-        Brush::Image(image) => assert!(
+        BrushRef::Image(image) => assert!(
             cfg!(feature = "full_image_support")
                 || crate::paint::supports_native_image(
                     &image.image.image,
@@ -896,7 +872,7 @@ fn assert_paint_supported(paint: &Brush) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Layer, RecordedDraw, ResetOptions, Scene};
+    use super::{FillDraw, Layer, RecordedDraw, ResetOptions, Scene};
     #[cfg(all(feature = "text", feature = "full_image_support"))]
     use crate::resources::Resources;
     #[cfg(all(feature = "text", feature = "full_image_support"))]
@@ -907,10 +883,10 @@ mod tests {
     use vello_common::geometry::RectU16;
     use vello_common::kurbo::{Affine, BezPath, Rect};
     use vello_common::paint::{Image, ImageSource, PaintHandle, PremulColor, TextureRegion};
+    use vello_common::peniko::ImageSampler;
     use vello_common::peniko::color::palette::css::{BLACK, BLUE};
     #[cfg(all(feature = "text", feature = "full_image_support"))]
     use vello_common::peniko::{Blob, FontData};
-    use vello_common::peniko::{Fill, ImageSampler};
     use vello_common::record::Drawable;
 
     #[test]
@@ -919,7 +895,7 @@ mod tests {
     )]
     fn pop_clip_pushed_outside_layer_panics() {
         let mut scene = Scene::new(10, 10);
-        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
+        scene.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
         scene.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
         scene.pop_clip();
     }
@@ -929,7 +905,7 @@ mod tests {
     fn pop_layer_with_active_inner_clip_panics() {
         let mut scene = Scene::new(10, 10);
         scene.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
-        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
+        scene.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
         scene.pop_layer();
     }
 
@@ -946,10 +922,10 @@ mod tests {
     #[test]
     fn rectangular_clip_keeps_direct_rect_draw_path() {
         let mut scene = Scene::new(100, 100);
-        scene.push_clip_rect(&Rect::new(10.25, 5.5, 80.75, 90.0), Affine::IDENTITY);
-        scene.push_clip_rect(&Rect::new(20.5, 0.0, 70.25, 60.75), Affine::IDENTITY);
+        scene.push_clip(Rect::new(10.25, 5.5, 80.75, 90.0), Affine::IDENTITY);
+        scene.push_clip(Rect::new(20.5, 0.0, 70.25, 60.75), Affine::IDENTITY);
 
-        scene.fill_rect(&Rect::new(0.0, 20.25, 50.5, 80.0), BLACK, Affine::IDENTITY);
+        scene.fill(FillDraw::new(Rect::new(0.0, 20.25, 50.5, 80.0), BLACK));
 
         let RecordedDraw::Rect(rect) = &scene.recorder.draws[0] else {
             panic!("expected a directly recorded rectangle");
@@ -972,7 +948,7 @@ mod tests {
             assert_eq!(scene.recorder.scene_size.width(), 4);
             assert_eq!(scene.recorder.scene_size.height(), 8);
 
-            scene.fill_rect(&Rect::new(0.0, 0.0, 8.0, 8.0), BLUE, Affine::IDENTITY);
+            scene.fill(FillDraw::new(Rect::new(0.0, 0.0, 8.0, 8.0), BLUE));
 
             let RecordedDraw::Rect(rect) = &scene.recorder.draws[0] else {
                 panic!("expected a recorded rectangle");
@@ -985,7 +961,7 @@ mod tests {
     fn empty_generated_path_is_not_recorded() {
         let mut scene = Scene::new(100, 100);
 
-        scene.fill_path(&BezPath::new(), Fill::NonZero, BLACK, Affine::IDENTITY);
+        scene.fill(FillDraw::new(&BezPath::new(), BLACK));
 
         assert!(scene.strip_storage.borrow().strips.is_empty());
         assert!(scene.recorder.draws.is_empty());
@@ -1000,7 +976,7 @@ mod tests {
             sampler: ImageSampler::default(),
         };
 
-        scene.fill_rect(&Rect::new(10.0, 10.0, 10.0, 20.0), image, Affine::IDENTITY);
+        scene.fill(FillDraw::new(Rect::new(10.0, 10.0, 10.0, 20.0), &image));
 
         assert!(scene.encoded_paints.is_empty());
         assert!(scene.strip_storage.borrow().strips.is_empty());
@@ -1031,8 +1007,8 @@ mod tests {
         triangle.line_to((10.0, 90.0));
         triangle.close_path();
 
-        scene.fill_rect(&Rect::new(10.0, 10.0, 50.0, 50.0), BLACK, Affine::IDENTITY);
-        scene.fill_path(&triangle, Fill::NonZero, BLACK, Affine::IDENTITY);
+        scene.fill(FillDraw::new(Rect::new(10.0, 10.0, 50.0, 50.0), BLACK));
+        scene.fill(FillDraw::new(&triangle, BLACK));
         scene
             .glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY)
             .fill_glyphs(glyphs.into_iter())
@@ -1053,7 +1029,8 @@ mod tests {
     mod without_full_image_support {
         use crate::Scene;
         use alloc::sync::Arc;
-        use vello_common::kurbo::{Affine, Rect};
+        use vello_common::draw::FillDraw;
+        use vello_common::kurbo::Rect;
         use vello_common::paint::{Image, ImageBrush, ImageSource, Paint, Tint, TintMode};
         use vello_common::peniko::{Color, Extend, ImageQuality, ImageSampler};
         use vello_common::pixmap::Pixmap;
@@ -1075,7 +1052,7 @@ mod tests {
 
         fn fill(paint: Paint) -> Scene {
             let mut scene = Scene::new(10, 10);
-            scene.fill_rect(&Rect::new(0.0, 0.0, 8.0, 8.0), paint, Affine::IDENTITY);
+            scene.fill(FillDraw::new(Rect::new(0.0, 0.0, 8.0, 8.0), &paint));
             scene
         }
 

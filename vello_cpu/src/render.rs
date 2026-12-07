@@ -20,15 +20,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
-use vello_common::clip::Clip;
 use vello_common::color::{AlphaColor, Srgb};
+use vello_common::draw::{Clip, FillDraw, Layer, Shape, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
-use vello_common::filter_effects::Filter;
-use vello_common::kurbo::{Affine, BezPath, Rect, Stroke};
+use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::mask::Mask;
-use vello_common::paint::{Brush, ImageId, ImageResolver, Paint, PaintHandle};
+use vello_common::paint::{BrushRef, ImageId, ImageResolver, PaintHandle, PaintRef};
 use vello_common::peniko::{BlendMode, Fill};
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::reset::ResetOptions;
@@ -175,8 +174,6 @@ pub struct RenderSettings {
     /// The number of worker threads that should be used for rendering. Only has an effect
     /// if the `multithreading` feature is active.
     pub num_threads: u16,
-    /// Disables anti-aliasing, painting only pixels whose coverage exceeds this threshold.
-    pub aliasing_threshold: Option<u8>,
 }
 
 impl Default for RenderSettings {
@@ -191,75 +188,7 @@ impl Default for RenderSettings {
                 .min(8),
             #[cfg(not(feature = "multithreading"))]
             num_threads: 0,
-            aliasing_threshold: None,
         }
-    }
-}
-
-/// A layer pushed with [`RenderContext::push_layer`].
-#[derive(Debug, Clone)]
-pub struct Layer<'a> {
-    /// Clip the layer to this path.
-    pub clip: Option<Clip<'a>>,
-    /// The blend mode used to composite the layer.
-    pub blend_mode: BlendMode,
-    /// The opacity of the layer, between 0 and 1.
-    pub opacity: f32,
-    /// A mask applied to the layer.
-    ///
-    /// The mask must have the same dimension as the render context.
-    // TODO: Lift the above restriction.
-    pub mask: Option<Mask>,
-    /// A filter applied to the layer.
-    pub filter: Option<Filter>,
-}
-
-impl Default for Layer<'_> {
-    fn default() -> Self {
-        Self {
-            clip: None,
-            blend_mode: BlendMode::default(),
-            opacity: 1.0,
-            mask: None,
-            filter: None,
-        }
-    }
-}
-
-impl<'a> Layer<'a> {
-    /// Clip the layer to `clip`.
-    #[must_use]
-    pub fn with_clip(mut self, clip: impl Into<Clip<'a>>) -> Self {
-        self.clip = Some(clip.into());
-        self
-    }
-
-    /// Set the blend mode.
-    #[must_use]
-    pub fn with_blend_mode(mut self, blend_mode: BlendMode) -> Self {
-        self.blend_mode = blend_mode;
-        self
-    }
-
-    /// Set the opacity.
-    #[must_use]
-    pub fn with_opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity;
-        self
-    }
-
-    /// Set the mask.
-    #[must_use]
-    pub fn with_mask(mut self, mask: Mask) -> Self {
-        self.mask = Some(mask);
-        self
-    }
-
-    /// Set the filter.
-    #[must_use]
-    pub fn with_filter(mut self, filter: Filter) -> Self {
-        self.filter = Some(filter);
-        self
     }
 }
 
@@ -273,31 +202,19 @@ impl RenderContext {
     pub fn new_with(width: u16, height: u16, settings: RenderSettings) -> Self {
         #[cfg(feature = "multithreading")]
         let dispatcher: Box<dyn Dispatcher> = if settings.num_threads == 0 {
-            Box::new(SingleThreadedDispatcher::new(
-                width,
-                height,
-                settings.level,
-                settings.aliasing_threshold,
-            ))
+            Box::new(SingleThreadedDispatcher::new(width, height, settings.level))
         } else {
             Box::new(MultiThreadedDispatcher::new(
                 width,
                 height,
                 settings.num_threads,
                 settings.level,
-                settings.aliasing_threshold,
             ))
         };
 
         #[cfg(not(feature = "multithreading"))]
-        let dispatcher: Box<dyn Dispatcher> = {
-            Box::new(SingleThreadedDispatcher::new(
-                width,
-                height,
-                settings.level,
-                settings.aliasing_threshold,
-            ))
-        };
+        let dispatcher: Box<dyn Dispatcher> =
+            { Box::new(SingleThreadedDispatcher::new(width, height, settings.level)) };
 
         Self {
             width,
@@ -313,133 +230,88 @@ impl RenderContext {
         self.dispatcher.root_transform() * transform
     }
 
-    fn aliasing_threshold(&self) -> Option<u8> {
-        self.render_settings.aliasing_threshold
-    }
-
-    fn encode_paint(&mut self, paint: &Paint, path_transform: Affine) -> Option<PaintHandle> {
+    fn encode_paint(&mut self, paint: PaintRef<'_>, path_transform: Affine) -> Option<PaintHandle> {
         let transform = path_transform * paint.transform;
-        match &paint.brush {
-            Brush::Solid(s) => Some((*s).into()),
-            Brush::Gradient(g) => {
+        match paint.brush {
+            BrushRef::Solid(s) => Some(s.into()),
+            BrushRef::Gradient(g) => {
                 // TODO: Add caching?
                 g.encode_into(&mut self.encoded_paints, transform, None)
             }
-            Brush::Image(i) => i
+            BrushRef::Image(i) => i
                 .image
                 .encode_into(&mut self.encoded_paints, transform, i.tint),
         }
     }
 
-    /// Fill a path.
-    pub fn fill_path(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        paint: impl Into<Paint>,
-        transform: Affine,
-        mask: Option<&Mask>,
-    ) {
-        let paint = paint.into();
-        let transform = self.path_transform(transform);
-        let Some(encoded) = self.encode_paint(&paint, transform) else {
+    /// Fill a shape.
+    pub fn fill(&mut self, draw: FillDraw<'_>) {
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = self.encode_paint(draw.paint, transform) else {
             return;
         };
-        self.dispatcher.fill_path(
-            path,
-            fill,
-            transform,
-            encoded,
-            paint.blend_mode,
-            mask.cloned(),
-        );
-    }
+        let blend_mode = draw.paint.blend_mode;
+        let mask = draw.mask.map(|mask| mask.mask().clone());
 
-    /// Stroke a path.
-    pub fn stroke_path(
-        &mut self,
-        path: &BezPath,
-        stroke: &Stroke,
-        paint: impl Into<Paint>,
-        transform: Affine,
-        mask: Option<&Mask>,
-    ) {
-        let paint = paint.into();
-        let transform = self.path_transform(transform);
-        let Some(encoded) = self.encode_paint(&paint, transform) else {
-            return;
-        };
-        self.dispatcher.stroke_path(
-            path,
-            stroke,
-            transform,
-            encoded,
-            paint.blend_mode,
-            mask.cloned(),
-        );
-    }
-
-    /// Fill a rectangle.
-    pub fn fill_rect(
-        &mut self,
-        rect: &Rect,
-        paint: impl Into<Paint>,
-        transform: Affine,
-        mask: Option<&Mask>,
-    ) {
-        let paint = paint.into();
-        let transform = self.path_transform(transform);
-        let Some(encoded) = self.encode_paint(&paint, transform) else {
-            return;
-        };
-        let aliasing_threshold = self.aliasing_threshold();
-
-        // Fast path: Use optimized rect filling if we have no skew in the path transform
-        // and anti-aliasing is enabled.
-        // TODO: Maybe also support no anti-aliasing in the fast path
-        if let Some(transformed_rect) = into_fast_path_rect(*rect, &transform, aliasing_threshold) {
-            self.dispatcher.fill_rect_fast(
-                &transformed_rect,
-                encoded,
-                paint.blend_mode,
-                mask.cloned(),
-            );
-        } else {
-            // Fall back to path-based rendering for rotated/skewed transforms.
-            self.rect_to_temp_path(rect);
-            self.dispatcher.fill_path(
-                &self.temp_path,
-                Fill::NonZero,
-                transform,
-                encoded,
-                paint.blend_mode,
-                mask.cloned(),
-            );
+        match draw.shape {
+            Shape::Rect(rect) => {
+                // Fast path: Use optimized rect filling if we have no skew in the path transform
+                // and anti-aliasing is enabled.
+                // TODO: Maybe also support no anti-aliasing in the fast path
+                if let Some(transformed_rect) =
+                    into_fast_path_rect(rect, &transform, draw.aliasing_threshold)
+                {
+                    self.dispatcher
+                        .fill_rect_fast(&transformed_rect, encoded, blend_mode, mask);
+                } else {
+                    // Fall back to path-based rendering for rotated/skewed transforms.
+                    self.rect_to_temp_path(&rect);
+                    self.dispatcher.fill_path(
+                        &self.temp_path,
+                        draw.fill_rule,
+                        transform,
+                        encoded,
+                        blend_mode,
+                        draw.aliasing_threshold,
+                        mask,
+                    );
+                }
+            }
+            Shape::Path(path) => {
+                self.dispatcher.fill_path(
+                    path,
+                    draw.fill_rule,
+                    transform,
+                    encoded,
+                    blend_mode,
+                    draw.aliasing_threshold,
+                    mask,
+                );
+            }
         }
     }
 
-    /// Stroke a rectangle.
-    pub fn stroke_rect(
-        &mut self,
-        rect: &Rect,
-        stroke: &Stroke,
-        paint: impl Into<Paint>,
-        transform: Affine,
-        mask: Option<&Mask>,
-    ) {
-        let paint = paint.into();
-        let transform = self.path_transform(transform);
-        let Some(encoded) = self.encode_paint(&paint, transform) else {
+    /// Stroke a shape.
+    pub fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = self.encode_paint(draw.paint, transform) else {
             return;
         };
-        self.rect_to_temp_path(rect);
+        let path = match draw.shape {
+            Shape::Rect(rect) => {
+                self.rect_to_temp_path(&rect);
+                &self.temp_path
+            }
+            Shape::Path(path) => path,
+        };
         self.dispatcher.stroke_path(
-            &self.temp_path,
-            stroke,
+            path,
+            draw.stroke,
             transform,
             encoded,
-            paint.blend_mode,
-            mask.cloned(),
+            draw.paint.blend_mode,
+            draw.aliasing_threshold,
+            draw.mask.map(|mask| mask.mask().clone()),
         );
     }
 
@@ -484,6 +356,7 @@ impl RenderContext {
             transform,
             encoded,
             blend_mode,
+            None,
             mask.cloned(),
         );
     }
@@ -523,8 +396,15 @@ impl RenderContext {
             return;
         };
 
-        self.dispatcher
-            .fill_path(path, fill, transform, encoded, blend_mode, mask.cloned());
+        self.dispatcher.fill_path(
+            path,
+            fill,
+            transform,
+            encoded,
+            blend_mode,
+            None,
+            mask.cloned(),
+        );
     }
 
     /// Creates a builder for drawing a run of glyphs that have the same attributes.
@@ -533,7 +413,7 @@ impl RenderContext {
         &'a mut self,
         resources: &'a mut Resources,
         font: &crate::peniko::FontData,
-        paint: impl Into<Paint>,
+        paint: impl Into<PaintRef<'a>>,
         transform: Affine,
         mask: Option<&Mask>,
     ) -> GlyphRunBuilder<'a> {
@@ -560,19 +440,30 @@ impl RenderContext {
     pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
         let mask = layer
             .mask
-            .filter(|m| m.width() == self.width && m.height() == self.height);
+            .map(|mask| mask.mask())
+            .filter(|m| m.width() == self.width && m.height() == self.height)
+            .cloned();
         let opacity = layer.opacity.clamp(0.0, 1.0);
         let layer_transform = self.path_transform(transform);
         let filter_data = layer
             .filter
             .map(|filter| FilterData::new(filter, layer_transform));
 
+        let clip_path = match layer.clip.map(|clip| clip.shape) {
+            Some(Shape::Rect(rect)) => {
+                self.rect_to_temp_path(&rect);
+                Some(&self.temp_path)
+            }
+            Some(Shape::Path(path)) => Some(path),
+            None => None,
+        };
         self.dispatcher.push_layer(
-            layer.clip.map(|clip| clip.path),
-            layer.clip.map_or(Fill::NonZero, |clip| clip.fill),
+            clip_path,
+            layer.clip.map_or(Fill::NonZero, |clip| clip.fill_rule),
             layer_transform,
             layer.blend_mode,
             opacity,
+            layer.clip.and_then(|clip| clip.aliasing_threshold),
             mask,
             filter_data,
         );
@@ -605,24 +496,34 @@ impl RenderContext {
         }
     }
 
-    /// Push a new clip path to the clip stack.
+    /// Push a new clip shape to the clip stack.
     ///
     /// See the explanation in the [clipping](https://github.com/linebender/vello/tree/main/vello_cpu/examples)
     /// example for how this method differs from clip layers.
-    pub fn push_clip_path<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+    pub fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
         let clip = clip.into();
-        self.dispatcher
-            .push_clip_path(clip.path, clip.fill, transform);
-    }
-
-    /// Push a rectangular clip path.
-    pub fn push_clip_rect(&mut self, rect: &Rect, transform: Affine) {
-        if let Some(rect) = into_fast_path_rect(*rect, &transform, self.aliasing_threshold()) {
-            self.dispatcher.push_clip_rect(&rect);
-        } else {
-            self.rect_to_temp_path(rect);
-            self.dispatcher
-                .push_clip_path(&self.temp_path, Fill::NonZero, transform);
+        match clip.shape {
+            Shape::Rect(rect) => {
+                if let Some(rect) = into_fast_path_rect(rect, &transform, clip.aliasing_threshold) {
+                    self.dispatcher.push_clip_rect(&rect);
+                } else {
+                    self.rect_to_temp_path(&rect);
+                    self.dispatcher.push_clip_path(
+                        &self.temp_path,
+                        clip.fill_rule,
+                        transform,
+                        clip.aliasing_threshold,
+                    );
+                }
+            }
+            Shape::Path(path) => {
+                self.dispatcher.push_clip_path(
+                    path,
+                    clip.fill_rule,
+                    transform,
+                    clip.aliasing_threshold,
+                );
+            }
         }
     }
 
@@ -802,7 +703,9 @@ impl ImageResolver for ImageRegistry {
 mod tests {
     #[cfg(feature = "text")]
     use crate::peniko::{Blob, FontData};
-    use crate::{Layer, RasterizerSettings, RenderContext, ResetOptions, Resources, TargetInit};
+    use crate::{
+        FillDraw, Layer, RasterizerSettings, RenderContext, ResetOptions, Resources, TargetInit,
+    };
     #[cfg(feature = "text")]
     use alloc::sync::Arc;
     use alloc::vec;
@@ -811,8 +714,6 @@ mod tests {
     use vello_common::color::PremulRgba8;
     use vello_common::color::palette::css::{BLACK, BLUE, RED};
     use vello_common::kurbo::{Affine, Rect, Shape};
-    #[cfg(any(feature = "multithreading", feature = "text"))]
-    use vello_common::peniko::Fill;
     use vello_common::peniko::ImageAlphaType;
     use vello_common::pixmap::{PixelMetadata, Pixmap, PixmapMut};
     use vello_common::tile::Tile;
@@ -847,7 +748,7 @@ mod tests {
 
     fn red_rect_context(width: u16, height: u16, rect: Rect) -> RenderContext {
         let mut ctx = RenderContext::new(width, height);
-        ctx.fill_rect(&rect, RED, Affine::IDENTITY, None);
+        ctx.fill(FillDraw::new(rect, RED));
         ctx.flush();
         ctx
     }
@@ -857,12 +758,7 @@ mod tests {
         let mut ctx = RenderContext::new(100, 100);
 
         for _ in 0..(usize::from(u16::MAX) + 1).div_ceil(usize::from(Tile::HEIGHT * Tile::WIDTH)) {
-            ctx.fill_rect(
-                &Rect::new(0.0, 0.0, 1.0, 1.0),
-                BLACK,
-                Affine::IDENTITY,
-                None,
-            );
+            ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 1.0, 1.0), BLACK));
         }
 
         let clip = Rect::new(20.0, 20.0, 180.0, 180.0).to_path(0.1);
@@ -881,7 +777,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        ctx.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
+        ctx.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
         ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
         ctx.pop_clip();
     }
@@ -896,7 +792,7 @@ mod tests {
             },
         );
         ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
-        ctx.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
+        ctx.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
         ctx.pop_layer();
     }
 
@@ -1019,7 +915,7 @@ mod tests {
             assert_eq!(ctx.width(), 4);
             assert_eq!(ctx.height(), 8);
 
-            ctx.fill_rect(&Rect::new(0.0, 0.0, 4.0, 8.0), BLUE, Affine::IDENTITY, None);
+            ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 4.0, 8.0), BLUE));
             ctx.flush();
             ctx.render(&mut pixmap, &mut resources);
 
@@ -1096,12 +992,10 @@ mod tests {
     #[test]
     fn render_preserves_target_under_translucent_draw() {
         let mut ctx = RenderContext::new(1, 1);
-        ctx.fill_rect(
-            &Rect::new(0.0, 0.0, 1.0, 1.0),
+        ctx.fill(FillDraw::new(
+            Rect::new(0.0, 0.0, 1.0, 1.0),
             RED.with_alpha(0.5),
-            Affine::IDENTITY,
-            None,
-        );
+        ));
         ctx.flush();
 
         let mut resources = Resources::new();
@@ -1177,7 +1071,6 @@ mod tests {
         let settings = RenderSettings {
             level: Level::try_detect().unwrap_or(Level::baseline()),
             num_threads: 1,
-            ..RenderSettings::default()
         };
         let rasterizer_settings = RasterizerSettings {
             render_mode: RenderMode::OptimizeQuality,
@@ -1187,13 +1080,10 @@ mod tests {
         let mut resources = Resources::new();
         let mut ctx = RenderContext::new_with(200, 200, settings);
         ctx.reset();
-        ctx.fill_path(
+        ctx.fill(FillDraw::new(
             &Rect::new(0.0, 0.0, 100.0, 100.0).to_path(0.1),
-            Fill::NonZero,
             BLACK,
-            Affine::IDENTITY,
-            None,
-        );
+        ));
         ctx.flush();
         ctx.render_with(&mut pixmap, &mut resources, rasterizer_settings);
         ctx.flush();
@@ -1216,12 +1106,7 @@ mod tests {
         let mut resources = Resources::new();
         let mut pixmap = Pixmap::new(100, 100);
 
-        ctx.fill_rect(
-            &Rect::new(0.0, 0.0, 100.0, 100.0),
-            BLACK,
-            Affine::IDENTITY,
-            None,
-        );
+        ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), BLACK));
         ctx.flush();
         ctx.render(&mut pixmap, &mut resources);
 
@@ -1232,7 +1117,7 @@ mod tests {
 
     #[cfg(feature = "multithreading")]
     #[test]
-    fn multithreaded_push_clip_path_before_draw() {
+    fn multithreaded_push_clip_before_draw() {
         use crate::RenderSettings;
 
         let mut ctx = RenderContext::new_with(
@@ -1246,7 +1131,7 @@ mod tests {
         let clip = Rect::new(0.0, 0.0, 50.0, 50.0).to_path(0.1);
 
         // Just make sure we don't panic.
-        ctx.push_clip_path(&clip, Affine::IDENTITY);
+        ctx.push_clip(&clip, Affine::IDENTITY);
         ctx.flush();
         ctx.pop_clip();
         ctx.flush();
@@ -1269,12 +1154,7 @@ mod tests {
         // Note: This test only works if we draw enough rectangles
         // to trigger a batch send.
         for _ in 0..300 {
-            ctx.fill_rect(
-                &Rect::new(0.0, 0.0, 100., 100.0),
-                BLACK,
-                Affine::IDENTITY,
-                None,
-            );
+            ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100., 100.0), BLACK));
         }
 
         ctx.reset();
@@ -1298,12 +1178,7 @@ mod tests {
             // Note: This test only works if we draw enough rectangles
             // to trigger a batch send.
             for _ in 0..300 {
-                ctx.fill_rect(
-                    &Rect::new(0.0, 0.0, 100., 100.0),
-                    BLACK,
-                    Affine::IDENTITY,
-                    None,
-                );
+                ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100., 100.0), BLACK));
             }
 
             drop(ctx);
@@ -1325,19 +1200,11 @@ mod tests {
         let mut resources = Resources::new();
         let mut ctx = RenderContext::new(100, 100);
 
-        ctx.fill_rect(
-            &Rect::new(0.0, 0.0, 10.0, 10.0),
-            BLACK,
-            Affine::IDENTITY,
-            None,
-        );
-        ctx.fill_path(
+        ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 10.0, 10.0), BLACK));
+        ctx.fill(FillDraw::new(
             &Rect::new(10.0, 10.0, 20.0, 20.0).to_path(0.1),
-            Fill::NonZero,
             BLACK,
-            Affine::IDENTITY,
-            None,
-        );
+        ));
         ctx.glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY, None)
             .fill_glyphs(glyphs.into_iter())
             .unwrap();

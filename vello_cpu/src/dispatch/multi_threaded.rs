@@ -112,13 +112,7 @@ pub(crate) struct MultiThreadedDispatcher {
 }
 
 impl MultiThreadedDispatcher {
-    pub(crate) fn new(
-        width: u16,
-        height: u16,
-        num_threads: u16,
-        level: Level,
-        aliasing_threshold: Option<u8>,
-    ) -> Self {
+    pub(crate) fn new(width: u16, height: u16, num_threads: u16, level: Level) -> Self {
         let thread_pool = ThreadPoolBuilder::new()
             .num_threads(num_threads as usize)
             .build()
@@ -133,7 +127,7 @@ impl MultiThreadedDispatcher {
             // Create all workers once in `new`, so that later on we can just call`.get().unwrap()`.
             thread_pool.spawn_broadcast(move |_| {
                 let thread_id = thread_ids.fetch_add(1, Ordering::SeqCst);
-                let worker = Worker::new(width, height, thread_id, level, aliasing_threshold);
+                let worker = Worker::new(width, height, thread_id, level);
 
                 let _ = workers.get_or(|| RefCell::new(worker));
             });
@@ -156,7 +150,7 @@ impl MultiThreadedDispatcher {
             recorder: CommandRecorder::new(width, height),
             task_sender: None,
             recorded_command_receiver: None,
-            strip_generator: StripGenerator::new(width, height, level, aliasing_threshold),
+            strip_generator: StripGenerator::new(width, height, level),
             strip_storage: StripStorage::new(GenerationMode::Append),
             level,
             alpha_storage,
@@ -476,6 +470,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         transform: Affine,
         paint: PaintHandle,
         blend_mode: BlendMode,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     ) {
         let start = self.allocation_group.path.len() as u32;
@@ -487,6 +482,7 @@ impl Dispatcher for MultiThreadedDispatcher {
             paint,
             fill_rule,
             blend_mode,
+            aliasing_threshold,
             mask,
         });
     }
@@ -498,6 +494,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         transform: Affine,
         paint: PaintHandle,
         blend_mode: BlendMode,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     ) {
         let start = self.allocation_group.path.len() as u32;
@@ -509,6 +506,7 @@ impl Dispatcher for MultiThreadedDispatcher {
             paint,
             stroke: stroke.clone(),
             blend_mode,
+            aliasing_threshold,
             mask,
         });
     }
@@ -535,6 +533,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         clip_transform: Affine,
         blend_mode: BlendMode,
         opacity: f32,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
         filter_data: Option<FilterData>,
     ) {
@@ -559,6 +558,7 @@ impl Dispatcher for MultiThreadedDispatcher {
             opacity,
             mask,
             fill_rule,
+            aliasing_threshold,
         });
         self.clip_nesting.push_layer();
     }
@@ -680,7 +680,13 @@ impl Dispatcher for MultiThreadedDispatcher {
         }
     }
 
-    fn push_clip_path(&mut self, path: &BezPath, fill_rule: Fill, transform: Affine) {
+    fn push_clip_path(
+        &mut self,
+        path: &BezPath,
+        fill_rule: Fill,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+    ) {
         self.flush_tasks();
         self.clip_nesting.push_clip();
         self.clip_context.push_clip_path(
@@ -688,6 +694,7 @@ impl Dispatcher for MultiThreadedDispatcher {
             &mut self.strip_generator,
             fill_rule,
             transform,
+            aliasing_threshold,
         );
     }
 
@@ -844,6 +851,7 @@ pub(crate) enum RenderTaskType {
         paint: PaintHandle,
         fill_rule: Fill,
         blend_mode: BlendMode,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     },
     StrokePath {
@@ -852,6 +860,7 @@ pub(crate) enum RenderTaskType {
         paint: PaintHandle,
         stroke: Stroke,
         blend_mode: BlendMode,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     },
     PushLayer {
@@ -860,6 +869,7 @@ pub(crate) enum RenderTaskType {
         opacity: f32,
         mask: Option<Mask>,
         fill_rule: Fill,
+        aliasing_threshold: Option<u8>,
     },
     PopLayer,
 }
@@ -945,7 +955,7 @@ mod tests {
     /// Ensure we don't cause a memory leak.
     #[test]
     fn allocations() {
-        let mut dispatcher = MultiThreadedDispatcher::new(100, 100, 4, Level::new(), None);
+        let mut dispatcher = MultiThreadedDispatcher::new(100, 100, 4, Level::new());
         for _ in 0..20 {
             dispatcher.fill_path(
                 &Rect::new(0.0, 0.0, 50.0, 50.0).to_path(0.1),
@@ -953,6 +963,7 @@ mod tests {
                 Affine::IDENTITY,
                 PaintHandle::Solid(PremulColor::from_alpha_color(BLUE)),
                 BlendMode::default(),
+                None,
                 None,
             );
             dispatcher.flush();
@@ -966,7 +977,7 @@ mod tests {
 
     #[test]
     fn fast_rect_is_dispatched_without_path_elements() {
-        let mut dispatcher = MultiThreadedDispatcher::new(100, 100, 2, Level::new(), None);
+        let mut dispatcher = MultiThreadedDispatcher::new(100, 100, 2, Level::new());
         let rect = Rect::new(10.25, 20.5, 70.75, 80.0);
 
         dispatcher.fill_rect_fast(

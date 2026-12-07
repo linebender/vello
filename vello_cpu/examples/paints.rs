@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::{io::Cursor, path::Path};
 use vello_cpu::{
-    Image, ImageSource, Paint, Pixmap, RenderContext, Resources,
+    FillDraw, Image, ImageSource, Paint, Pixmap, RenderContext, Resources,
     color::palette::css::{BLUE, CYAN, DEEP_PINK, MAGENTA, NAVY, ORANGE, PURPLE, WHITE, YELLOW},
     kurbo::{Affine, Point, Rect},
     peniko::{
@@ -25,28 +25,19 @@ fn main() {
     // All you need to is to construct the given gradient/pattern and pass it
     // as the paint of a drawing operation. In this case, we are drawing a
     // linear gradient.
-    ctx.fill_rect(
-        &base_rect,
-        linear_gradient(&base_rect),
-        Affine::IDENTITY,
-        None,
-    );
+    ctx.fill(FillDraw::new(base_rect, &linear_gradient(&base_rect)));
 
     // Since we are applying a transform to the rectangle, the radial
     // gradient will also be affected by that.
-    ctx.fill_rect(
-        &base_rect,
-        radial_gradient(&base_rect),
-        Affine::translate((250.0, 0.0)),
-        None,
+    ctx.fill(
+        FillDraw::new(base_rect, &radial_gradient(&base_rect))
+            .with_transform(Affine::translate((250.0, 0.0))),
     );
 
     // Sweep gradient are also supported.
-    ctx.fill_rect(
-        &base_rect,
-        sweep_gradient(&base_rect),
-        Affine::translate((0.0, 250.0)),
-        None,
+    ctx.fill(
+        FillDraw::new(base_rect, &sweep_gradient(&base_rect))
+            .with_transform(Affine::translate((0.0, 250.0))),
     );
 
     // Finally, we can use image patterns with different extend modes.
@@ -54,7 +45,7 @@ fn main() {
     // paint instead of the shape you are drawing, you can do that using the
     // transform of the paint.
     let paint = Paint::new_image(pattern()).with_transform(Affine::scale(15.0));
-    ctx.fill_rect(&base_rect, paint, Affine::translate((250.0, 250.0)), None);
+    ctx.fill(FillDraw::new(base_rect, &paint).with_transform(Affine::translate((250.0, 250.0))));
 
     ctx.flush();
 
