@@ -11,7 +11,6 @@
 //! [`Arc<Pixmap>`]s here, so the CPU renderer can read pixels directly without
 //! any GPU upload step.
 
-use crate::render::DEFAULT_GLYPH_ATLAS_SIZE;
 use crate::{
     Image, ImageSource, PaintType, Pixmap, RasterizerSettings, RenderContext, RenderMode,
     RenderSettings, Resources, TargetInit, color, kurbo, peniko,
@@ -58,14 +57,14 @@ pub(crate) struct GlyphAtlasResources {
 
 impl GlyphAtlasResources {
     pub(crate) fn with_config(
-        page_width: u16,
-        page_height: u16,
+        atlas_config: AtlasConfig,
         level: Level,
         eviction_config: GlyphCacheConfig,
     ) -> Self {
+        let (page_width, page_height) = atlas_config.atlas_size;
         Self {
             glyph_atlas: GlyphAtlas::with_config(eviction_config),
-            image_cache: ImageCache::new_with_config(AtlasConfig::default()),
+            image_cache: ImageCache::new_with_config(atlas_config),
             glyph_renderer: None,
             pixmaps: Vec::new(),
             page_width,
@@ -114,8 +113,7 @@ impl Resources {
     fn ensure_glyph_resources(&mut self, level: Level) {
         if self.glyph_resources.is_none() {
             self.glyph_resources = Some(GlyphAtlasResources::with_config(
-                DEFAULT_GLYPH_ATLAS_SIZE,
-                DEFAULT_GLYPH_ATLAS_SIZE,
+                self.memory_settings.glyph_atlas_config,
                 level,
                 GlyphCacheConfig::default(),
             ));
