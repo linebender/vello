@@ -31,7 +31,10 @@ use vello_common::peniko;
 #[derive(Debug)]
 pub(crate) struct GlyphAtlasResources {
     pub(crate) glyph_atlas: GlyphAtlas,
-    pub(crate) glyph_renderer: Scene,
+    /// Draws glyphs into the atlas; created when the first glyph is drawn.
+    glyph_renderer: Option<Scene>,
+    /// Size of the atlas pages, which is also the size of `glyph_renderer`.
+    atlas_size: (u16, u16),
 }
 
 impl GlyphAtlasResources {
@@ -42,7 +45,8 @@ impl GlyphAtlasResources {
     ) -> Self {
         Self {
             glyph_atlas: GlyphAtlas::with_config(eviction_config),
-            glyph_renderer: Scene::new(atlas_width, atlas_height),
+            glyph_renderer: None,
+            atlas_size: (atlas_width, atlas_height),
         }
     }
 
@@ -80,15 +84,13 @@ impl Resources {
             glyph_resources
                 .glyph_atlas
                 .replay_pending_atlas_commands(|recorder| {
-                    glyph_resources.glyph_renderer.reset();
-                    replay_atlas_commands(
-                        &mut recorder.commands,
-                        &mut glyph_resources.glyph_renderer,
-                    );
-                    f(
-                        &glyph_resources.glyph_renderer,
-                        AtlasId::new(recorder.page_index),
-                    )
+                    let (width, height) = glyph_resources.atlas_size;
+                    let glyph_renderer = glyph_resources
+                        .glyph_renderer
+                        .get_or_insert_with(|| Scene::new(width, height));
+                    glyph_renderer.reset();
+                    replay_atlas_commands(&mut recorder.commands, glyph_renderer);
+                    f(glyph_renderer, AtlasId::new(recorder.page_index))
                 })?;
         }
 
