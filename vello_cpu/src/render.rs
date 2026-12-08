@@ -1585,6 +1585,37 @@ mod tests {
 
     #[cfg(feature = "text")]
     #[test]
+    fn glyph_atlas_renderer_is_created_when_a_glyph_is_drawn_into_the_atlas() {
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 40,
+            x: 20.0,
+            y: 50.0,
+        }];
+
+        let mut resources = Resources::new();
+        let mut ctx = RenderContext::new(100, 100);
+        ctx.glyph_run(&mut resources, &font)
+            .font_size(40.0)
+            .atlas_cache(true)
+            .fill_glyphs(glyphs.into_iter())
+            .unwrap();
+
+        let glyph_resources = resources.glyph_resources.as_ref().unwrap();
+        assert!(glyph_resources.glyph_renderer.is_none());
+
+        ctx.flush();
+        let mut pixmap = Pixmap::new(100, 100);
+        ctx.render(&mut pixmap, &mut resources);
+
+        let glyph_resources = resources.glyph_resources.as_ref().unwrap();
+        assert!(glyph_resources.glyph_renderer.is_some());
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
     fn memory_settings_set_glyph_atlas_page_size() {
         use crate::{AtlasConfig, HintCacheConfig, MemorySettings};
 
