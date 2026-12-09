@@ -13,6 +13,8 @@ use crate::filter::gaussian_blur::{GaussianBlur, transform_blur_params};
 use crate::filter::offset::Offset;
 use crate::filter_effects::{Filter, FilterPrimitive};
 use crate::geometry::{PaddingU16, RectU16, SizeU16};
+#[cfg(not(feature = "std"))]
+use crate::kurbo::common::FloatFuncs as _;
 use crate::kurbo::{Affine, Rect, Vec2};
 use crate::math::snap_up;
 use crate::tile::Tile;
@@ -302,13 +304,14 @@ impl FilterData {
     }
 }
 
-/// Transform an offset's dx/dy using the affine transformation's linear part.
-///
-/// # Returns
-/// A tuple of (`scaled_dx`, `scaled_dy`) in device space.
+/// Transform an offset to device space and round each component to a whole pixel.
+/// Half-pixel offsets round away from zero on both renderers.
 fn transform_offset_params(dx: f32, dy: f32, transform: &Affine) -> (f32, f32) {
     let offset = Vec2::new(dx as f64, dy as f64);
     let [a, b, c, d, _, _] = transform.as_coeffs();
     let transformed_offset = Vec2::new(a * offset.x + c * offset.y, b * offset.x + d * offset.y);
-    (transformed_offset.x as f32, transformed_offset.y as f32)
+    (
+        (transformed_offset.x as f32).round(),
+        (transformed_offset.y as f32).round(),
+    )
 }

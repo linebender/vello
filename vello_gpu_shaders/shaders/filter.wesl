@@ -228,8 +228,8 @@ fn fs_main(
                 dxdy = vec2<f32>(get_offset_dx(filter_texel0), get_offset_dy(filter_texel0));
             }
 
-            // CPU version uses normal round but WGSL round with ties even, so we use floor + 0.5 instead.
-            return sample_source_checked(source_origin, source_size, rel_coord - floor(dxdy + 0.5));
+            // Filter preparation has already rounded the offset to whole device pixels.
+            return sample_source_checked(source_origin, source_size, rel_coord - dxdy);
         }
         case PASS_DOWNSCALE {
             return downscale(
