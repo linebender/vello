@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Added
+
+- Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support.
+
 ### Changed
 
 - Non-isolated clips (`push_clip_path` and `push_clip_rect`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])

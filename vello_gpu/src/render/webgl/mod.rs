@@ -20,7 +20,6 @@
 only break in edge cases, and some of them are also only related to conversions from f64 to f32."
 )]
 
-#[cfg(feature = "text")]
 mod atlas;
 mod bindings;
 mod error;
@@ -45,9 +44,9 @@ pub use error::{
 pub use init::{ShaderCompilationStats, WebGlRendererInit, WebGlRendererInitStatus};
 pub use target::{WebGlRenderTarget, WebGlTextureTarget};
 
-#[cfg(feature = "text")]
 use crate::RenderError;
 use crate::render::common::ScenePreparer;
+use crate::resources::PixmapImages;
 use crate::{
     ClearSettings, RenderSize, Resources, TargetInit,
     scene::Scene,
@@ -55,7 +54,6 @@ use crate::{
     target::{DrawPassTarget, RootTarget},
 };
 use alloc::vec::Vec;
-#[cfg(feature = "text")]
 use atlas::write_pixmap_to_atlas;
 #[cfg(feature = "text")]
 use glifo::PendingClearRect;
@@ -65,7 +63,6 @@ use vello_common::color::{AlphaColor, Srgb};
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::image_cache::ImageCache;
 use vello_common::multi_atlas::{AtlasConfig, AtlasId};
-#[cfg(feature = "text")]
 use vello_common::{paint::ImageId, pixmap::Pixmap};
 use web_sys::{WebGl2RenderingContext, WebGlRenderbuffer, WebGlTexture};
 
@@ -177,8 +174,13 @@ impl WebGlRenderer {
     ///
     /// To render without any texture bindings, you can pass an empty [`WebGlTextureBindings`].
     ///
+    /// Pixmap images drawn by the scene are uploaded into the renderer's image atlas, and stay
+    /// there while subsequent scenes draw them. This returns [`WebGlError::Render`] containing
+    /// [`RenderError::PixmapAtlasAllocation`] if one doesn't fit.
+    ///
     /// [`TextureId`]: vello_common::TextureId
     /// [`RenderError::MissingTextureBinding`]: crate::RenderError::MissingTextureBinding
+    /// [`RenderError::PixmapAtlasAllocation`]: crate::RenderError::PixmapAtlasAllocation
     pub fn render(
         &mut self,
         scene: &Scene,
@@ -209,6 +211,16 @@ impl WebGlRenderer {
             },
         )?;
 
+        resources.upload_pixmaps(
+            self,
+            &scene.encoded_paints,
+            Self::clear_atlas_region,
+            |renderer, image_cache, image_id, pixmap| {
+                let offset = image_cache.get(image_id).unwrap().offset;
+                renderer.write_to_atlas(image_cache, image_id, pixmap, offset)
+            },
+        )?;
+
         let render_size = target.size(&self.gl);
         let target_init = TargetInit::Clear(ClearSettings::Viewport {
             color: options.clear_color,
@@ -217,6 +229,7 @@ impl WebGlRenderer {
             WebGlRenderTarget::DrawingBuffer => self.render_scene(
                 scene,
                 &resources.image_cache,
+                Some(&resources.pixmap_images),
                 &render_size,
                 target_init,
                 RootTarget::UserSurface,
@@ -229,6 +242,7 @@ impl WebGlRenderer {
                 renderer.render_scene(
                     scene,
                     &resources.image_cache,
+                    Some(&resources.pixmap_images),
                     &render_size,
                     target_init,
                     RootTarget::UserSurface,
@@ -292,6 +306,7 @@ impl WebGlRenderer {
             renderer.render_scene(
                 scene,
                 &dummy_image_cache,
+                None,
                 &atlas_render_size,
                 TargetInit::SrcOver,
                 RootTarget::AtlasLayer,
@@ -334,6 +349,7 @@ impl WebGlRenderer {
         &mut self,
         scene: &Scene,
         image_cache: &ImageCache,
+        pixmap_images: Option<&PixmapImages>,
         render_size: &RenderSize,
         target_init: TargetInit<'_>,
         root_output_target: RootTarget,
@@ -349,6 +365,7 @@ impl WebGlRenderer {
         let schedule = self.scene_preparer.prepare(
             scene,
             image_cache,
+            pixmap_images,
             root_output_target,
             RectU16::visible_scene_bounds(
                 scene.recorder.scene_size,
@@ -430,7 +447,6 @@ impl WebGlRenderer {
         &self.gl
     }
 
-    #[cfg(feature = "text")]
     fn write_to_atlas(
         &mut self,
         image_cache: &ImageCache,
@@ -452,7 +468,6 @@ impl WebGlRenderer {
         )
     }
 
-    #[cfg(feature = "text")]
     /// Clear a specific region of an atlas texture.
     fn clear_atlas_region(
         &mut self,
