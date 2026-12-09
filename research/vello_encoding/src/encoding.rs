@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::DrawBeginClip;
+use crate::ramp_cache::RampInterpolation;
 
 use super::{
     DrawBlurRoundedRect, DrawColor, DrawImage, DrawLinearGradient, DrawRadialGradient,
@@ -127,6 +128,8 @@ impl Encoding {
                         stops,
                         extend,
                         interpolation_alpha_space,
+                        interpolation_color_space,
+                        hue_direction,
                     } => {
                         let stops = stops.start + stops_base..stops.end + stops_base;
                         Patch::Ramp {
@@ -134,6 +137,8 @@ impl Encoding {
                             stops,
                             extend: *extend,
                             interpolation_alpha_space: *interpolation_alpha_space,
+                            interpolation_color_space: *interpolation_color_space,
+                            hue_direction: *hue_direction,
                         }
                     }
                     Patch::GlyphRun { index } => Patch::GlyphRun {
@@ -284,60 +289,53 @@ impl Encoding {
                 };
                 self.encode_color(color);
             }
-            BrushRef::Gradient(gradient) => match gradient.kind {
-                GradientKind::Linear(LinearGradientPosition { start, end }) => {
-                    self.encode_linear_gradient(
-                        DrawLinearGradient {
+            BrushRef::Gradient(gradient) => {
+                let draw = match gradient.kind {
+                    GradientKind::Linear(LinearGradientPosition { start, end }) => {
+                        GradientDraw::Linear(DrawLinearGradient {
                             index: 0,
                             p0: point_to_f32(start),
                             p1: point_to_f32(end),
-                        },
-                        gradient.stops.iter().copied(),
-                        alpha,
-                        gradient.extend,
-                        gradient.interpolation_alpha_space,
-                    );
-                }
-                GradientKind::Radial(RadialGradientPosition {
-                    start_center,
-                    start_radius,
-                    end_center,
-                    end_radius,
-                }) => {
-                    self.encode_radial_gradient(
-                        DrawRadialGradient {
-                            index: 0,
-                            p0: point_to_f32(start_center),
-                            p1: point_to_f32(end_center),
-                            r0: start_radius,
-                            r1: end_radius,
-                        },
-                        gradient.stops.iter().copied(),
-                        alpha,
-                        gradient.extend,
-                        gradient.interpolation_alpha_space,
-                    );
-                }
-                GradientKind::Sweep(SweepGradientPosition {
-                    center,
-                    start_angle,
-                    end_angle,
-                }) => {
-                    use core::f32::consts::TAU;
-                    self.encode_sweep_gradient(
-                        DrawSweepGradient {
+                        })
+                    }
+                    GradientKind::Radial(RadialGradientPosition {
+                        start_center,
+                        start_radius,
+                        end_center,
+                        end_radius,
+                    }) => GradientDraw::Radial(DrawRadialGradient {
+                        index: 0,
+                        p0: point_to_f32(start_center),
+                        p1: point_to_f32(end_center),
+                        r0: start_radius,
+                        r1: end_radius,
+                    }),
+                    GradientKind::Sweep(SweepGradientPosition {
+                        center,
+                        start_angle,
+                        end_angle,
+                    }) => {
+                        use core::f32::consts::TAU;
+                        GradientDraw::Sweep(DrawSweepGradient {
                             index: 0,
                             p0: point_to_f32(center),
                             t0: start_angle / TAU,
                             t1: end_angle / TAU,
-                        },
-                        gradient.stops.iter().copied(),
-                        alpha,
-                        gradient.extend,
-                        gradient.interpolation_alpha_space,
-                    );
-                }
-            },
+                        })
+                    }
+                };
+                self.encode_gradient(
+                    draw,
+                    gradient.stops.iter().copied(),
+                    alpha,
+                    gradient.extend,
+                    RampInterpolation {
+                        color_space: gradient.interpolation_cs,
+                        alpha_space: gradient.interpolation_alpha_space,
+                        hue_direction: gradient.hue_direction,
+                    },
+                );
+            }
             BrushRef::Image(image) => {
                 self.encode_image(image, alpha);
             }
@@ -361,17 +359,13 @@ impl Encoding {
         extend: Extend,
         interpolation_alpha_space: InterpolationAlphaSpace,
     ) {
-        match self.add_ramp(color_stops, alpha, extend, interpolation_alpha_space) {
-            RampStops::Empty => self.encode_color(palette::css::TRANSPARENT),
-            RampStops::One(color) => {
-                self.encode_color(color);
-            }
-            RampStops::Many => {
-                self.draw_tags.push(DrawTag::LINEAR_GRADIENT);
-                self.draw_data
-                    .extend_from_slice(bytemuck::cast_slice(bytemuck::bytes_of(&gradient)));
-            }
-        }
+        self.encode_gradient(
+            GradientDraw::Linear(gradient),
+            color_stops,
+            alpha,
+            extend,
+            RampInterpolation::srgb(interpolation_alpha_space),
+        );
     }
 
     /// Encodes a radial gradient brush.
@@ -383,24 +377,16 @@ impl Encoding {
         extend: Extend,
         interpolation_alpha_space: InterpolationAlphaSpace,
     ) {
-        // Match Skia's epsilon for radii comparison
-        const SKIA_EPSILON: f32 = 1.0 / (1 << 12) as f32;
-        if gradient.p0 == gradient.p1 && (gradient.r0 - gradient.r1).abs() < SKIA_EPSILON {
-            self.encode_color(palette::css::TRANSPARENT);
-            return;
-        }
-        match self.add_ramp(color_stops, alpha, extend, interpolation_alpha_space) {
-            RampStops::Empty => self.encode_color(palette::css::TRANSPARENT),
-            RampStops::One(color) => self.encode_color(color),
-            RampStops::Many => {
-                self.draw_tags.push(DrawTag::RADIAL_GRADIENT);
-                self.draw_data
-                    .extend_from_slice(bytemuck::cast_slice(bytemuck::bytes_of(&gradient)));
-            }
-        }
+        self.encode_gradient(
+            GradientDraw::Radial(gradient),
+            color_stops,
+            alpha,
+            extend,
+            RampInterpolation::srgb(interpolation_alpha_space),
+        );
     }
 
-    /// Encodes a radial gradient brush.
+    /// Encodes a sweep gradient brush.
     pub fn encode_sweep_gradient(
         &mut self,
         gradient: DrawSweepGradient,
@@ -409,18 +395,48 @@ impl Encoding {
         extend: Extend,
         interpolation_alpha_space: InterpolationAlphaSpace,
     ) {
-        const SKIA_DEGENERATE_THRESHOLD: f32 = 1.0 / (1 << 15) as f32;
-        if (gradient.t0 - gradient.t1).abs() < SKIA_DEGENERATE_THRESHOLD {
-            self.encode_color(palette::css::TRANSPARENT);
-            return;
-        }
-        match self.add_ramp(color_stops, alpha, extend, interpolation_alpha_space) {
+        self.encode_gradient(
+            GradientDraw::Sweep(gradient),
+            color_stops,
+            alpha,
+            extend,
+            RampInterpolation::srgb(interpolation_alpha_space),
+        );
+    }
+
+    fn encode_gradient(
+        &mut self,
+        gradient: GradientDraw,
+        color_stops: impl Iterator<Item = ColorStop>,
+        alpha: f32,
+        extend: Extend,
+        interpolation: RampInterpolation,
+    ) {
+        const SKIA_RADIAL_EPSILON: f32 = 1.0 / (1 << 12) as f32;
+        const SKIA_SWEEP_EPSILON: f32 = 1.0 / (1 << 15) as f32;
+        let (tag, data) = match &gradient {
+            GradientDraw::Linear(draw) => (DrawTag::LINEAR_GRADIENT, bytemuck::bytes_of(draw)),
+            GradientDraw::Radial(draw) => {
+                if draw.p0 == draw.p1 && (draw.r0 - draw.r1).abs() < SKIA_RADIAL_EPSILON {
+                    self.encode_color(palette::css::TRANSPARENT);
+                    return;
+                }
+                (DrawTag::RADIAL_GRADIENT, bytemuck::bytes_of(draw))
+            }
+            GradientDraw::Sweep(draw) => {
+                if (draw.t0 - draw.t1).abs() < SKIA_SWEEP_EPSILON {
+                    self.encode_color(palette::css::TRANSPARENT);
+                    return;
+                }
+                (DrawTag::SWEEP_GRADIENT, bytemuck::bytes_of(draw))
+            }
+        };
+        match self.add_ramp(color_stops, alpha, extend, interpolation) {
             RampStops::Empty => self.encode_color(palette::css::TRANSPARENT),
             RampStops::One(color) => self.encode_color(color),
             RampStops::Many => {
-                self.draw_tags.push(DrawTag::SWEEP_GRADIENT);
-                self.draw_data
-                    .extend_from_slice(bytemuck::cast_slice(bytemuck::bytes_of(&gradient)));
+                self.draw_tags.push(tag);
+                self.draw_data.extend_from_slice(bytemuck::cast_slice(data));
             }
         }
     }
@@ -531,7 +547,7 @@ impl Encoding {
         color_stops: impl Iterator<Item = ColorStop>,
         alpha: f32,
         extend: Extend,
-        interpolation_alpha_space: InterpolationAlphaSpace,
+        interpolation: RampInterpolation,
     ) -> RampStops {
         let offset = self.draw_data.len();
         let stops_start = self.resources.color_stops.len();
@@ -551,12 +567,20 @@ impl Encoding {
                     draw_data_offset: offset,
                     stops: stops_start..stops_end,
                     extend,
-                    interpolation_alpha_space,
+                    interpolation_alpha_space: interpolation.alpha_space,
+                    interpolation_color_space: interpolation.color_space,
+                    hue_direction: interpolation.hue_direction,
                 });
                 RampStops::Many
             }
         }
     }
+}
+
+enum GradientDraw {
+    Linear(DrawLinearGradient),
+    Radial(DrawRadialGradient),
+    Sweep(DrawSweepGradient),
 }
 
 /// Result for adding a sequence of color stops.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use bytemuck::{Pod, Zeroable};
+use peniko::color::{ColorSpaceTag, HueDirection};
 use peniko::{Extend, ImageData, InterpolationAlphaSpace};
 use std::ops::Range;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use super::{DrawTag, Encoding, PathTag, StreamOffsets, Style, Transform};
 
 use crate::glyph_cache::GlyphCache;
 use crate::image_cache::{ImageCache, Images};
-use crate::ramp_cache::{RampCache, Ramps};
+use crate::ramp_cache::{RampCache, RampInterpolation, Ramps};
 
 /// Layout of a packed encoding.
 #[derive(Clone, Copy, Debug, Default, Zeroable, Pod)]
@@ -423,9 +424,15 @@ impl Resolver {
                     stops,
                     extend,
                     interpolation_alpha_space,
+                    interpolation_color_space,
+                    hue_direction,
                 } => {
                     let ramp_id = self.ramp_cache.add(
-                        *interpolation_alpha_space,
+                        RampInterpolation {
+                            color_space: *interpolation_color_space,
+                            alpha_space: *interpolation_alpha_space,
+                            hue_direction: *hue_direction,
+                        },
                         &resources.color_stops[stops.clone()],
                     );
                     self.patches.push(ResolvedPatch::Ramp {
@@ -561,6 +568,10 @@ pub enum Patch {
         extend: Extend,
         /// Interpolation alpha space for the gradient.
         interpolation_alpha_space: InterpolationAlphaSpace,
+        /// Color space for interpolating the stops.
+        interpolation_color_space: ColorSpaceTag,
+        /// Hue direction when interpolating in a cylindrical color space.
+        hue_direction: HueDirection,
     },
     /// Glyph run resource.
     GlyphRun {
