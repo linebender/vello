@@ -739,6 +739,7 @@ impl Scene {
                 fill_rule,
                 aliasing_threshold,
             }) => {
+                // TODO: Retain the rect directly.
                 rect_path = rect.to_path(DEFAULT_TOLERANCE);
                 Some((&rect_path, fill_rule, layer_transform, aliasing_threshold))
             }
