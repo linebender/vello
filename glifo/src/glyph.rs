@@ -581,6 +581,13 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         let scale_props =
             GlyphScaleProperties::new(draw_props.font_size, font_info.upem, hinted, style);
         let font_embolden = scale_props.embolden_in_cache_units(font_embolden, run_size);
+        // Without `png`, the outline of a PNG bitmap glyph is only a fallback, and finding it
+        // in the atlas first would keep a provider from being asked for the image.
+        let speculate_outline = cfg!(feature = "png")
+            || !matches!(
+                bitmaps.format(),
+                Some(BitmapFormat::Sbix | BitmapFormat::Cbdt)
+            );
 
         let mut first_skipped = None;
         let mut skipped_count = 0;
@@ -620,7 +627,8 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     normalized_coords,
                 )
             });
-            if let Some(ref key) = outline_cache_key
+            if speculate_outline
+                && let Some(ref key) = outline_cache_key
                 && let Some(cached_slot) = self.atlas_cacher.get(key)
             {
                 render_cached_glyph(
@@ -821,6 +829,18 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             // ── Outline Glyphs ──────────────────────────────────────────
             // Transform and cache key were already computed at the top of the
             // loop for the speculative check. Reuse them here on a cache miss.
+            if !speculate_outline
+                && let Some(ref key) = outline_cache_key
+                && let Some(cached_slot) = self.atlas_cacher.get(key)
+            {
+                render_cached_glyph(
+                    renderer,
+                    cached_slot,
+                    outline_transform,
+                    CachedGlyphType::Outline,
+                );
+                continue;
+            }
 
             // Cache miss — fetch the outline from skrifa (expensive: parses font
             // tables), then build the path. Deferred to here so cache hits skip it.
@@ -2805,47 +2825,44 @@ mod tests {
     #[test]
     fn png_bitmap_glyph_is_drawn_from_provided_image() {
         let (font, glyph) = sbix_font_and_glyph();
-        let provided = RefCell::new(Vec::new());
-        let provider = |request: &BitmapGlyphRequest<'_>| {
-            let image = blank_image_for_png(request.png_data);
-            provided
-                .borrow_mut()
-                .push((request.key, Arc::clone(&image)));
-            BitmapGlyphImage::Ready(image)
-        };
-        let mut resources = TestResources::default();
-
-        let result = try_draw_test_glyph(
-            &font,
-            glyph,
-            false,
-            Style::Fill,
-            &mut resources,
-            Some(&provider),
-        );
-
-        assert_eq!(result, Ok(()));
-        let [(key, ref image)] = provided.borrow()[..] else {
-            panic!("expected one request");
-        };
         let strike = font
             .as_skrifa()
             .bitmap_strikes()
             .glyph_for_size(Size::new(20.0), GlyphId::new(glyph.id))
             .unwrap();
-        assert_eq!(
-            key,
-            BitmapGlyphKey {
-                font_id: font.data.id(),
-                font_index: 0,
-                glyph_id: glyph.id,
-                ppem: strike.ppem_y as u16,
-            }
-        );
-        let [ref painted] = resources.renderer.painted_pixmaps[..] else {
-            panic!("expected one painted pixmap");
-        };
-        assert!(Arc::ptr_eq(painted, image));
+
+        for style in [Style::Fill, Style::Stroke] {
+            let provided = RefCell::new(Vec::new());
+            let provider = |request: &BitmapGlyphRequest<'_>| {
+                let image = blank_image_for_png(request.png_data);
+                provided
+                    .borrow_mut()
+                    .push((request.key, Arc::clone(&image)));
+                BitmapGlyphImage::Ready(image)
+            };
+            let mut resources = TestResources::default();
+
+            let result =
+                try_draw_test_glyph(&font, glyph, false, style, &mut resources, Some(&provider));
+
+            assert_eq!(result, Ok(()));
+            let [(key, ref image)] = provided.borrow()[..] else {
+                panic!("expected one request");
+            };
+            assert_eq!(
+                key,
+                BitmapGlyphKey {
+                    font_id: font.data.id(),
+                    font_index: 0,
+                    glyph_id: glyph.id,
+                    ppem: strike.ppem_y as u16,
+                }
+            );
+            let [ref painted] = resources.renderer.painted_pixmaps[..] else {
+                panic!("expected one painted pixmap");
+            };
+            assert!(Arc::ptr_eq(painted, image));
+        }
     }
 
     #[test]
@@ -2873,6 +2890,40 @@ mod tests {
         assert_eq!(requests.get(), 1);
         assert_eq!(resources.glyph_atlas.cache_hits(), 1);
         assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
+    }
+
+    #[test]
+    fn provided_image_is_requested_again_after_eviction() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        let mut resources = TestResources {
+            glyph_atlas: GlyphAtlas::with_config(crate::GlyphCacheConfig {
+                max_entry_age: 0,
+                eviction_frequency: 1,
+                ..Default::default()
+            }),
+            ..TestResources::default()
+        };
+
+        for _ in 0..2 {
+            let result = try_draw_test_glyph(
+                &font,
+                glyph,
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+            resources.glyph_atlas.maintain(&mut resources.image_cache);
+        }
+
+        assert_eq!(requests.get(), 2);
+        assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 2);
     }
 
     #[test]
@@ -2948,6 +2999,33 @@ mod tests {
         assert_eq!(resources.glyph_atlas.cache_hits(), 1);
     }
 
+    #[cfg(not(feature = "png"))]
+    #[test]
+    fn provider_is_asked_after_outline_fallback_was_cached() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        let mut resources = TestResources::default();
+
+        draw_test_glyph(&font, glyph, true, Style::Fill, &mut resources);
+        assert_eq!(resources.glyph_atlas.len(), 1);
+        let result = try_draw_test_glyph(
+            &font,
+            glyph,
+            true,
+            Style::Fill,
+            &mut resources,
+            Some(&provider),
+        );
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(requests.get(), 1);
+        assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
+    }
+
     // The `CBDT` font has no outlines to fall back to.
     #[cfg(not(feature = "png"))]
     #[test]
@@ -3013,31 +3091,40 @@ mod tests {
         assert_eq!(resources.renderer.painted_pixmaps.len(), 1);
     }
 
+    // `sbix` places images from their bottom-left corner, and `CBDT` from their top-left one.
     #[cfg(feature = "png")]
     #[test]
     fn provided_image_is_placed_like_a_decoded_one() {
-        let (font, glyph) = sbix_font_and_glyph();
+        let cbdt_font = FontData::new(Blob::new(Arc::new(NOTO_CBTF_FONT)), 0);
+        let cbdt_glyph = Glyph {
+            id: cbdt_font.as_skrifa().charmap().map('✅').unwrap().to_u32(),
+            x: 0.0,
+            y: 0.0,
+        };
         let provider = |request: &BitmapGlyphRequest<'_>| {
             let pixmap = Pixmap::from_png(std::io::Cursor::new(request.png_data)).unwrap();
             BitmapGlyphImage::Ready(Arc::new(pixmap))
         };
-        let mut resources = TestResources::default();
 
-        draw_test_glyph(&font, glyph, false, Style::Fill, &mut resources);
-        let result = try_draw_test_glyph(
-            &font,
-            glyph,
-            false,
-            Style::Fill,
-            &mut resources,
-            Some(&provider),
-        );
+        for (font, glyph) in [sbix_font_and_glyph(), (cbdt_font, cbdt_glyph)] {
+            let mut resources = TestResources::default();
 
-        assert_eq!(result, Ok(()));
-        let [decoded, provided] = resources.renderer.filled_rects[..] else {
-            panic!("expected one filled rectangle per draw");
-        };
-        assert_eq!(provided, decoded);
+            draw_test_glyph(&font, glyph, false, Style::Fill, &mut resources);
+            let result = try_draw_test_glyph(
+                &font,
+                glyph,
+                false,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+
+            assert_eq!(result, Ok(()));
+            let [decoded, provided] = resources.renderer.filled_rects[..] else {
+                panic!("expected one filled rectangle per draw");
+            };
+            assert_eq!(provided, decoded);
+        }
     }
 
     #[test]
