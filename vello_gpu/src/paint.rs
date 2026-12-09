@@ -33,6 +33,9 @@ pub(crate) const EXTERNAL_TEXTURE_SLOT_SHIFT: u32 = 24;
 const PAINT_TEXTURE_INDEX_MASK: u32 = (1 << EXTERNAL_TEXTURE_SLOT_SHIFT) - 1;
 
 /// Whether an image can use hardware sampling without the manual image shader.
+// TODO: Also use hardware sampling for untinted glyphs drawn from the glyph atlas or from
+// pixmaps, which only sample the glyph area and are surrounded by transparent padding. This
+// would let bitmap glyphs render without the `full_image_support` feature.
 pub(crate) fn supports_native_image(
     source: &ImageSource,
     quality: ImageQuality,
