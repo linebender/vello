@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use crate::DrawSink;
 use crate::kurbo::{Affine, BezPath, Rect, Shape as _};
-use crate::peniko::{BlendMode, Fill};
+use crate::peniko::BlendMode;
 use vello_common::draw::{Clip, FillDraw, Shape};
 use vello_common::paint::Paint;
 
@@ -85,11 +85,6 @@ impl AtlasCommandRecorder {
 impl DrawSink for AtlasCommandRecorder {
     #[inline]
     fn fill(&mut self, draw: FillDraw<'_>) {
-        debug_assert!(draw.mask.is_none(), "atlas commands don't support masks");
-        debug_assert!(
-            draw.fill_rule == Fill::NonZero && draw.aliasing_threshold.is_none(),
-            "atlas commands only support anti-aliased non-zero fills"
-        );
         let command = match draw.shape {
             Shape::Rect(rect) => AtlasCommand::FillRect(rect, draw.paint.into(), draw.transform),
             Shape::Path(path) => {
@@ -101,7 +96,6 @@ impl DrawSink for AtlasCommandRecorder {
 
     #[inline]
     fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
-        debug_assert_default_clip(&clip);
         let path = match clip.shape {
             Shape::Rect(rect) => rect.to_path(0.1),
             Shape::Path(path) => path.clone(),
@@ -112,7 +106,6 @@ impl DrawSink for AtlasCommandRecorder {
 
     #[inline]
     fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
-        debug_assert_default_clip(&clip);
         let command = match clip.shape {
             Shape::Rect(rect) => AtlasCommand::PushClipRect(rect, transform),
             Shape::Path(path) => AtlasCommand::PushClipPath(Arc::new(path.clone()), transform),
@@ -155,11 +148,4 @@ impl core::fmt::Debug for AtlasCommandRecorder {
             .field("height", &self.height)
             .finish()
     }
-}
-
-fn debug_assert_default_clip(clip: &Clip<'_>) {
-    debug_assert!(
-        clip.fill_rule == Fill::NonZero && clip.aliasing_threshold.is_none(),
-        "atlas commands only support anti-aliased non-zero clips"
-    );
 }
