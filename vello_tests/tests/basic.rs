@@ -457,7 +457,7 @@ fn filled_gently_s_shaped_cubic(ctx: &mut impl Renderer) {
     ctx.fill(FillDraw::new(&path, REBECCA_PURPLE));
 }
 
-#[vello_test(width = 100, height = 100)]
+#[vello_test]
 fn no_anti_aliasing(ctx: &mut impl Renderer) {
     let rect = Rect::new(30.0, 30.0, 70.0, 70.0);
 
@@ -471,7 +471,7 @@ fn no_anti_aliasing(ctx: &mut impl Renderer) {
     );
 }
 
-#[vello_test(width = 100, height = 100)]
+#[vello_test]
 fn no_anti_aliasing_clip_path(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
     let star_path = crossed_line_star();
@@ -484,7 +484,7 @@ fn no_anti_aliasing_clip_path(ctx: &mut impl Renderer) {
     ctx.pop_layer();
 }
 
-#[vello_test(width = 100, height = 100)]
+#[vello_test]
 fn no_anti_aliasing_mixed_with_anti_aliasing(ctx: &mut impl Renderer) {
     let aliased = Circle::new((28.0, 50.0), 20.0).to_path(0.1);
     let anti_aliased = Circle::new((72.0, 50.0), 20.0).to_path(0.1);
@@ -493,7 +493,7 @@ fn no_anti_aliasing_mixed_with_anti_aliasing(ctx: &mut impl Renderer) {
     ctx.fill(FillDraw::new(&anti_aliased, REBECCA_PURPLE));
 }
 
-#[vello_test(width = 100, height = 100)]
+#[vello_test]
 fn no_anti_aliasing_stroke(ctx: &mut impl Renderer) {
     let circle = Circle::new((50.0, 50.0), 35.0).to_path(0.1);
 
@@ -502,7 +502,7 @@ fn no_anti_aliasing_stroke(ctx: &mut impl Renderer) {
     );
 }
 
-#[vello_test(width = 100, height = 100)]
+#[vello_test]
 fn no_anti_aliasing_non_isolated_clip(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
     let star_path = crossed_line_star();
