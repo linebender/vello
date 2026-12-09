@@ -10,8 +10,9 @@ use crate::util::{
     layout_glyphs_noto_cbtf, layout_glyphs_noto_colr, layout_glyphs_roboto,
     layout_glyphs_twemoji_colr, stops_blue_green_red_yellow,
 };
-use glifo::{FontEmbolden, Glyph};
+use glifo::{BitmapGlyphImage, BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph};
 use std::f64::consts::FRAC_PI_4;
+use std::io::Cursor;
 use std::iter;
 use std::sync::Arc;
 use vello_common::color::Srgb;
@@ -771,6 +772,32 @@ fn glyphs_bitmap_noto(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
+/// The glyphs should be placed exactly as in `glyphs_bitmap_noto`, but have red and blue
+/// swapped.
+#[vello_test(width = 250, height = 70, skip_gpu, glyph, cpu_u8_tolerance = 1)]
+fn glyphs_bitmap_noto_provided(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size: f32 = 50_f32;
+    let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
+
+    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
+    ctx.glyph_run(&font)
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .bitmap_provider(&red_blue_swapped_image)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+}
+
+/// Decodes the PNG image of a bitmap glyph, with red and blue swapped so that tests can tell
+/// it apart from one glifo decoded.
+fn red_blue_swapped_image(request: &BitmapGlyphRequest<'_>) -> BitmapGlyphImage {
+    let mut pixmap = Pixmap::from_png(Cursor::new(request.png_data)).unwrap();
+    for pixel in pixmap.data_mut() {
+        std::mem::swap(&mut pixel.r, &mut pixel.b);
+    }
+    BitmapGlyphImage::Ready(Arc::new(pixmap))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DrawMode {
     Fill,
@@ -1018,7 +1045,28 @@ fn glyphs_bitmap_sbix_cff(ctx: &mut impl Renderer, enable_caching: bool) {
     );
 }
 
+/// The glyphs should be placed exactly as in `glyphs_bitmap_sbix_glyf`, but be orange instead
+/// of blue, because the provided images have red and blue swapped.
+#[vello_test(width = 288, height = 240, skip_gpu, glyph)]
+fn glyphs_bitmap_sbix_provided(ctx: &mut impl Renderer, enable_caching: bool) {
+    draw_sbix_grid_with(
+        ctx,
+        enable_caching,
+        include_bytes!("../../assets/sbix/sbix.ttf"),
+        Some(&red_blue_swapped_image),
+    );
+}
+
 fn draw_sbix_grid(ctx: &mut impl Renderer, enable_caching: bool, font_data: &'static [u8]) {
+    draw_sbix_grid_with(ctx, enable_caching, font_data, None);
+}
+
+fn draw_sbix_grid_with(
+    ctx: &mut impl Renderer,
+    enable_caching: bool,
+    font_data: &'static [u8],
+    bitmap_provider: Option<&dyn BitmapGlyphProvider>,
+) {
     let font = FontData::new(Blob::new(Arc::new(font_data)), 0);
 
     ctx.set_paint(WHITE);
@@ -1039,12 +1087,15 @@ fn draw_sbix_grid(ctx: &mut impl Renderer, enable_caching: bool, font_data: &'st
         y: (i / 6) as f32 * 48.0 + 106.0,
     });
     ctx.set_paint(BLACK);
-    let _ = ctx
+    let mut builder = ctx
         .glyph_run(&font)
         .font_size(64.0)
         .hint(false)
-        .atlas_cache(enable_caching)
-        .fill_glyphs(glyphs);
+        .atlas_cache(enable_caching);
+    if let Some(bitmap_provider) = bitmap_provider {
+        builder = builder.bitmap_provider(bitmap_provider);
+    }
+    let _ = builder.fill_glyphs(glyphs);
 }
 
 // In case anything changes here, compare to https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/web_tests/platform/linux/virtual/text-antialias/colrv1-expected.png
