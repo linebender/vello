@@ -60,9 +60,9 @@ pub use atlas::{
     GlyphAtlas, GlyphCacheConfig, GlyphCacheKey, ImageCache, PendingClearRect, RasterMetrics,
 };
 pub use glyph::{
-    AtlasCacher, BitmapGlyphKey, BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph,
-    GlyphColr, GlyphPrepCache, GlyphPrepCacheMut, GlyphRenderError, GlyphRun, GlyphRunBackend,
-    GlyphRunBuilder, GlyphRunRenderer, GlyphSkipReason, HintCache, HintCacheConfig, HintKey,
-    NormalizedCoord, OutlineCache, SkippedGlyph,
+    AtlasCacher, BitmapGlyphImage, BitmapGlyphKey, BitmapGlyphProvider, BitmapGlyphRequest,
+    FontEmbolden, Glyph, GlyphColr, GlyphPrepCache, GlyphPrepCacheMut, GlyphRenderError, GlyphRun,
+    GlyphRunBackend, GlyphRunBuilder, GlyphRunRenderer, GlyphSkipReason, HintCache,
+    HintCacheConfig, HintKey, NormalizedCoord, OutlineCache, SkippedGlyph,
 };
 pub use interface::{DrawSink, GlyphRenderer};

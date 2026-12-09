@@ -10,7 +10,7 @@ use crate::util::{
     layout_glyphs_noto_cbtf, layout_glyphs_noto_colr, layout_glyphs_roboto,
     layout_glyphs_twemoji_colr, stops_blue_green_red_yellow,
 };
-use glifo::{BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph};
+use glifo::{BitmapGlyphImage, BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph};
 use std::f64::consts::FRAC_PI_4;
 use std::io::Cursor;
 use std::iter;
@@ -1028,7 +1028,7 @@ fn glyphs_bitmap_sbix_provided(ctx: &mut impl Renderer, enable_caching: bool) {
         for pixel in pixmap.data_mut() {
             std::mem::swap(&mut pixel.r, &mut pixel.b);
         }
-        Some(Arc::new(pixmap))
+        BitmapGlyphImage::Ready(Arc::new(pixmap))
     };
     draw_sbix_grid_with(
         ctx,

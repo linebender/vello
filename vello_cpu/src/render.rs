@@ -1722,9 +1722,10 @@ mod tests {
     #[test]
     fn png_bitmap_glyph_is_drawn_from_provided_image_without_png_support() {
         let font = FontData::new(Blob::new(Arc::new(SBIX_FONT)), 0);
-        let no_image = |_: &glifo::BitmapGlyphRequest<'_>| None;
-        let red_image =
-            |request: &glifo::BitmapGlyphRequest<'_>| Some(red_image_for_png(request.png_data));
+        let no_image = |_: &glifo::BitmapGlyphRequest<'_>| glifo::BitmapGlyphImage::Unavailable;
+        let red_image = |request: &glifo::BitmapGlyphRequest<'_>| {
+            glifo::BitmapGlyphImage::Ready(red_image_for_png(request.png_data))
+        };
 
         for atlas_cache in [false, true] {
             let painted = painted_sbix_pixels(&font, &mut Resources::new(), atlas_cache, &no_image);
@@ -1747,7 +1748,11 @@ mod tests {
         let mut resources = Resources::new();
         let ready = core::cell::Cell::new(false);
         let provider = |request: &glifo::BitmapGlyphRequest<'_>| {
-            ready.get().then(|| red_image_for_png(request.png_data))
+            if ready.get() {
+                glifo::BitmapGlyphImage::Ready(red_image_for_png(request.png_data))
+            } else {
+                glifo::BitmapGlyphImage::Pending
+            }
         };
 
         assert!(painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());

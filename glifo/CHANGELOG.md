@@ -14,11 +14,11 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself.
+- `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself, and it can answer with `BitmapGlyphImage::Pending` to have the glyph drawn again once the image is ready.
 
 ### Changed
 
-- Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapNotProvided` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` didn't supply when PNG support is disabled.
+- Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing.
 
 ### Fixed
 

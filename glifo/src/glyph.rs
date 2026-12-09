@@ -98,9 +98,9 @@ pub struct SkippedGlyph {
 pub enum GlyphSkipReason {
     /// The glyph has PNG bitmap data, but PNG support is disabled.
     PngSupportDisabled,
-    /// The glyph has PNG bitmap data, but the [`BitmapGlyphProvider`] didn't supply its image
-    /// and PNG support is disabled.
-    BitmapNotProvided,
+    /// The glyph has PNG bitmap data, and the [`BitmapGlyphProvider`] is still preparing its
+    /// image ([`BitmapGlyphImage::Pending`]).
+    BitmapPending,
     /// The glyph has bitmap data in a format that is not supported.
     UnsupportedBitmapFormat,
     /// The glyph's PNG bitmap data could not be decoded.
@@ -118,25 +118,44 @@ pub enum GlyphSkipReason {
 /// requested again.
 ///
 /// The provider is called while the glyph run is drawn. A host that decodes asynchronously
-/// can record the requests it cannot answer yet, return `None`, and draw again once the
-/// images are ready. In the meantime, such glyphs are drawn from their outlines, or reported
-/// with [`GlyphSkipReason::BitmapNotProvided`] if they have none.
+/// can record the requests it cannot answer yet, return [`BitmapGlyphImage::Pending`], and
+/// draw again once the images are ready. Pending glyphs that have an outline are drawn from
+/// it without an error, so a host that draws only once, for example for an export, should
+/// supply every image instead of returning `Pending`.
 ///
 /// This is implemented for closures with the signature of [`png_image`](Self::png_image).
 pub trait BitmapGlyphProvider {
-    /// Returns the decoded image for `request`, or `None` if it isn't available.
-    ///
-    /// The image must have the pixel size of the PNG image in [`BitmapGlyphRequest::png_data`].
-    fn png_image(&self, request: &BitmapGlyphRequest<'_>) -> Option<Arc<Pixmap>>;
+    /// Returns the decoded image for `request`, or why it can't be supplied now.
+    fn png_image(&self, request: &BitmapGlyphRequest<'_>) -> BitmapGlyphImage;
 }
 
 impl<F> BitmapGlyphProvider for F
 where
-    F: Fn(&BitmapGlyphRequest<'_>) -> Option<Arc<Pixmap>> + ?Sized,
+    F: Fn(&BitmapGlyphRequest<'_>) -> BitmapGlyphImage + ?Sized,
 {
-    fn png_image(&self, request: &BitmapGlyphRequest<'_>) -> Option<Arc<Pixmap>> {
+    fn png_image(&self, request: &BitmapGlyphRequest<'_>) -> BitmapGlyphImage {
         self(request)
     }
+}
+
+/// The answer of a [`BitmapGlyphProvider`] to a [`BitmapGlyphRequest`].
+#[derive(Clone, Debug)]
+pub enum BitmapGlyphImage {
+    /// The decoded image, which must have the pixel size of the PNG image in
+    /// [`BitmapGlyphRequest::png_data`].
+    Ready(Arc<Pixmap>),
+    /// The image is being prepared and can be supplied on a later draw.
+    ///
+    /// Glifo doesn't decode the PNG itself. Until the image is supplied, the glyph is drawn
+    /// from its outline, which is not cached in the glyph atlas, or reported with
+    /// [`GlyphSkipReason::BitmapPending`] if it has none.
+    Pending,
+    /// The provider won't supply the image.
+    ///
+    /// Glifo handles the glyph as if there were no provider: it decodes the PNG itself with
+    /// the `png` feature, and otherwise draws the glyph from its outline or reports it with
+    /// [`GlyphSkipReason::PngSupportDisabled`].
+    Unavailable,
 }
 
 /// A request to a [`BitmapGlyphProvider`] for the image of a PNG bitmap glyph.
@@ -833,7 +852,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
             // A provider may supply the missing PNG image on a later draw, which would not ask
             // for it again if it found the outline in the atlas first.
-            let png_pending = bitmap_unavailable_reason == Some(GlyphSkipReason::BitmapNotProvided);
+            let png_pending = bitmap_unavailable_reason == Some(GlyphSkipReason::BitmapPending);
             let prepared_glyph = PreparedGlyph {
                 glyph_type,
                 outline_transform,
@@ -1111,6 +1130,9 @@ impl<'a, B> GlyphRunBuilder<'a, B> {
     }
 
     /// Set the provider that is asked for the images of PNG bitmap glyphs.
+    ///
+    /// Runs that share a glyph atlas should use providers that return the same images, since
+    /// the atlas keeps the image that was drawn first.
     pub fn bitmap_provider(mut self, provider: &'a dyn BitmapGlyphProvider) -> Self {
         self.run.bitmap_provider = Some(BitmapProviderRef(provider));
         self
@@ -1434,18 +1456,17 @@ fn decode_png_glyph(
     provider: Option<BitmapProviderRef<'_>>,
 ) -> Result<Arc<Pixmap>, GlyphSkipReason> {
     let request = BitmapGlyphRequest { key, png_data };
-    if let Some(pixmap) = provider.and_then(|provider| provider.0.png_image(&request)) {
-        return Ok(pixmap);
+    match provider.map(|provider| provider.0.png_image(&request)) {
+        Some(BitmapGlyphImage::Ready(pixmap)) => return Ok(pixmap),
+        Some(BitmapGlyphImage::Pending) => return Err(GlyphSkipReason::BitmapPending),
+        Some(BitmapGlyphImage::Unavailable) | None => {}
     }
     #[cfg(feature = "png")]
     let decoded = Pixmap::from_png(std::io::Cursor::new(png_data))
         .map(Arc::new)
         .map_err(|_| GlyphSkipReason::BitmapDecodeFailed);
     #[cfg(not(feature = "png"))]
-    let decoded = Err(match provider {
-        Some(_) => GlyphSkipReason::BitmapNotProvided,
-        None => GlyphSkipReason::PngSupportDisabled,
-    });
+    let decoded = Err(GlyphSkipReason::PngSupportDisabled);
     decoded
 }
 
@@ -2790,7 +2811,7 @@ mod tests {
             provided
                 .borrow_mut()
                 .push((request.key, Arc::clone(&image)));
-            Some(image)
+            BitmapGlyphImage::Ready(image)
         };
         let mut resources = TestResources::default();
 
@@ -2833,7 +2854,7 @@ mod tests {
         let requests = Cell::new(0);
         let provider = |request: &BitmapGlyphRequest<'_>| {
             requests.set(requests.get() + 1);
-            Some(blank_image_for_png(request.png_data))
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
         };
         let mut resources = TestResources::default();
 
@@ -2854,13 +2875,16 @@ mod tests {
         assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
     }
 
-    #[cfg(not(feature = "png"))]
     #[test]
-    fn image_provided_after_a_miss_is_drawn() {
+    fn pending_image_is_drawn_once_provided() {
         let (font, glyph) = sbix_font_and_glyph();
         let ready = Cell::new(false);
         let provider = |request: &BitmapGlyphRequest<'_>| {
-            ready.get().then(|| blank_image_for_png(request.png_data))
+            if ready.get() {
+                BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+            } else {
+                BitmapGlyphImage::Pending
+            }
         };
         let mut resources = TestResources::default();
 
@@ -2873,6 +2897,7 @@ mod tests {
             Some(&provider),
         );
         assert_eq!(result, Ok(()));
+        assert!(resources.renderer.painted_pixmaps.is_empty());
         assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 0);
 
         ready.set(true);
@@ -2897,6 +2922,28 @@ mod tests {
 
         draw_test_glyph(&font, glyph, true, Style::Fill, &mut resources);
         draw_test_glyph(&font, glyph, true, Style::Fill, &mut resources);
+
+        assert_eq!(resources.glyph_atlas.cache_hits(), 1);
+    }
+
+    #[cfg(not(feature = "png"))]
+    #[test]
+    fn outline_fallback_is_cached_when_image_is_unavailable() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let provider = |_: &BitmapGlyphRequest<'_>| BitmapGlyphImage::Unavailable;
+        let mut resources = TestResources::default();
+
+        for _ in 0..2 {
+            let result = try_draw_test_glyph(
+                &font,
+                glyph,
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+        }
 
         assert_eq!(resources.glyph_atlas.cache_hits(), 1);
     }
@@ -2932,14 +2979,24 @@ mod tests {
             false,
             Style::Fill,
             &mut resources,
-            Some(&|_: &BitmapGlyphRequest<'_>| None),
+            Some(&|_: &BitmapGlyphRequest<'_>| BitmapGlyphImage::Unavailable),
         );
-        assert_eq!(result, skipped(GlyphSkipReason::BitmapNotProvided));
+        assert_eq!(result, skipped(GlyphSkipReason::PngSupportDisabled));
+
+        let result = try_draw_test_glyph(
+            &font,
+            glyph,
+            false,
+            Style::Fill,
+            &mut resources,
+            Some(&|_: &BitmapGlyphRequest<'_>| BitmapGlyphImage::Pending),
+        );
+        assert_eq!(result, skipped(GlyphSkipReason::BitmapPending));
     }
 
     #[cfg(feature = "png")]
     #[test]
-    fn png_decoder_is_used_when_provider_has_no_image() {
+    fn png_decoder_is_used_when_image_is_unavailable() {
         let (font, glyph) = sbix_font_and_glyph();
         let mut resources = TestResources::default();
 
@@ -2949,7 +3006,7 @@ mod tests {
             false,
             Style::Fill,
             &mut resources,
-            Some(&|_: &BitmapGlyphRequest<'_>| None),
+            Some(&|_: &BitmapGlyphRequest<'_>| BitmapGlyphImage::Unavailable),
         );
 
         assert_eq!(result, Ok(()));
@@ -2961,9 +3018,8 @@ mod tests {
     fn provided_image_is_placed_like_a_decoded_one() {
         let (font, glyph) = sbix_font_and_glyph();
         let provider = |request: &BitmapGlyphRequest<'_>| {
-            Pixmap::from_png(std::io::Cursor::new(request.png_data))
-                .ok()
-                .map(Arc::new)
+            let pixmap = Pixmap::from_png(std::io::Cursor::new(request.png_data)).unwrap();
+            BitmapGlyphImage::Ready(Arc::new(pixmap))
         };
         let mut resources = TestResources::default();
 
