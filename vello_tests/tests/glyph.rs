@@ -772,6 +772,32 @@ fn glyphs_bitmap_noto(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
+/// The glyphs should be placed exactly as in `glyphs_bitmap_noto`, but have red and blue
+/// swapped.
+#[vello_test(width = 250, height = 70, skip_gpu, glyph, cpu_u8_tolerance = 1)]
+fn glyphs_bitmap_noto_provided(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size: f32 = 50_f32;
+    let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
+
+    ctx.set_transform(Affine::translate((0., f64::from(font_size))));
+    ctx.glyph_run(&font)
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .bitmap_provider(&red_blue_swapped_image)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+}
+
+/// Decodes the PNG image of a bitmap glyph, with red and blue swapped so that tests can tell
+/// it apart from one glifo decoded.
+fn red_blue_swapped_image(request: &BitmapGlyphRequest<'_>) -> BitmapGlyphImage {
+    let mut pixmap = Pixmap::from_png(Cursor::new(request.png_data)).unwrap();
+    for pixel in pixmap.data_mut() {
+        std::mem::swap(&mut pixel.r, &mut pixel.b);
+    }
+    BitmapGlyphImage::Ready(Arc::new(pixmap))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DrawMode {
     Fill,
@@ -1023,18 +1049,11 @@ fn glyphs_bitmap_sbix_cff(ctx: &mut impl Renderer, enable_caching: bool) {
 /// of blue, because the provided images have red and blue swapped.
 #[vello_test(width = 288, height = 240, skip_gpu, glyph)]
 fn glyphs_bitmap_sbix_provided(ctx: &mut impl Renderer, enable_caching: bool) {
-    let provider = |request: &BitmapGlyphRequest<'_>| {
-        let mut pixmap = Pixmap::from_png(Cursor::new(request.png_data)).unwrap();
-        for pixel in pixmap.data_mut() {
-            std::mem::swap(&mut pixel.r, &mut pixel.b);
-        }
-        BitmapGlyphImage::Ready(Arc::new(pixmap))
-    };
     draw_sbix_grid_with(
         ctx,
         enable_caching,
         include_bytes!("../../assets/sbix/sbix.ttf"),
-        Some(&provider),
+        Some(&red_blue_swapped_image),
     );
 }
 
