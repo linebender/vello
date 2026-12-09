@@ -82,6 +82,36 @@ fn filter_offset_simple(ctx: &mut impl Renderer) {
     ctx.pop_layer();
 }
 
+#[vello_test(skip_multithreaded, transparent, width = 24, height = 16)]
+fn filter_offset_rounds_half_away_from_zero(ctx: &mut impl Renderer) {
+    for (x, y, shift) in [
+        (4.0, 4.0, -0.5),
+        (14.0, 4.0, 0.5),
+        (4.0, 12.0, -1.5),
+        (14.0, 12.0, 1.5),
+    ] {
+        let rect = Rect::new(x, y, x + 1.0, y + 1.0);
+        ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::Offset {
+            dx: shift,
+            dy: shift,
+        }));
+        ctx.set_paint(RED);
+        ctx.fill_rect(&rect);
+        ctx.pop_layer();
+
+        ctx.push_filter_layer(Filter::from_primitive(FilterPrimitive::DropShadow {
+            dx: shift,
+            dy: shift,
+            std_deviation: 0.0,
+            color: BLUE,
+            edge_mode: EdgeMode::None,
+        }));
+        ctx.set_paint(GREEN);
+        ctx.fill_rect(&(rect + Vec2::new(4.0, 0.0)));
+        ctx.pop_layer();
+    }
+}
+
 #[vello_test(skip_multithreaded)]
 fn filter_offset_vertical_only(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 0.0, dy: 10.0 });
