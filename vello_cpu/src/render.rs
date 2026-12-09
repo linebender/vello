@@ -451,6 +451,7 @@ impl RenderContext {
 
         let clip_path = match layer.clip.map(|clip| clip.shape) {
             Some(Shape::Rect(rect)) => {
+                // TODO: Retain the rect directly.
                 self.rect_to_temp_path(&rect);
                 Some(&self.temp_path)
             }
