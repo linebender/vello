@@ -399,6 +399,14 @@ jobs:
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
           VELLO_CI_GPU_SUPPORT: ${{ matrix.gpu }}
+
+      # The other test runs enable `png`, which compiles out the tests for drawing bitmap glyphs
+      # without it.
+      - name: run glifo and vello_cpu tests without png
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo test -p glifo --locked --profile ci
+          cargo test -p vello_cpu --locked --no-default-features --features std,text,u8_pipeline --profile ci
       
       - name: Upload test results due to failure
         uses: actions/upload-artifact@v7

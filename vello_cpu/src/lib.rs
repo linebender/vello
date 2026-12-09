@@ -77,7 +77,8 @@
 //!   library (likely using your target's libc).
 //! - `libm`: Use floating point implementations from [libm][].
 //! - `png`(enabled by default): Allow loading [`Pixmap`]s from PNG images. Also
-//!   required for rendering glyphs with an embedded PNG. Implies `std`.
+//!   decodes the PNG images of bitmap glyphs that no `glifo::BitmapGlyphProvider`
+//!   supplies. Implies `std`.
 //! - `multithreading`: Enable multi-threaded rendering. Implies `std`.
 //! - `text` (enabled by default): Enables glyph rendering
 //!   ([`glyph_run`][RenderContext::glyph_run]).

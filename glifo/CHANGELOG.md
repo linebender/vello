@@ -12,6 +12,18 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Added
+
+- `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself.
+
+### Changed
+
+- Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapNotProvided` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` didn't supply when PNG support is disabled.
+
+### Fixed
+
+- PNG bitmap glyphs being decoded on every draw, even when they were already in the glyph atlas.
+
 ## [0.6.0][] - 2026-12-07
 
 This release has an [MSRV][] of 1.89.

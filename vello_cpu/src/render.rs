@@ -1673,4 +1673,85 @@ mod tests {
         assert_eq!(config.atlas_size, (1, 64));
         assert_eq!(config.initial_atlas_count, 2);
     }
+
+    #[cfg(all(feature = "text", not(feature = "png")))]
+    const SBIX_FONT: &[u8] = include_bytes!("../../assets/sbix/sbix.ttf");
+
+    /// Returns a solid red image with the size of the PNG image.
+    #[cfg(all(feature = "text", not(feature = "png")))]
+    fn red_image_for_png(png_data: &[u8]) -> Arc<Pixmap> {
+        // The width and height are big-endian `u32`s at offsets 16 and 20 of the `IHDR` chunk.
+        let read_u16 = |offset: usize| u16::from_be_bytes([png_data[offset], png_data[offset + 1]]);
+        Arc::new(solid_pixmap(read_u16(18), read_u16(22), red_pixel()))
+    }
+
+    /// Draws the `sbix` glyph for "A", whose outline encloses no area, and returns the rendered
+    /// pixels that aren't transparent.
+    #[cfg(all(feature = "text", not(feature = "png")))]
+    fn painted_sbix_pixels(
+        font: &FontData,
+        resources: &mut Resources,
+        atlas_cache: bool,
+        provider: &dyn glifo::BitmapGlyphProvider,
+    ) -> vec::Vec<PremulRgba8> {
+        let glyphs = [Glyph {
+            id: 2,
+            x: 20.0,
+            y: 80.0,
+        }];
+        let mut ctx = RenderContext::new(100, 100);
+        ctx.glyph_run(resources, font)
+            .font_size(64.0)
+            .hint(false)
+            .atlas_cache(atlas_cache)
+            .bitmap_provider(provider)
+            .fill_glyphs(glyphs.into_iter())
+            .unwrap();
+        ctx.flush();
+        let mut pixmap = Pixmap::new(100, 100);
+        ctx.render(&mut pixmap, resources);
+        pixmap
+            .data()
+            .iter()
+            .copied()
+            .filter(|pixel| pixel.a != 0)
+            .collect()
+    }
+
+    #[cfg(all(feature = "text", not(feature = "png")))]
+    #[test]
+    fn png_bitmap_glyph_is_drawn_from_provided_image_without_png_support() {
+        let font = FontData::new(Blob::new(Arc::new(SBIX_FONT)), 0);
+        let no_image = |_: &glifo::BitmapGlyphRequest<'_>| None;
+        let red_image =
+            |request: &glifo::BitmapGlyphRequest<'_>| Some(red_image_for_png(request.png_data));
+
+        for atlas_cache in [false, true] {
+            let painted = painted_sbix_pixels(&font, &mut Resources::new(), atlas_cache, &no_image);
+            assert!(painted.is_empty(), "atlas cache {atlas_cache}");
+
+            let painted =
+                painted_sbix_pixels(&font, &mut Resources::new(), atlas_cache, &red_image);
+            assert!(!painted.is_empty(), "atlas cache {atlas_cache}");
+            assert!(
+                painted.iter().all(|pixel| pixel.g == 0 && pixel.b == 0),
+                "atlas cache {atlas_cache}"
+            );
+        }
+    }
+
+    #[cfg(all(feature = "text", not(feature = "png")))]
+    #[test]
+    fn png_bitmap_glyph_is_drawn_once_its_image_is_provided_without_png_support() {
+        let font = FontData::new(Blob::new(Arc::new(SBIX_FONT)), 0);
+        let mut resources = Resources::new();
+        let ready = core::cell::Cell::new(false);
+        let provider = |request: &glifo::BitmapGlyphRequest<'_>| {
+            ready.get().then(|| red_image_for_png(request.png_data))
+        };
+
+        assert!(painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
+        ready.set(true);
+        assert!(!painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
+    }
 }

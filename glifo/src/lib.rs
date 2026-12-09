@@ -17,7 +17,8 @@
 //! - `std` (enabled by default): Get floating point functions from the standard library
 //!   (likely using your target's libc).
 //! - `libm`: Use floating point implementations from `libm`.
-//! - `png`: Enables PNG support for drawing bitmap glyphs.
+//! - `png`: Enables PNG support for drawing bitmap glyphs. Without it, PNG bitmap glyphs can
+//!   still be drawn from images supplied by a [`BitmapGlyphProvider`].
 //!
 //! At least one of `std` and `libm` is required.
 
@@ -59,9 +60,9 @@ pub use atlas::{
     GlyphAtlas, GlyphCacheConfig, GlyphCacheKey, ImageCache, PendingClearRect, RasterMetrics,
 };
 pub use glyph::{
-    AtlasCacher, FontEmbolden, Glyph, GlyphColr, GlyphPrepCache, GlyphPrepCacheMut,
-    GlyphRenderError, GlyphRun, GlyphRunBackend, GlyphRunBuilder, GlyphRunRenderer,
-    GlyphSkipReason, HintCache, HintCacheConfig, HintKey, NormalizedCoord, OutlineCache,
-    SkippedGlyph,
+    AtlasCacher, BitmapGlyphKey, BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph,
+    GlyphColr, GlyphPrepCache, GlyphPrepCacheMut, GlyphRenderError, GlyphRun, GlyphRunBackend,
+    GlyphRunBuilder, GlyphRunRenderer, GlyphSkipReason, HintCache, HintCacheConfig, HintKey,
+    NormalizedCoord, OutlineCache, SkippedGlyph,
 };
 pub use interface::{DrawSink, GlyphRenderer};
