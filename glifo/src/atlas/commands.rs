@@ -31,13 +31,13 @@ use vello_common::paint::Paint;
 #[derive(Clone, Debug)]
 pub enum AtlasCommand {
     /// Fill a path.
-    FillPath(Arc<BezPath>, Fill, Paint, Affine),
+    FillPath(Arc<BezPath>, Paint, Affine),
     /// Fill a rectangle.
     FillRect(Rect, Paint, Affine),
     /// Push a clip layer defined by a path.
-    PushClipLayer(Arc<BezPath>, Fill, Affine),
+    PushClipLayer(Arc<BezPath>, Affine),
     /// Push a clip path.
-    PushClipPath(Arc<BezPath>, Fill, Affine),
+    PushClipPath(Arc<BezPath>, Affine),
     /// Push a rectangular clip path.
     PushClipRect(Rect, Affine),
     /// Push a blend/compositing layer.
@@ -86,38 +86,36 @@ impl DrawSink for AtlasCommandRecorder {
     #[inline]
     fn fill(&mut self, draw: FillDraw<'_>) {
         debug_assert!(draw.mask.is_none(), "atlas commands don't support masks");
+        debug_assert!(
+            draw.fill_rule == Fill::NonZero && draw.aliasing_threshold.is_none(),
+            "atlas commands only support anti-aliased non-zero fills"
+        );
         let command = match draw.shape {
             Shape::Rect(rect) => AtlasCommand::FillRect(rect, draw.paint.into(), draw.transform),
-            Shape::Path(path) => AtlasCommand::FillPath(
-                Arc::new(path.clone()),
-                draw.fill_rule,
-                draw.paint.into(),
-                draw.transform,
-            ),
+            Shape::Path(path) => {
+                AtlasCommand::FillPath(Arc::new(path.clone()), draw.paint.into(), draw.transform)
+            }
         };
         self.commands.push(command);
     }
 
     #[inline]
     fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
+        debug_assert_default_clip(&clip);
         let path = match clip.shape {
             Shape::Rect(rect) => rect.to_path(0.1),
             Shape::Path(path) => path.clone(),
         };
-        self.commands.push(AtlasCommand::PushClipLayer(
-            Arc::new(path),
-            clip.fill_rule,
-            transform,
-        ));
+        self.commands
+            .push(AtlasCommand::PushClipLayer(Arc::new(path), transform));
     }
 
     #[inline]
     fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
+        debug_assert_default_clip(&clip);
         let command = match clip.shape {
             Shape::Rect(rect) => AtlasCommand::PushClipRect(rect, transform),
-            Shape::Path(path) => {
-                AtlasCommand::PushClipPath(Arc::new(path.clone()), clip.fill_rule, transform)
-            }
+            Shape::Path(path) => AtlasCommand::PushClipPath(Arc::new(path.clone()), transform),
         };
         self.commands.push(command);
     }
@@ -157,4 +155,11 @@ impl core::fmt::Debug for AtlasCommandRecorder {
             .field("height", &self.height)
             .finish()
     }
+}
+
+fn debug_assert_default_clip(clip: &Clip<'_>) {
+    debug_assert!(
+        clip.fill_rule == Fill::NonZero && clip.aliasing_threshold.is_none(),
+        "atlas commands only support anti-aliased non-zero clips"
+    );
 }

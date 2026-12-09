@@ -668,20 +668,14 @@ pub(crate) fn quality_for_skew(transform: &Affine) -> ImageQuality {
 pub fn replay_atlas_commands(commands: &mut Vec<AtlasCommand>, target: &mut impl DrawSink) {
     for cmd in commands.drain(..) {
         match cmd {
-            AtlasCommand::FillPath(p, fill, paint, t) => target.fill(
-                FillDraw::new(&*p, &paint)
-                    .with_fill_rule(fill)
-                    .with_transform(t),
-            ),
+            AtlasCommand::FillPath(p, paint, t) => {
+                target.fill(FillDraw::new(&*p, &paint).with_transform(t));
+            }
             AtlasCommand::FillRect(r, paint, t) => {
                 target.fill(FillDraw::new(r, &paint).with_transform(t));
             }
-            AtlasCommand::PushClipLayer(c, fill, t) => {
-                target.push_clip_layer(Clip::new(&*c).with_fill_rule(fill), t);
-            }
-            AtlasCommand::PushClipPath(c, fill, t) => {
-                target.push_clip(Clip::new(&*c).with_fill_rule(fill), t);
-            }
+            AtlasCommand::PushClipLayer(c, t) => target.push_clip_layer(Clip::new(&*c), t),
+            AtlasCommand::PushClipPath(c, t) => target.push_clip(Clip::new(&*c), t),
             AtlasCommand::PushClipRect(r, t) => target.push_clip(Clip::new(r), t),
             AtlasCommand::PushBlendLayer(m) => target.push_blend_layer(m),
             AtlasCommand::PopLayer => target.pop_layer(),
