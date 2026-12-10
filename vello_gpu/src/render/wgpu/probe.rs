@@ -167,6 +167,7 @@ impl Renderer {
             &target_view,
             depth_view.as_ref(),
             &ImageCache::new_dummy(),
+            None,
             TargetInit::Clear(ClearSettings::Viewport { color: css::WHITE }),
             RootTarget::UserSurface,
             &texture_bindings,

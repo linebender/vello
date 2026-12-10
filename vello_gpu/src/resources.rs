@@ -3,12 +3,19 @@
 
 //! Persistent renderer resources shared across frames.
 
+use crate::RenderError;
 #[cfg(feature = "text")]
 use crate::text::GlyphAtlasResources;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 #[cfg(feature = "text")]
 use glifo::{GlyphPrepCache, HintCacheConfig};
+use hashbrown::HashMap;
+use vello_common::encode::EncodedPaint;
 use vello_common::image_cache::ImageCache;
-use vello_common::multi_atlas::AtlasConfig;
+use vello_common::multi_atlas::{AtlasConfig, AtlasId};
+use vello_common::paint::{ImageId, ImageSource};
+use vello_common::pixmap::Pixmap;
 
 /// Persistent resources required by Vello GPU for rendering.
 ///
@@ -16,6 +23,7 @@ use vello_common::multi_atlas::AtlasConfig;
 #[derive(Debug)]
 pub struct Resources {
     pub(crate) image_cache: ImageCache,
+    pub(crate) pixmap_images: PixmapImages,
     #[cfg(feature = "text")]
     pub(crate) glyph_prep_cache: GlyphPrepCache,
     #[cfg(feature = "text")]
@@ -29,6 +37,7 @@ impl Resources {
     ) -> Self {
         Self {
             image_cache: ImageCache::new_with_config(glyph_atlas_config),
+            pixmap_images: PixmapImages::default(),
             #[cfg(feature = "text")]
             glyph_prep_cache: GlyphPrepCache::with_hint_cache_config(hint_cache_config),
             // Will be initialized lazily.
@@ -44,5 +53,343 @@ impl Resources {
             #[cfg(feature = "text")]
             *self.glyph_prep_cache.hint_cache_config(),
         );
+    }
+
+    /// Make the pixmaps drawn with `encoded_paints` available in the image atlas.
+    ///
+    /// Pixmaps that are already in the atlas are not uploaded again, so scenes rendered in
+    /// between, such as thumbnails, don't force a re-upload. The atlas slots of pixmaps that
+    /// haven't been drawn for more than [`MAX_PIXMAP_AGE`] renders, or that aren't drawn by this
+    /// scene when the atlas is full, are cleared with `clear` and freed, so the commands of the
+    /// previous render must have been submitted already.
+    pub(crate) fn upload_pixmaps<T, E: From<RenderError>>(
+        &mut self,
+        backend: &mut T,
+        encoded_paints: &[EncodedPaint],
+        mut clear: impl FnMut(&mut T, AtlasId, [u16; 2], u16, u16) -> Result<(), E>,
+        mut write: impl FnMut(&mut T, &ImageCache, ImageId, &Pixmap) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let drawn_pixmaps = encoded_paints.iter().filter_map(|paint| match paint {
+            EncodedPaint::Image(image) => match &image.source {
+                ImageSource::Pixmap(pixmap) => Some(pixmap),
+                _ => None,
+            },
+            _ => None,
+        });
+
+        let pixmap_images = &mut self.pixmap_images;
+        pixmap_images.serial += 1;
+        let serial = pixmap_images.serial;
+        if !pixmap_images.entries.is_empty() {
+            for pixmap in drawn_pixmaps.clone() {
+                if let Some(entry) = pixmap_images.entries.get_mut(&PixmapImages::key(pixmap)) {
+                    entry.last_drawn = serial;
+                }
+            }
+            pixmap_images.evict(&mut self.image_cache, backend, &mut clear, |entry| {
+                serial - entry.last_drawn > MAX_PIXMAP_AGE
+            })?;
+        }
+
+        for pixmap in drawn_pixmaps {
+            let key = PixmapImages::key(pixmap);
+            if pixmap_images.entries.contains_key(&key) {
+                continue;
+            }
+            let (width, height) = (pixmap.width(), pixmap.height());
+            let image_id = match self.image_cache.allocate(width, height, PIXMAP_PADDING) {
+                Ok(image_id) => image_id,
+                Err(_) => {
+                    pixmap_images.evict(&mut self.image_cache, backend, &mut clear, |entry| {
+                        entry.last_drawn != serial
+                    })?;
+                    self.image_cache
+                        .allocate(width, height, PIXMAP_PADDING)
+                        .map_err(RenderError::PixmapAtlasAllocation)?
+                }
+            };
+            pixmap_images.entries.insert(
+                key,
+                PixmapImage {
+                    pixmap: Arc::clone(pixmap),
+                    image_id,
+                    last_drawn: serial,
+                },
+            );
+            write(backend, &self.image_cache, image_id, pixmap)?;
+        }
+
+        Ok(())
+    }
+}
+
+/// The number of renders that a pixmap can go undrawn before its atlas slot is freed.
+const MAX_PIXMAP_AGE: u64 = 64;
+
+/// Transparent padding around each pixmap in the atlas, so that bilinear sampling at its edges
+/// doesn't read neighboring images.
+///
+/// The padding is never written, so `clear` and `write` only need to cover the pixmap itself
+/// to keep it transparent.
+const PIXMAP_PADDING: u16 = 1;
+
+/// The image atlas slots of the pixmaps drawn by rendered scenes.
+#[derive(Debug, Default)]
+pub(crate) struct PixmapImages {
+    /// Entries keyed by the address of their pixmap.
+    entries: HashMap<usize, PixmapImage>,
+    /// The number of scenes whose pixmaps were uploaded.
+    serial: u64,
+}
+
+impl PixmapImages {
+    fn key(pixmap: &Arc<Pixmap>) -> usize {
+        Arc::as_ptr(pixmap) as usize
+    }
+
+    pub(crate) fn image_id(&self, pixmap: &Arc<Pixmap>) -> Option<ImageId> {
+        self.entries
+            .get(&Self::key(pixmap))
+            .map(|entry| entry.image_id)
+    }
+
+    /// Clear and free the atlas slots of the entries matching `predicate`.
+    fn evict<T, E>(
+        &mut self,
+        image_cache: &mut ImageCache,
+        backend: &mut T,
+        clear: &mut impl FnMut(&mut T, AtlasId, [u16; 2], u16, u16) -> Result<(), E>,
+        mut predicate: impl FnMut(&PixmapImage) -> bool,
+    ) -> Result<(), E> {
+        let evicted = self
+            .entries
+            .extract_if(|_, entry| predicate(entry))
+            .map(|(_, entry)| entry.image_id)
+            .collect::<Vec<_>>();
+        for image_id in evicted {
+            let image_resource = image_cache
+                .deallocate(image_id)
+                .expect("pixmap atlas slots are only freed here");
+            clear(
+                backend,
+                image_resource.atlas_id,
+                image_resource.offset,
+                image_resource.width,
+                image_resource.height,
+            )?;
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct PixmapImage {
+    /// Keeps the address of the pixmap from being reused by another one, and its pixels from
+    /// changing, while it is in the atlas.
+    #[expect(dead_code, reason = "only held to keep the pixmap alive")]
+    pixmap: Arc<Pixmap>,
+    image_id: ImageId,
+    /// The serial of the last scene that drew the pixmap.
+    last_drawn: u64,
+}
+
+#[cfg(all(test, feature = "full_image_support"))]
+mod tests {
+    use super::{MAX_PIXMAP_AGE, PIXMAP_PADDING, Resources};
+    use crate::{RenderError, Scene};
+    use alloc::sync::Arc;
+    use alloc::vec::Vec;
+    use vello_common::kurbo::Rect;
+    use vello_common::multi_atlas::{AtlasConfig, AtlasId};
+    use vello_common::paint::{Image, ImageId, ImageSource};
+    use vello_common::peniko::ImageSampler;
+    use vello_common::pixmap::Pixmap;
+
+    #[derive(Debug, Default)]
+    struct Uploads {
+        writes: Vec<ImageId>,
+        clears: Vec<(AtlasId, [u16; 2], u16, u16)>,
+    }
+
+    fn resources(atlas_size: (u16, u16)) -> Resources {
+        Resources::new(
+            AtlasConfig {
+                atlas_size,
+                max_atlases: 1,
+                ..AtlasConfig::default()
+            },
+            #[cfg(feature = "text")]
+            crate::HintCacheConfig::default(),
+        )
+    }
+
+    fn scene_drawing(pixmaps: &[&Arc<Pixmap>]) -> Scene {
+        let mut scene = Scene::new(10, 10);
+        for pixmap in pixmaps {
+            scene.set_paint(Image {
+                image: ImageSource::Pixmap(Arc::clone(pixmap)),
+                sampler: ImageSampler::default(),
+            });
+            scene.fill_rect(&Rect::new(0.0, 0.0, 10.0, 10.0));
+        }
+        scene
+    }
+
+    fn upload(
+        resources: &mut Resources,
+        scene: &Scene,
+        uploads: &mut Uploads,
+    ) -> Result<(), RenderError> {
+        resources.upload_pixmaps(
+            uploads,
+            &scene.encoded_paints,
+            |uploads, atlas_id, offset, width, height| {
+                uploads.clears.push((atlas_id, offset, width, height));
+                Ok(())
+            },
+            |uploads, _, image_id, _| {
+                uploads.writes.push(image_id);
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn pixmap_is_uploaded_once_while_it_is_drawn() {
+        let mut resources = resources((64, 64));
+        let pixmap = Arc::new(Pixmap::new(4, 4));
+        let scene = scene_drawing(&[&pixmap, &pixmap]);
+        let mut uploads = Uploads::default();
+
+        upload(&mut resources, &scene, &mut uploads).unwrap();
+        upload(&mut resources, &scene, &mut uploads).unwrap();
+
+        let image_id = resources.pixmap_images.image_id(&pixmap).unwrap();
+        assert_eq!(uploads.writes, [image_id]);
+        assert!(uploads.clears.is_empty());
+    }
+
+    #[test]
+    fn pixmap_is_surrounded_by_padding() {
+        let mut resources = resources((64, 64));
+        let pixmap = Arc::new(Pixmap::new(4, 4));
+
+        upload(
+            &mut resources,
+            &scene_drawing(&[&pixmap]),
+            &mut Uploads::default(),
+        )
+        .unwrap();
+
+        let image_id = resources.pixmap_images.image_id(&pixmap).unwrap();
+        let slot = resources.image_cache.get(image_id).unwrap();
+        assert_eq!(slot.padding, PIXMAP_PADDING);
+        assert!(slot.offset.iter().all(|&offset| offset >= PIXMAP_PADDING));
+    }
+
+    #[test]
+    fn pixmaps_stay_in_the_atlas_while_other_scenes_are_rendered() {
+        let mut resources = resources((64, 64));
+        let a = Arc::new(Pixmap::new(4, 4));
+        let b = Arc::new(Pixmap::new(4, 4));
+        let thumbnail = Arc::new(Pixmap::new(4, 4));
+        let main_scene = scene_drawing(&[&a, &b]);
+        let thumbnail_scene = scene_drawing(&[&thumbnail]);
+        let mut uploads = Uploads::default();
+
+        for scene in [&main_scene, &thumbnail_scene, &main_scene, &thumbnail_scene] {
+            upload(&mut resources, scene, &mut uploads).unwrap();
+        }
+
+        let image_id = |pixmap| resources.pixmap_images.image_id(pixmap).unwrap();
+        assert_eq!(
+            uploads.writes,
+            [image_id(&a), image_id(&b), image_id(&thumbnail)]
+        );
+        assert!(uploads.clears.is_empty());
+    }
+
+    #[test]
+    fn slot_of_pixmap_that_is_not_drawn_for_too_long_is_cleared_and_freed() {
+        let mut resources = resources((64, 64));
+        let undrawn = Arc::new(Pixmap::new(4, 3));
+        let drawn = Arc::new(Pixmap::new(2, 2));
+        let mut uploads = Uploads::default();
+
+        upload(
+            &mut resources,
+            &scene_drawing(&[&undrawn, &drawn]),
+            &mut uploads,
+        )
+        .unwrap();
+        let undrawn_id = resources.pixmap_images.image_id(&undrawn).unwrap();
+        let undrawn_slot = resources.image_cache.get(undrawn_id).unwrap();
+        let undrawn_region = (undrawn_slot.atlas_id, undrawn_slot.offset, 4, 3);
+        for _ in 0..MAX_PIXMAP_AGE {
+            upload(&mut resources, &scene_drawing(&[&drawn]), &mut uploads).unwrap();
+        }
+        assert!(uploads.clears.is_empty());
+        assert_eq!(resources.pixmap_images.image_id(&undrawn), Some(undrawn_id));
+
+        upload(&mut resources, &scene_drawing(&[&drawn]), &mut uploads).unwrap();
+
+        assert_eq!(uploads.clears, [undrawn_region]);
+        assert!(resources.image_cache.get(undrawn_id).is_none());
+        assert!(resources.pixmap_images.image_id(&undrawn).is_none());
+        assert!(resources.pixmap_images.image_id(&drawn).is_some());
+    }
+
+    #[test]
+    fn pixmaps_not_drawn_by_the_scene_are_evicted_when_the_atlas_is_full() {
+        let mut resources = resources((16, 16));
+        let old = Arc::new(Pixmap::new(14, 14));
+        let new = Arc::new(Pixmap::new(14, 14));
+        let mut uploads = Uploads::default();
+
+        upload(&mut resources, &scene_drawing(&[&old]), &mut uploads).unwrap();
+        let old_slot = resources
+            .image_cache
+            .get(resources.pixmap_images.image_id(&old).unwrap())
+            .unwrap();
+        let old_region = (old_slot.atlas_id, old_slot.offset, 14, 14);
+        upload(&mut resources, &scene_drawing(&[&new]), &mut uploads).unwrap();
+
+        assert_eq!(uploads.clears, [old_region]);
+        assert_eq!(uploads.writes.len(), 2);
+        assert!(resources.pixmap_images.image_id(&old).is_none());
+        assert!(resources.pixmap_images.image_id(&new).is_some());
+    }
+
+    #[test]
+    fn pixmaps_drawn_by_the_scene_are_not_evicted_when_the_atlas_is_full() {
+        let mut resources = resources((16, 16));
+        let first = Arc::new(Pixmap::new(14, 6));
+        let second = Arc::new(Pixmap::new(14, 14));
+        let mut uploads = Uploads::default();
+
+        let result = upload(
+            &mut resources,
+            &scene_drawing(&[&first, &second]),
+            &mut uploads,
+        );
+
+        assert!(matches!(result, Err(RenderError::PixmapAtlasAllocation(_))));
+        assert!(uploads.clears.is_empty());
+        assert!(resources.pixmap_images.image_id(&first).is_some());
+    }
+
+    #[test]
+    fn pixmap_larger_than_the_atlas_is_an_error() {
+        let mut resources = resources((16, 16));
+        let pixmap = Arc::new(Pixmap::new(32, 8));
+
+        let result = upload(
+            &mut resources,
+            &scene_drawing(&[&pixmap]),
+            &mut Uploads::default(),
+        );
+
+        assert!(matches!(result, Err(RenderError::PixmapAtlasAllocation(_))));
     }
 }

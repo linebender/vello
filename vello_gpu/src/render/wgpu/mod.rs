@@ -9,7 +9,6 @@
 only break in edge cases, and some of them are also only related to conversions from f64 to f32."
 )]
 
-#[cfg(feature = "text")]
 mod atlas;
 mod bindings;
 mod passes;
@@ -22,13 +21,13 @@ pub use bindings::{TextureBinding, TextureBindings};
 pub use probe::{WgpuPendingProbe, WgpuProbeError, WgpuProbeStatus};
 
 use crate::render::common::ScenePreparer;
+use crate::resources::PixmapImages;
 use crate::{
     ClearSettings, GpuStrip, RenderError, RenderSettings, RenderSize, Resources, TargetInit,
     render::common::DeviceLimits, scene::Scene, schedule::IntermediateTextureAllocations,
     target::RootTarget,
 };
 use alloc::vec::Vec;
-#[cfg(feature = "text")]
 use atlas::write_pixmap_to_atlas;
 use core::fmt::Debug;
 #[cfg(feature = "text")]
@@ -39,9 +38,8 @@ use resources::GpuResources;
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::image_cache::ImageCache;
 use vello_common::multi_atlas::{AtlasConfig, AtlasId};
-#[cfg(feature = "text")]
+use vello_common::paint::ImageId;
 use vello_common::pixmap::Pixmap;
-#[cfg(feature = "text")]
 use wgpu::Texture;
 use wgpu::{CommandEncoder, Device, Extent3d, Queue, TextureView, TextureViewDescriptor};
 
@@ -128,7 +126,6 @@ pub struct Renderer {
         expect(dead_code, reason = "only read when probing")
     )]
     target_format: wgpu::TextureFormat,
-    #[cfg(feature = "text")]
     atlas_clear_scratch: Vec<u8>,
 }
 
@@ -188,7 +185,6 @@ impl Renderer {
             resources: gpu_resources,
             scene_preparer,
             target_format: render_target_config.format,
-            #[cfg(feature = "text")]
             atlas_clear_scratch: Vec::new(),
         };
 
@@ -235,10 +231,7 @@ impl Renderer {
             self.scene_preparer.layers_config,
             self.resources.resource_texture_dimension_2d,
         );
-        #[cfg(feature = "text")]
-        {
-            self.atlas_clear_scratch = Vec::new();
-        }
+        self.atlas_clear_scratch = Vec::new();
     }
 
     /// Render `scene` into `target`, recording the GPU commands into `encoder`.
@@ -248,6 +241,13 @@ impl Renderer {
     /// requirements on the bound texture views.
     ///
     /// To render without any texture bindings, you can pass an empty [`TextureBindings`].
+    ///
+    /// Pixmap images drawn by the scene are uploaded into the renderer's image atlas, and stay
+    /// there until they haven't been drawn for a number of renders, or the atlas is full and the
+    /// scene doesn't draw them. This returns [`RenderError::PixmapAtlasAllocation`] if one doesn't
+    /// fit. Prefer external textures where possible: pixmaps require the `full_image_support`
+    /// feature, are sampled in the shader instead of by the texture hardware, are uploaded again
+    /// for every new `Arc<Pixmap>`, and must each fit into a single atlas page.
     ///
     /// The commands are recorded into `encoder`, which must be submitted to the renderer's queue.
     /// If this is not done, subsequent calls to `render` might produce invalid rendering.
@@ -288,6 +288,22 @@ impl Renderer {
             )?;
         }
 
+        resources.upload_pixmaps(
+            self,
+            &scene.encoded_paints,
+            |renderer, atlas_id, offset, width, height| {
+                renderer.clear_atlas_region(atlas_id, offset, width, height);
+
+                Ok::<(), RenderError>(())
+            },
+            |renderer, image_cache, image_id, pixmap| {
+                let offset = image_cache.get(image_id).unwrap().offset;
+                renderer.write_to_atlas(image_cache, image_id, pixmap, offset);
+
+                Ok(())
+            },
+        )?;
+
         let result = self.render_scene(
             scene,
             encoder,
@@ -295,6 +311,7 @@ impl Renderer {
             target.view,
             target.depth_view,
             &resources.image_cache,
+            Some(&resources.pixmap_images),
             options.target_init,
             RootTarget::UserSurface,
             texture_bindings,
@@ -368,6 +385,7 @@ impl Renderer {
             &layer_view,
             None,
             &dummy_image_cache,
+            None,
             TargetInit::SrcOver,
             RootTarget::AtlasLayer,
             texture_bindings,
@@ -399,6 +417,7 @@ impl Renderer {
         view: &TextureView,
         depth_view: Option<&TextureView>,
         image_cache: &ImageCache,
+        pixmap_images: Option<&PixmapImages>,
         target_init: TargetInit<'_>,
         root_output_target: RootTarget,
         texture_bindings: &TextureBindings,
@@ -410,6 +429,7 @@ impl Renderer {
         let schedule = self.scene_preparer.prepare(
             scene,
             image_cache,
+            pixmap_images,
             root_output_target,
             RectU16::visible_scene_bounds(
                 scene.recorder.scene_size,
@@ -479,11 +499,10 @@ impl Renderer {
         Ok(())
     }
 
-    #[cfg(feature = "text")]
     fn write_to_atlas(
         &mut self,
         image_cache: &ImageCache,
-        image_id: vello_common::paint::ImageId,
+        image_id: ImageId,
         pixmap: &Pixmap,
         offset: [u16; 2],
     ) {
@@ -499,41 +518,54 @@ impl Renderer {
         );
     }
 
-    #[cfg(feature = "text")]
     fn atlas_texture(&self, atlas_id: AtlasId) -> &Texture {
         self.resources
             .atlas_textures
             .get(atlas_id.as_u32() as usize)
             .unwrap()
     }
+
+    /// Clear a region of an atlas texture to transparent.
+    ///
+    /// The clear is written to the queue, so it happens before the commands of the next
+    /// submission, including any already recorded into the encoder passed to
+    /// [`render`](Self::render).
+    fn clear_atlas_region(&mut self, atlas_id: AtlasId, offset: [u16; 2], width: u16, height: u16) {
+        // TODO: Can we optimize this more?
+        let byte_count = width as usize * height as usize * 4;
+        self.atlas_clear_scratch.resize(byte_count, 0);
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: self.atlas_texture(atlas_id),
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: u32::from(offset[0]),
+                    y: u32::from(offset[1]),
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &self.atlas_clear_scratch[..byte_count],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(u32::from(width) * 4),
+                rows_per_image: None,
+            },
+            Extent3d {
+                width: u32::from(width),
+                height: u32::from(height),
+                depth_or_array_layers: 1,
+            },
+        );
+    }
 }
 
 #[cfg(feature = "text")]
 fn clear_atlas_region(renderer: &mut Renderer, rect: &PendingClearRect) {
-    // TODO: Can we optimize this more?
-    let byte_count = rect.width as usize * rect.height as usize * 4;
-    renderer.atlas_clear_scratch.resize(byte_count, 0);
-    renderer.queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: renderer.atlas_texture(AtlasId::new(rect.page_index)),
-            mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: rect.x as u32,
-                y: rect.y as u32,
-                z: 0,
-            },
-            aspect: wgpu::TextureAspect::All,
-        },
-        &renderer.atlas_clear_scratch[..byte_count],
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(rect.width as u32 * 4),
-            rows_per_image: None,
-        },
-        Extent3d {
-            width: rect.width as u32,
-            height: rect.height as u32,
-            depth_or_array_layers: 1,
-        },
+    renderer.clear_atlas_region(
+        AtlasId::new(rect.page_index),
+        [rect.x, rect.y],
+        rect.width,
+        rect.height,
     );
 }

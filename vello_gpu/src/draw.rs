@@ -909,7 +909,7 @@ mod tests {
         let encoded = [external(texture), atlas_image(image_id)];
         let gpu_paints = gpu_paints(&encoded);
         let resolver =
-            PaintResolver::new(&encoded, &[0, 0], &gpu_paints).with_image_cache(&image_cache);
+            PaintResolver::new(&encoded, &[0, 0], &gpu_paints).with_images(&image_cache, None);
         let mut case = DrawCase::new(RootTarget::UserSurface, RectU16::new(0, 0, 16, 8));
         let mut draw = Draw::default();
 

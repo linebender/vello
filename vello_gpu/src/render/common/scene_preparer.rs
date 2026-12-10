@@ -11,6 +11,7 @@ use crate::{
     LayersConfig, RenderError, RenderSettings, Resources,
     gradient_cache::GradientRampCache,
     paint::PaintResolver,
+    resources::PixmapImages,
     scene::Scene,
     schedule::{IntermediateTextureAllocations, Schedule, ScheduleStorage},
     target::RootTarget,
@@ -82,10 +83,15 @@ impl ScenePreparer {
     ///
     /// `encode_external_texture` encodes image paints that sample an external texture, given the
     /// texture, the image and the sampled region of the texture.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the scene draws a pixmap that is not in `pixmap_images`.
     pub(crate) fn prepare(
         &mut self,
         scene: &Scene,
         image_cache: &ImageCache,
+        pixmap_images: Option<&PixmapImages>,
         root_output_target: RootTarget,
         visible_scene_area: Option<RectU16>,
         use_depth_buffer: bool,
@@ -97,10 +103,16 @@ impl ScenePreparer {
             TextureRegion,
         ) -> Result<GpuEncodedPaint, RenderError>,
     ) -> Result<Schedule, RenderError> {
-        self.prepare_paints(&scene.encoded_paints, image_cache, encode_external_texture)?;
+        self.prepare_paints(
+            &scene.encoded_paints,
+            image_cache,
+            pixmap_images,
+            encode_external_texture,
+        )?;
         self.schedule(
             scene,
             image_cache,
+            pixmap_images,
             root_output_target,
             visible_scene_area,
             use_depth_buffer,
@@ -113,6 +125,7 @@ impl ScenePreparer {
         &mut self,
         encoded_paints: &[EncodedPaint],
         image_cache: &ImageCache,
+        pixmap_images: Option<&PixmapImages>,
         mut encode_external_texture: impl FnMut(
             TextureId,
             &EncodedImage,
@@ -137,8 +150,12 @@ impl ScenePreparer {
                     ImageSource::ExternalTexture {
                         id, source_region, ..
                     } => encode_external_texture(*id, img, *source_region)?,
-                    ImageSource::Pixmap(_) => {
-                        panic!("pixmap image sources are not supported by Vello GPU")
+                    ImageSource::Pixmap(pixmap) => {
+                        let image_resource = pixmap_images
+                            .and_then(|pixmap_images| pixmap_images.image_id(pixmap))
+                            .and_then(|id| image_cache.get(id))
+                            .expect("drawn pixmaps must be uploaded before the scene is prepared");
+                        encode_image_paint(img, image_resource)
                     }
                 },
                 EncodedPaint::Gradient(gradient) => {
@@ -162,6 +179,7 @@ impl ScenePreparer {
         &mut self,
         scene: &Scene,
         image_cache: &ImageCache,
+        pixmap_images: Option<&PixmapImages>,
         root_output_target: RootTarget,
         visible_scene_area: Option<RectU16>,
         use_depth_buffer: bool,
@@ -179,7 +197,7 @@ impl ScenePreparer {
             &self.paint_idxs,
             &self.encoded_paints,
         )
-        .with_image_cache(image_cache);
+        .with_images(image_cache, pixmap_images);
 
         Schedule::try_new(
             &mut self.schedule_storage,

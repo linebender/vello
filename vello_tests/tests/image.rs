@@ -834,3 +834,42 @@ fn image_fully_transparent_tint(ctx: &mut impl Renderer) {
         ctx.fill_rect(&Rect::new(0.0, 0.0, 10.0, 10.0));
     }
 }
+
+/// Unlike the images from `get_image_source`, which the GPU renderers sample as external
+/// textures, pixmap sources are uploaded into their image atlas.
+#[vello_test]
+fn image_pixmap_source(ctx: &mut impl Renderer) {
+    let rgb = ImageSource::Pixmap(load_image!("rgb_image_10x10"));
+    let rgba = ImageSource::Pixmap(load_image!("rgba_image_10x10"));
+    let draws = [
+        (&rgb, Extend::Repeat, ImageQuality::Low, Affine::IDENTITY),
+        (&rgba, Extend::Pad, ImageQuality::Medium, Affine::scale(1.6)),
+        (
+            &rgb,
+            Extend::Reflect,
+            ImageQuality::Low,
+            Affine::rotate(0.4),
+        ),
+        (
+            &rgba,
+            Extend::Repeat,
+            ImageQuality::High,
+            Affine::skew(0.5, 0.0),
+        ),
+    ];
+
+    for (i, (image, extend, quality, paint_transform)) in draws.into_iter().enumerate() {
+        let origin = Point::new(5.0 + 50.0 * (i % 2) as f64, 5.0 + 50.0 * (i / 2) as f64);
+        ctx.set_paint_transform(Affine::translate(origin.to_vec2()) * paint_transform);
+        ctx.set_paint(Image {
+            image: image.clone(),
+            sampler: ImageSampler {
+                x_extend: extend,
+                y_extend: extend,
+                quality,
+                alpha: 1.0,
+            },
+        });
+        ctx.fill_rect(&Rect::from_origin_size(origin, (40.0, 40.0)));
+    }
+}

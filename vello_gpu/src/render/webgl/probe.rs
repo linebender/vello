@@ -161,6 +161,7 @@ impl WebGlRenderer {
             renderer.render_scene(
                 &scene,
                 &ImageCache::new_dummy(),
+                None,
                 &render_size,
                 TargetInit::Clear(ClearSettings::Viewport { color: css::WHITE }),
                 RootTarget::UserSurface,

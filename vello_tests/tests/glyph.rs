@@ -687,14 +687,14 @@ fn glyphs_transform_composition_rows_outline_hinted(ctx: &mut impl Renderer, ena
 // Next two tests require high tolerance on CPU likely due to having to use bicubic interpolation, since
 // we downscale a lot.
 
-#[vello_test(width = 210, height = 410, skip_gpu, glyph, cpu_u8_tolerance = 3)]
+#[vello_test(width = 210, height = 410, glyph, cpu_u8_tolerance = 3)]
 fn glyphs_transform_composition_rows_bitmap(ctx: &mut impl Renderer, enable_caching: bool) {
     render_transform_composition_rows(ctx, enable_caching, false, 100.0, BLACK, |font_size| {
         layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size)
     });
 }
 
-#[vello_test(width = 210, height = 410, skip_gpu, glyph, cpu_u8_tolerance = 3)]
+#[vello_test(width = 210, height = 410, glyph, cpu_u8_tolerance = 3)]
 fn glyphs_transform_composition_rows_bitmap_hinted(ctx: &mut impl Renderer, enable_caching: bool) {
     render_transform_composition_rows(ctx, enable_caching, true, 100.0, BLACK, |font_size| {
         layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size)
@@ -759,7 +759,7 @@ fn glyphs_small_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
-#[vello_test(width = 250, height = 70, skip_gpu, glyph, cpu_u8_tolerance = 1)]
+#[vello_test(width = 250, height = 70, glyph, cpu_u8_tolerance = 1)]
 fn glyphs_bitmap_noto(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
@@ -1001,7 +1001,7 @@ fn glyphs_colr_twemoji_edge_aliasing(ctx: &mut impl Renderer, enable_caching: bo
         .unwrap();
 }
 
-#[vello_test(width = 250, height = 70, skip_gpu, cpu_u8_tolerance = 1)]
+#[vello_test(width = 250, height = 70, cpu_u8_tolerance = 1)]
 fn glyphs_bitmap_noto_stroked(ctx: &mut impl Renderer) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
@@ -1014,7 +1014,7 @@ fn glyphs_bitmap_noto_stroked(ctx: &mut impl Renderer) {
 }
 
 #[cfg(target_os = "macos")]
-#[vello_test(width = 200, height = 70, skip_gpu, cpu_u8_tolerance = 2, glyph)]
+#[vello_test(width = 200, height = 70, cpu_u8_tolerance = 2, glyph)]
 fn glyphs_bitmap_apple(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_apple_color_emoji("✅👀🎉🤠", font_size);
@@ -1027,7 +1027,7 @@ fn glyphs_bitmap_apple(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
-#[vello_test(width = 288, height = 240, skip_gpu, glyph)]
+#[vello_test(width = 288, height = 240, glyph)]
 fn glyphs_bitmap_sbix_glyf(ctx: &mut impl Renderer, enable_caching: bool) {
     draw_sbix_grid(
         ctx,
@@ -1036,7 +1036,7 @@ fn glyphs_bitmap_sbix_glyf(ctx: &mut impl Renderer, enable_caching: bool) {
     );
 }
 
-#[vello_test(width = 288, height = 240, skip_gpu, glyph)]
+#[vello_test(width = 288, height = 240, glyph)]
 fn glyphs_bitmap_sbix_cff(ctx: &mut impl Renderer, enable_caching: bool) {
     draw_sbix_grid(
         ctx,
@@ -1047,7 +1047,7 @@ fn glyphs_bitmap_sbix_cff(ctx: &mut impl Renderer, enable_caching: bool) {
 
 /// The glyphs should be placed exactly as in `glyphs_bitmap_sbix_glyf`, but be orange instead
 /// of blue, because the provided images have red and blue swapped.
-#[vello_test(width = 288, height = 240, skip_gpu, glyph)]
+#[vello_test(width = 288, height = 240, glyph)]
 fn glyphs_bitmap_sbix_provided(ctx: &mut impl Renderer, enable_caching: bool) {
     draw_sbix_grid_with(
         ctx,

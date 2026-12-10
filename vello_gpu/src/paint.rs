@@ -4,6 +4,7 @@
 //! GPU paint packing for scheduled strip draws.
 
 use crate::render::common::GpuEncodedPaint;
+use crate::resources::PixmapImages;
 use crate::util::pack_u16_pair;
 use vello_common::TextureId;
 use vello_common::encode::{EncodedKind, EncodedPaint};
@@ -32,6 +33,9 @@ pub(crate) const EXTERNAL_TEXTURE_SLOT_SHIFT: u32 = 24;
 const PAINT_TEXTURE_INDEX_MASK: u32 = (1 << EXTERNAL_TEXTURE_SLOT_SHIFT) - 1;
 
 /// Whether an image can use hardware sampling without the manual image shader.
+// TODO: Also use hardware sampling for untinted glyphs drawn from the glyph atlas or from
+// pixmaps, which only sample the glyph area and are surrounded by transparent padding. This
+// would let bitmap glyphs render without the `full_image_support` feature.
 pub(crate) fn supports_native_image(
     source: &ImageSource,
     quality: ImageQuality,
@@ -153,6 +157,8 @@ pub(crate) struct PaintResolver<'a> {
     gpu_paints: &'a [GpuEncodedPaint],
     /// Resolves internal images to their atlas textures.
     image_cache: Option<&'a ImageCache>,
+    /// Resolves pixmaps to their internal images.
+    pixmap_images: Option<&'a PixmapImages>,
 }
 
 impl<'a> PaintResolver<'a> {
@@ -172,12 +178,18 @@ impl<'a> PaintResolver<'a> {
             gpu_offsets,
             gpu_paints,
             image_cache: None,
+            pixmap_images: None,
         }
     }
 
-    /// Add the image cache needed to resolve internal image paints.
-    pub(crate) fn with_image_cache(mut self, image_cache: &'a ImageCache) -> Self {
+    /// Add the image cache and pixmap images needed to resolve internal image and pixmap paints.
+    pub(crate) fn with_images(
+        mut self,
+        image_cache: &'a ImageCache,
+        pixmap_images: Option<&'a PixmapImages>,
+    ) -> Self {
         self.image_cache = Some(image_cache);
+        self.pixmap_images = pixmap_images;
         self
     }
 
@@ -228,7 +240,14 @@ impl<'a> PaintResolver<'a> {
                                 Some(TextureSourceId::Atlas(image_resource.atlas_id)),
                             )
                         }
-                        ImageSource::Pixmap(_) => unimplemented!("Unsupported image source"),
+                        ImageSource::Pixmap(pixmap) => {
+                            let image_id = self.pixmap_images.unwrap().image_id(pixmap).unwrap();
+                            let image_resource = self.image_cache.unwrap().get(image_id).unwrap();
+                            (
+                                PAINT_TYPE_IMAGE,
+                                Some(TextureSourceId::Atlas(image_resource.atlas_id)),
+                            )
+                        }
                     },
                     EncodedPaint::Gradient(gradient) => {
                         let paint_type = match &gradient.kind {
