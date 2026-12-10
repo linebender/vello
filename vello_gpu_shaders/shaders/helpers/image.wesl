@@ -34,8 +34,17 @@ const TINT_MODE_MULTIPLY: u32 = 1u;
 // Native image layout. Must match `GpuNativeImage` in `vello_gpu/src/render/common.rs`.
 // texel0.xyzw: normalized transform matrix [a, b, c, d]
 // texel1.xy: normalized translation [tx, ty]
-// texel1.z: opacity (0-255)
+// texel1.z: opacity (0-255) in bits 0-7, and `NATIVE_IMAGE_*` flags
 // texel1.w: padding
+//
+// Native atlas image layout. Must match `GpuNativeAtlasImage` in `vello_gpu/src/render/common.rs`.
+// texel0, texel1: native image with `NATIVE_IMAGE_CLAMP_FLAG`
+// texel2.xyzw: normalized UVs [u0, v0, u1, v1] of the centers of the image's corner texels
+
+/// The sample position is clamped to the UV bounds in the third texel of the paint.
+const NATIVE_IMAGE_CLAMP_FLAG: u32 = 0x100u;
+/// The sample position is snapped to the center of its texel.
+const NATIVE_IMAGE_NEAREST_FLAG: u32 = 0x200u;
 
 /// The rendering quality of the image.
 @if(full_image_support)
@@ -89,9 +98,15 @@ fn get_native_image_translate(texel1: vec4<u32>) -> vec2<f32> {
     return vec2<f32>(bitcast<f32>(texel1.x), bitcast<f32>(texel1.y));
 }
 
-/// Opacity for native image sampling, stored as an 8-bit unorm value.
+/// Opacity for native image sampling, stored as an 8-bit unorm value, with the
+/// `NATIVE_IMAGE_*` flags above it.
 fn get_native_image_opacity(texel1: vec4<u32>) -> u32 {
     return texel1.z;
+}
+
+/// Normalized UVs [u0, v0, u1, v1] that the sample position of a native atlas image is clamped to.
+fn get_native_image_uv_bounds(texel2: vec4<u32>) -> vec4<f32> {
+    return bitcast<vec4<f32>>(texel2);
 }
 
 // Cubic resampler logic borrowed from Skia (same as CPU cubic_resampler function)

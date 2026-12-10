@@ -245,9 +245,10 @@ impl Renderer {
     /// Pixmap images drawn by the scene are uploaded into the renderer's image atlas, and stay
     /// there until they haven't been drawn for a number of renders, or the atlas is full and the
     /// scene doesn't draw them. This returns [`RenderError::PixmapAtlasAllocation`] if one doesn't
-    /// fit. Prefer external textures where possible: pixmaps require the `full_image_support`
-    /// feature, are sampled in the shader instead of by the texture hardware, are uploaded again
-    /// for every new `Arc<Pixmap>`, and must each fit into a single atlas page.
+    /// fit. Prefer external textures where possible: pixmaps are uploaded again for every new
+    /// `Arc<Pixmap>`, must each fit into a single atlas page, and are only sampled by the texture
+    /// hardware when they use pad extend. With other extend modes, they are sampled in the shader
+    /// and require the `full_image_support` feature.
     ///
     /// The commands are recorded into `encoder`, which must be submitted to the renderer's queue.
     /// If this is not done, subsequent calls to `render` might produce invalid rendering.

@@ -17,17 +17,46 @@ import package::helpers::image::{
 };
 @if(full_image_support)
 import package::helpers::image::cubic_weights;
-@if(full_image_support)
+import package::helpers::image::{
+    NATIVE_IMAGE_CLAMP_FLAG,
+    NATIVE_IMAGE_NEAREST_FLAG,
+    get_native_image_uv_bounds
+};
 import package::helpers::paint::{PAINT_TEXTURE_INDEX_MASK, load_encoded_paint_texel};
 
+/// Sample a texture with the bound sampler.
+///
+/// A texture that is used by a single image is addressed and filtered by its sampler. An image
+/// in an atlas shares its texture and bilinear sampler with other images, so pad extend and
+/// nearest-neighbor sampling are applied to the sample position instead: clamped to the centers
+/// of the image's outermost texels, bilinear filtering only reads texels of the image.
 fn sample_native_image_paint(
+    encoded_paints_texture: texture_2d<u32>,
+    tex_width_bits: u32,
     external_texture: texture_2d<f32>,
     external_sampler: sampler,
-    opacity: u32,
+    paint_and_rect_flag: u32,
+    opacity_and_flags: u32,
     sample_xy: vec2<f32>,
 ) -> vec4<f32> {
-    let image_opacity = f32(opacity & 0xffu) * (1.0 / 255.0);
-    return image_opacity * textureSampleLevel(external_texture, external_sampler, sample_xy, 0.0);
+    var uv = sample_xy;
+    if (opacity_and_flags & NATIVE_IMAGE_CLAMP_FLAG) != 0u {
+        let uv_bounds = get_native_image_uv_bounds(
+                load_encoded_paint_texel(
+                    encoded_paints_texture,
+                    tex_width_bits,
+                    paint_and_rect_flag & PAINT_TEXTURE_INDEX_MASK,
+                    2u,
+                ),
+            );
+        uv = clamp(uv, uv_bounds.xy, uv_bounds.zw);
+        if (opacity_and_flags & NATIVE_IMAGE_NEAREST_FLAG) != 0u {
+            let texture_size = vec2<f32>(textureDimensions(external_texture));
+            uv = (floor(uv * texture_size) + 0.5) / texture_size;
+        }
+    }
+    let image_opacity = f32(opacity_and_flags & 0xffu) * (1.0 / 255.0);
+    return image_opacity * textureSampleLevel(external_texture, external_sampler, uv, 0.0);
 }
 
 /// Sample a full `wgpu::ExternalTexture` with pad extend.

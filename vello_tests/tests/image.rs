@@ -873,3 +873,47 @@ fn image_pixmap_source(ctx: &mut impl Renderer) {
         ctx.fill_rect(&Rect::from_origin_size(origin, (40.0, 40.0)));
     }
 }
+
+/// Each image is drawn in the middle of a larger rectangle, which the colors of the image's
+/// edges must fill.
+///
+/// The GPU renderers filter these images with their texture sampler, and the two pixmaps are
+/// neighbors in the image atlas, so sampling outside of an image must not reach the other one.
+#[vello_test]
+fn image_pixmap_source_pad(ctx: &mut impl Renderer) {
+    let rgb = ImageSource::Pixmap(load_image!("rgb_image_10x10"));
+    let rgba = ImageSource::Pixmap(load_image!("rgba_image_10x10"));
+    let draws = [
+        (&rgb, ImageQuality::Low, 1.0, Affine::scale(1.7)),
+        (&rgba, ImageQuality::Medium, 1.0, Affine::scale(0.35)),
+        (
+            &rgb,
+            ImageQuality::Medium,
+            0.5,
+            Affine::rotate(0.4) * Affine::scale(1.3),
+        ),
+        (
+            &rgba,
+            ImageQuality::Low,
+            0.6,
+            Affine::scale_non_uniform(2.5, 0.45),
+        ),
+    ];
+
+    for (i, (image, quality, alpha, paint_transform)) in draws.into_iter().enumerate() {
+        let origin = Point::new(5.0 + 50.0 * (i % 2) as f64, 5.0 + 50.0 * (i / 2) as f64);
+        ctx.set_paint_transform(
+            Affine::translate((origin.x + 12.3, origin.y + 14.6)) * paint_transform,
+        );
+        ctx.set_paint(Image {
+            image: image.clone(),
+            sampler: ImageSampler {
+                x_extend: Extend::Pad,
+                y_extend: Extend::Pad,
+                quality,
+                alpha,
+            },
+        });
+        ctx.fill_rect(&Rect::from_origin_size(origin, (40.0, 40.0)));
+    }
+}

@@ -178,9 +178,10 @@ impl WebGlRenderer {
     /// there until they haven't been drawn for a number of renders, or the atlas is full and the
     /// scene doesn't draw them. This returns [`WebGlError::Render`] containing
     /// [`RenderError::PixmapAtlasAllocation`] if one doesn't fit. Prefer external textures where
-    /// possible: pixmaps require the `full_image_support` feature, are sampled in the shader
-    /// instead of by the texture hardware, are uploaded again for every new `Arc<Pixmap>`, and
-    /// must each fit into a single atlas page.
+    /// possible: pixmaps are uploaded again for every new `Arc<Pixmap>`, must each fit into a
+    /// single atlas page, and are only sampled by the texture hardware when they use pad extend.
+    /// With other extend modes, they are sampled in the shader and require the
+    /// `full_image_support` feature.
     ///
     /// [`TextureId`]: vello_common::TextureId
     /// [`RenderError::MissingTextureBinding`]: crate::RenderError::MissingTextureBinding
