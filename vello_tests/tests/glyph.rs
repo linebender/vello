@@ -1308,3 +1308,29 @@ fn glyphs_decoration_transformed(ctx: &mut impl Renderer, enable_caching: bool) 
         y += buffer;
     }
 }
+
+#[vello_test(width = 110, height = 50, glyph)]
+fn glyphs_decoration_vertical_offsets(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size = 40.0_f32;
+    let baseline_y = 38.0_f32;
+    let (font, mut glyphs) = layout_glyphs_roboto("ppxx", font_size);
+    for (glyph, dy) in glyphs.iter_mut().zip([0.0, -15.0, 0.0, 5.0]) {
+        glyph.y = baseline_y + dy;
+    }
+
+    ctx.set_transform(Affine::translate((10.0, 0.0)));
+    ctx.set_paint(REBECCA_PURPLE);
+    ctx.glyph_run(&font)
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .hint(false)
+        .fill_glyphs(glyphs.iter().copied())
+        .unwrap();
+
+    let x_end = glyphs.last().map_or(0.0, |g| g.x + font_size * 0.6);
+    ctx.glyph_run(&font)
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .hint(false)
+        .render_decoration(glyphs.into_iter(), 0.0..=x_end, baseline_y, -2.0, 2.0, 1.5);
+}
