@@ -689,10 +689,10 @@ impl FilterPrimitive {
                 let dy = -f64::from(*dy);
 
                 Rect::new(
-                    (dx - blur_radius).min(0.0),
-                    (dy - blur_radius).min(0.0),
-                    (dx + blur_radius).max(0.0),
-                    (dy + blur_radius).max(0.0),
+                    dx.min(0.0) - blur_radius,
+                    dy.min(0.0) - blur_radius,
+                    dx.max(0.0) + blur_radius,
+                    dy.max(0.0) + blur_radius,
                 )
             }
             _ => self.filter_expansion(),
@@ -742,7 +742,7 @@ mod expansion_tests {
         };
 
         assert_eq!(p.filter_expansion(), Rect::new(-4.0, -34.0, 44.0, 14.0));
-        assert_eq!(p.source_expansion(), Rect::new(-44.0, -14.0, 4.0, 34.0));
+        assert_eq!(p.source_expansion(), Rect::new(-44.0, -24.0, 24.0, 34.0));
     }
 
     #[test]
