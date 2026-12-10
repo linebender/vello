@@ -24,6 +24,7 @@ This release has an [MSRV][] of 1.89.
 ### Fixed
 
 - Rendering a render context keeps the cached glyphs that it draws in the glyph atlas, so that one encoded once and rendered every frame no longer draws them blank after 65 to 128 renders. ([#2156][] by [@AdrianEddy][])
+- Cached bitmap glyphs are drawn with the tint set with `set_tint`, as uncached ones are. ([#2159][] by [@AdrianEddy][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -417,6 +418,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2113]: https://github.com/linebender/vello/pull/2113
 [#2138]: https://github.com/linebender/vello/pull/2138
 [#2156]: https://github.com/linebender/vello/pull/2156
+[#2159]: https://github.com/linebender/vello/pull/2159
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

@@ -458,6 +458,11 @@ impl glifo::GlyphRenderer for RenderContext {
     }
 
     #[inline]
+    fn current_tint(&self) -> Option<vello_common::paint::Tint> {
+        self.state.tint
+    }
+
+    #[inline]
     fn get_context_color(&self) -> AlphaColor<Srgb> {
         let paint = self.paint().clone();
         match paint {

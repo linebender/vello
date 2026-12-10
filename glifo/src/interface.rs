@@ -79,6 +79,9 @@ pub trait GlyphRenderer: DrawSink {
     /// Set the tint for subsequent image draws.
     fn set_tint(&mut self, tint: Option<Tint>);
 
+    /// Get the tint for image draws.
+    fn current_tint(&self) -> Option<Tint>;
+
     /// Get the context color from the renderer's current paint, used for resolving the
     /// context-dependent colors of COLR glyphs.
     fn get_context_color(&self) -> AlphaColor<Srgb>;

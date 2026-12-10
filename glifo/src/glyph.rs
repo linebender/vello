@@ -2599,6 +2599,10 @@ mod tests {
 
         fn set_tint(&mut self, _tint: Option<Tint>) {}
 
+        fn current_tint(&self) -> Option<Tint> {
+            None
+        }
+
         fn get_context_color(&self) -> AlphaColor<Srgb> {
             BLACK
         }

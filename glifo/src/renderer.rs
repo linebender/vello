@@ -457,13 +457,14 @@ fn insert_and_render_bitmap(
     // the render pass that resolves image references.
     glyph_atlas.push_pending_upload(atlas_slot.image_id, Arc::clone(&glyph.pixmap), atlas_slot);
 
+    let tint = renderer.current_tint();
     render_from_atlas(
         renderer,
         atlas_slot,
         transform,
         glyph.area,
         ImageQuality::Medium,
-        None,
+        tint,
     );
     CacheResult::CachedAndRendered
 }
@@ -547,13 +548,14 @@ fn render_bitmap_glyph_from_atlas(
     transform: Affine,
 ) {
     let area = Rect::new(0.0, 0.0, atlas_slot.width as f64, atlas_slot.height as f64);
+    let tint = renderer.current_tint();
     render_from_atlas(
         renderer,
         atlas_slot,
         transform,
         area,
         ImageQuality::Medium,
-        None,
+        tint,
     );
 }
 
