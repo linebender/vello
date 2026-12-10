@@ -563,11 +563,13 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
         let hinted = hinting_instance.is_some();
 
-        let colr_bitmap_cache_enabled = self
+        let colr_cache_enabled = self
             .atlas_cacher
             .config()
             .is_some_and(|config| draw_props.font_size <= config.max_cached_font_size);
-        let outline_cache_enabled = colr_bitmap_cache_enabled
+        // A bitmap entry has the size of its strike, whatever the font size.
+        let bitmap_cache_enabled = self.atlas_cacher.config().is_some();
+        let outline_cache_enabled = colr_cache_enabled
             // Due to the various parameters that would need to be considered in the cache key,
             // we never cache stroked outlines for now. For COLR and bitmap, this doesn't matter
             // because they are always filled anyway.
@@ -657,7 +659,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
                 // COLR glyphs are never hinted and have no sub-pixel offset;
                 // context_color is part of the key because it affects painted layers.
-                let cache_key = colr_bitmap_cache_enabled.then(|| GlyphCacheKey {
+                let cache_key = colr_cache_enabled.then(|| GlyphCacheKey {
                     font_id: font_info.id,
                     font_index: font_info.index,
                     glyph_id: glyph.id,
@@ -757,7 +759,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
                 // Bitmaps are not hinted and have no sub-pixel offset or
                 // context color; variation coords are irrelevant for fixed strikes.
-                let cache_key = colr_bitmap_cache_enabled.then(|| GlyphCacheKey {
+                let cache_key = bitmap_cache_enabled.then(|| GlyphCacheKey {
                     font_id: font_info.id,
                     font_index: font_info.index,
                     glyph_id: glyph.id,
@@ -2657,16 +2659,37 @@ mod tests {
         resources: &mut TestResources,
         bitmap_provider: Option<&dyn BitmapGlyphProvider>,
     ) -> Result<(), GlyphRenderError> {
+        try_draw_test_glyph_with(
+            font,
+            glyph,
+            20.0,
+            Affine::translate((0.0, 20.0)),
+            atlas_cache_enabled,
+            style,
+            resources,
+            bitmap_provider,
+        )
+    }
+
+    fn try_draw_test_glyph_with(
+        font: &FontData,
+        glyph: Glyph,
+        font_size: f32,
+        transform: Affine,
+        atlas_cache_enabled: bool,
+        style: Style,
+        resources: &mut TestResources,
+        bitmap_provider: Option<&dyn BitmapGlyphProvider>,
+    ) -> Result<(), GlyphRenderError> {
         let atlas_cacher = if atlas_cache_enabled {
             AtlasCacher::Enabled(&mut resources.glyph_atlas, &mut resources.image_cache)
         } else {
             AtlasCacher::Disabled
         };
 
-        let transform = Affine::translate((0.0, 20.0));
         let mut run = GlyphRun {
             font: font.clone(),
-            font_size: 20.0,
+            font_size,
             font_embolden: FontEmbolden::default(),
             transform,
             scene_paint_transform: transform,
@@ -2894,6 +2917,78 @@ mod tests {
         assert_eq!(requests.get(), 1);
         assert_eq!(resources.glyph_atlas.cache_hits(), 1);
         assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
+    }
+
+    #[test]
+    fn bitmap_glyph_image_is_requested_once_under_any_transform_and_size() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        let mut resources = TestResources::default();
+
+        // Every run selects the font's 128 px strike, so they share one atlas entry.
+        for (font_size, transform) in [
+            (100.0, Affine::rotate(0.3)),
+            (100.0, Affine::skew(-0.35, 0.0)),
+            (100.0, Affine::scale_non_uniform(-1.0, 1.0)),
+            (100.0, Affine::scale_non_uniform(1.0, -1.0)),
+            (150.0, Affine::IDENTITY),
+        ] {
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                font_size,
+                Affine::translate((0.0, 20.0)) * transform,
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+            assert_eq!(requests.get(), 1, "{font_size} px, {transform:?}");
+        }
+
+        assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
+        // Each run drew its glyph from the atlas.
+        assert_eq!(resources.renderer.filled_rects.len(), 5);
+        assert!(resources.renderer.painted_pixmaps.is_empty());
+    }
+
+    #[test]
+    fn bitmap_glyphs_in_skewed_and_mirrored_runs_are_cached() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+
+        for transform in [
+            Affine::skew(-0.35, 0.0),
+            Affine::scale_non_uniform(-1.0, 1.0),
+        ] {
+            let mut resources = TestResources::default();
+
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                100.0,
+                Affine::translate((0.0, 20.0)) * transform,
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+
+            assert_eq!(result, Ok(()));
+            assert_eq!(resources.glyph_atlas.len(), 1, "{transform:?}");
+            assert_eq!(resources.renderer.filled_rects.len(), 1, "{transform:?}");
+            assert!(
+                resources.renderer.painted_pixmaps.is_empty(),
+                "{transform:?}"
+            );
+        }
     }
 
     #[test]

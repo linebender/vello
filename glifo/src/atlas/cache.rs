@@ -62,6 +62,9 @@ pub struct GlyphCacheConfig {
     /// Maximum font size (in ppem) that will be cached. Glyphs rendered at
     /// sizes above this threshold are drawn directly each frame, since very
     /// large glyphs consume disproportionate atlas space.
+    ///
+    /// Bitmap glyphs are cached at the size of their strike, whatever the font
+    /// size, so this limit does not apply to them.
     pub max_cached_font_size: f32,
 }
 

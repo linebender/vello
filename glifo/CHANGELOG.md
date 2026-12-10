@@ -22,6 +22,7 @@ This release has an [MSRV][] of 1.89.
 
 - Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing.
 - `GlyphAtlas::insert` and `insert_entry` assert in debug builds that the glyph isn't cached yet. ([#2156][] by [@AdrianEddy][])
+- Bitmap glyphs are cached in the glyph atlas whatever the run's transform and font size, so rotated, skewed, mirrored and large ones are no longer decoded on every draw. `GlyphCacheConfig::max_cached_font_size` no longer applies to them. (by [@AdrianEddy][])
 
 ### Fixed
 
