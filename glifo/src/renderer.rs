@@ -125,6 +125,11 @@ pub(crate) fn fill_glyph(
                 return;
             }
 
+            // Drawn as a pixmap: keep the image, so that it is neither decoded nor uploaded again
+            // while it is drawn.
+            if let Some(key) = glyph.decoded_key {
+                glyph_atlas.keep_decoded_bitmap(key, &glyph.pixmap);
+            }
             render_uncached_bitmap_glyph(renderer, paint, glyph, transform);
         }
         GlyphType::Colr(glyph) => {

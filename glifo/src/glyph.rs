@@ -115,8 +115,9 @@ pub enum GlyphSkipReason {
 /// This lets a host draw PNG bitmap glyphs without the `png` feature, for example with a
 /// platform image decoder, or reuse images it has already decoded. Glifo asks the provider
 /// before decoding a PNG itself, and positions, scales and caches the returned image in the
-/// glyph atlas exactly like one it decoded. Glyphs that are already in the atlas are not
-/// requested again.
+/// glyph atlas exactly like one it decoded. A glyph is not requested again while the atlas holds
+/// it, for runs that draw it from the atlas, or keeps its image, for runs that draw it as a
+/// pixmap (see [`GlyphAtlas`]).
 ///
 /// The provider is called while the glyph run is drawn. A host that decodes asynchronously
 /// can record the requests it cannot answer yet, return [`BitmapGlyphImage::Pending`], and
@@ -319,6 +320,9 @@ pub(crate) struct GlyphBitmap {
     pub(crate) pixmap: Arc<Pixmap>,
     /// The rectangular area that should be filled with the bitmap when painting.
     pub(crate) area: Rect,
+    /// The key to keep the image under if the glyph is drawn as a pixmap: set when it was
+    /// decoded (or provided) for this draw with atlas caching enabled.
+    pub(crate) decoded_key: Option<BitmapGlyphKey>,
 }
 
 /// Basic metadata about a font.
@@ -445,6 +449,13 @@ impl AtlasCacher<'_> {
         match self {
             Self::Disabled => None,
             Self::Enabled(glyph_atlas, _) => glyph_atlas.get(key),
+        }
+    }
+
+    fn decoded_bitmap(&mut self, key: &BitmapGlyphKey) -> Option<Arc<Pixmap>> {
+        match self {
+            Self::Disabled => None,
+            Self::Enabled(glyph_atlas, _) => glyph_atlas.decoded_bitmap(key),
         }
     }
 }
@@ -574,6 +585,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
         let hinted = hinting_instance.is_some();
 
+        let atlas_cache_enabled = self.atlas_cacher.config().is_some();
         let colr_bitmap_cache_enabled = self
             .atlas_cacher
             .config()
@@ -805,17 +817,23 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     continue;
                 }
 
-                // Cache miss — decode the bitmap and wrap it for rendering.
+                // Cache miss — take the image kept from an earlier draw as a pixmap, or decode
+                // the bitmap, and wrap it for rendering.
                 let key = BitmapGlyphKey {
                     font_id: font_info.id,
                     font_index: font_info.index,
                     glyph_id: glyph.id,
                     ppem: bitmap_glyph.ppem_y as u16,
                 };
-                match decode_png_glyph(png_data, key, bitmap_provider) {
-                    Ok(pixmap) => {
+                let image = match self.atlas_cacher.decoded_bitmap(&key) {
+                    Some(pixmap) => Ok((pixmap, None)),
+                    None => decode_png_glyph(png_data, key, bitmap_provider)
+                        .map(|pixmap| (pixmap, atlas_cache_enabled.then_some(key))),
+                };
+                match image {
+                    Ok((pixmap, decoded_key)) => {
                         let outline_transform = bitmap_transform(pixmap.height());
-                        let glyph_type = create_bitmap_glyph(pixmap);
+                        let glyph_type = create_bitmap_glyph(pixmap, decoded_key);
 
                         let prepared_glyph = PreparedGlyph {
                             glyph_type,
@@ -1490,7 +1508,10 @@ fn calculate_outline_transform(
 ///
 /// This wraps the pixmap in a `GlyphType::Bitmap` with its display area,
 /// without any positioning information.
-fn create_bitmap_glyph(pixmap: Arc<Pixmap>) -> GlyphType<'static> {
+fn create_bitmap_glyph(
+    pixmap: Arc<Pixmap>,
+    decoded_key: Option<BitmapGlyphKey>,
+) -> GlyphType<'static> {
     // Scale factor already accounts for ppem, so we can just draw in the size of the
     // actual image
     let area = Rect::new(
@@ -1500,7 +1521,11 @@ fn create_bitmap_glyph(pixmap: Arc<Pixmap>) -> GlyphType<'static> {
         f64::from(pixmap.height()),
     );
 
-    GlyphType::Bitmap(GlyphBitmap { pixmap, area })
+    GlyphType::Bitmap(GlyphBitmap {
+        pixmap,
+        area,
+        decoded_key,
+    })
 }
 
 /// Decode the image of a PNG bitmap glyph, asking `provider` first.
@@ -2659,16 +2684,37 @@ mod tests {
         resources: &mut TestResources,
         bitmap_provider: Option<&dyn BitmapGlyphProvider>,
     ) -> Result<(), GlyphRenderError> {
+        try_draw_test_glyph_with(
+            font,
+            glyph,
+            20.0,
+            Affine::translate((0.0, 20.0)),
+            atlas_cache_enabled,
+            style,
+            resources,
+            bitmap_provider,
+        )
+    }
+
+    fn try_draw_test_glyph_with(
+        font: &FontData,
+        glyph: Glyph,
+        font_size: f32,
+        transform: Affine,
+        atlas_cache_enabled: bool,
+        style: Style,
+        resources: &mut TestResources,
+        bitmap_provider: Option<&dyn BitmapGlyphProvider>,
+    ) -> Result<(), GlyphRenderError> {
         let atlas_cacher = if atlas_cache_enabled {
             AtlasCacher::Enabled(&mut resources.glyph_atlas, &mut resources.image_cache)
         } else {
             AtlasCacher::Disabled
         };
 
-        let transform = Affine::translate((0.0, 20.0));
         let mut run = GlyphRun {
             font: font.clone(),
-            font_size: 20.0,
+            font_size,
             font_embolden: FontEmbolden::default(),
             transform,
             paint: PaintRef::default(),
@@ -2896,6 +2942,200 @@ mod tests {
         assert_eq!(requests.get(), 1);
         assert_eq!(resources.glyph_atlas.cache_hits(), 1);
         assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
+    }
+
+    #[test]
+    fn bitmap_glyph_image_is_requested_once_under_any_transform_and_size() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        let mut resources = TestResources::default();
+
+        // Every run selects the font's 128 px strike. None of them can put the glyph in the atlas,
+        // so each draws it as a pixmap, from the image kept since the first draw.
+        for (font_size, transform) in [
+            (100.0, Affine::rotate(0.3)),
+            (100.0, Affine::skew(-0.35, 0.0)),
+            (100.0, Affine::scale_non_uniform(-1.0, 1.0)),
+            (100.0, Affine::scale_non_uniform(1.0, -1.0)),
+            (150.0, Affine::IDENTITY),
+        ] {
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                font_size,
+                Affine::translate((0.0, 20.0)) * transform,
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+            assert_eq!(requests.get(), 1, "{font_size} px, {transform:?}");
+        }
+
+        assert!(resources.glyph_atlas.is_empty());
+        assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 0);
+        let [first, rest @ ..] = &resources.renderer.painted_pixmaps[..] else {
+            panic!("expected painted pixmaps");
+        };
+        assert_eq!(rest.len(), 4);
+        assert!(rest.iter().all(|pixmap| Arc::ptr_eq(pixmap, first)));
+    }
+
+    #[test]
+    fn bitmap_glyph_drawn_as_a_pixmap_goes_into_the_atlas_from_its_kept_image() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        let mut resources = TestResources::default();
+
+        // Rotated, the glyph is drawn as a pixmap. Upright, it goes into the atlas, from the kept
+        // image. Rotated again, it is drawn from the atlas, as any run is whose font size the atlas
+        // takes.
+        for transform in [Affine::rotate(0.3), Affine::IDENTITY, Affine::rotate(0.3)] {
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                100.0,
+                Affine::translate((0.0, 20.0)) * transform,
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+        }
+
+        assert_eq!(requests.get(), 1);
+        assert_eq!(resources.glyph_atlas.len(), 1);
+        assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
+        assert_eq!(resources.renderer.filled_rects.len(), 3);
+        assert_eq!(resources.renderer.painted_pixmaps.len(), 1);
+    }
+
+    #[test]
+    fn bitmap_glyph_above_max_cached_font_size_is_drawn_from_a_kept_image() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        let mut resources = TestResources::default();
+
+        // At 100 px the glyph goes into the atlas. At 150 px, above `max_cached_font_size`, it is
+        // never drawn from the atlas, but from an image kept since the first such draw.
+        for font_size in [100.0, 150.0, 150.0] {
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                font_size,
+                Affine::translate((0.0, 20.0)),
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+        }
+
+        assert_eq!(requests.get(), 2);
+        assert_eq!(resources.glyph_atlas.len(), 1);
+        let [ref first, ref second] = resources.renderer.painted_pixmaps[..] else {
+            panic!("expected two painted pixmaps");
+        };
+        assert!(Arc::ptr_eq(first, second));
+    }
+
+    #[test]
+    fn bitmap_glyph_that_does_not_fit_into_the_atlas_is_drawn_from_a_kept_image() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        // An atlas whose only page is smaller than the glyph's 128 px strike.
+        let mut resources = TestResources {
+            image_cache: ImageCache::new_with_config(AtlasConfig {
+                atlas_size: (16, 16),
+                max_atlases: 1,
+                ..AtlasConfig::default()
+            }),
+            ..TestResources::default()
+        };
+
+        // Upright at 100 px, the atlas would take the glyph if it had room.
+        for _ in 0..2 {
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                100.0,
+                Affine::translate((0.0, 20.0)),
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+        }
+
+        assert_eq!(requests.get(), 1);
+        assert!(resources.glyph_atlas.is_empty());
+        let [ref first, ref second] = resources.renderer.painted_pixmaps[..] else {
+            panic!("expected two painted pixmaps");
+        };
+        assert!(Arc::ptr_eq(first, second));
+    }
+
+    #[test]
+    fn bitmap_glyph_images_are_kept_only_when_provided_and_with_atlas_caching() {
+        let (font, glyph) = sbix_font_and_glyph();
+        let ready = Cell::new(false);
+        let requests = Cell::new(0);
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requests.set(requests.get() + 1);
+            if ready.get() {
+                BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+            } else {
+                BitmapGlyphImage::Pending
+            }
+        };
+        let mut resources = TestResources::default();
+        let draw = |atlas_cache_enabled, resources: &mut TestResources| {
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                100.0,
+                Affine::translate((0.0, 20.0)) * Affine::rotate(0.3),
+                atlas_cache_enabled,
+                Style::Fill,
+                resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+        };
+
+        // A pending image is asked for again.
+        draw(true, &mut resources);
+        ready.set(true);
+        draw(true, &mut resources);
+        draw(true, &mut resources);
+        assert_eq!(requests.get(), 2);
+        assert_eq!(resources.renderer.painted_pixmaps.len(), 2);
+
+        // Without atlas caching, nothing is kept or reused.
+        let mut uncached = TestResources::default();
+        draw(false, &mut uncached);
+        draw(false, &mut uncached);
+        assert_eq!(requests.get(), 4);
     }
 
     #[test]
