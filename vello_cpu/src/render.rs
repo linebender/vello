@@ -90,12 +90,16 @@ impl Resources {
         self
     }
 
-    pub(crate) fn before_render(&mut self, render_mode: RenderMode) {
+    pub(crate) fn before_render(
+        &mut self,
+        render_mode: RenderMode,
+        encoded_paints: &[EncodedPaint],
+    ) {
         #[cfg(feature = "text")]
-        self.prepare_glyph_cache(render_mode);
+        self.prepare_glyph_cache(render_mode, encoded_paints);
 
         #[cfg(not(feature = "text"))]
-        let _ = render_mode;
+        let _ = (render_mode, encoded_paints);
     }
 
     pub(crate) fn after_render(&mut self) {
@@ -555,6 +559,11 @@ impl RenderContext {
     ///    scene, then anything that exceeds the pixmap boundaries is simply cut off. This can be useful
     ///    if for some reason you only want to rasterize a small cut-out of the original scene.
     ///    Negative offsets cut off the top/left in the same way.
+    ///
+    /// Rendering keeps the cached glyphs that the context draws in the glyph atlas of `resources`,
+    /// as encoding them does. Glyphs that no context has drawn for a number of renders are evicted;
+    /// a context that draws evicted glyphs draws nothing, or parts of other glyphs, in their place
+    /// until it is encoded again.
     pub fn render_with<'a>(
         &self,
         target: impl Into<PixmapMut<'a>>,
@@ -567,7 +576,7 @@ impl RenderContext {
             "some layers haven't been popped yet"
         );
 
-        resources.before_render(settings.render_mode);
+        resources.before_render(settings.render_mode, &self.encoded_paints);
         let mut target = target.into();
         let target_fully_covered = settings.offset == (0, 0)
             && self.width >= target.width()
@@ -610,11 +619,6 @@ impl RenderContext {
             &self.encoded_paints,
             &resources.image_registry(),
         );
-        // TODO: We need to figure something out here API-wise. At the moment, the user can
-        // theoretically rasterize the same `RenderContext` multiple times without resetting in-between.
-        // However, if glyph caching is enabled, this method call could now evict that were previously
-        // assumed to exist in `RenderContext`, meaning that if the user rasterizes the same `RenderContext`
-        // again without resetting it, some of the cached glyphs might be stale and not exist anymore.
         resources.after_render();
     }
 
