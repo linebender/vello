@@ -250,6 +250,10 @@ impl Renderer {
     /// hardware when they use pad extend. With other extend modes, they are sampled in the shader
     /// and require the `full_image_support` feature.
     ///
+    /// Cached glyphs that no scene has used for a number of renders are evicted from the glyph
+    /// atlas. A render that fails after writing the scene's glyphs into the atlas counts as a render
+    /// too.
+    ///
     /// The commands are recorded into `encoder`, which must be submitted to the renderer's queue.
     /// If this is not done, subsequent calls to `render` might produce invalid rendering.
     ///
@@ -289,7 +293,7 @@ impl Renderer {
             )?;
         }
 
-        resources.upload_pixmaps(
+        let mut result = resources.upload_pixmaps(
             self,
             &scene.encoded_paints,
             |renderer, atlas_id, offset, width, height| {
@@ -303,22 +307,26 @@ impl Renderer {
 
                 Ok(())
             },
-        )?;
-
-        let result = self.render_scene(
-            scene,
-            encoder,
-            &target.size(),
-            target.view,
-            target.depth_view,
-            &resources.image_cache,
-            Some(&resources.pixmap_images),
-            options.target_init,
-            RootTarget::UserSurface,
-            texture_bindings,
-            options.offset,
         );
 
+        if result.is_ok() {
+            result = self.render_scene(
+                scene,
+                encoder,
+                &target.size(),
+                target.view,
+                target.depth_view,
+                &resources.image_cache,
+                Some(&resources.pixmap_images),
+                options.target_init,
+                RootTarget::UserSurface,
+                texture_bindings,
+                options.offset,
+            );
+        }
+
+        // The glyph cache ages on a render that fails here too. Otherwise the glyphs that a failing
+        // scene cached would never become old enough to be evicted.
         #[cfg(feature = "text")]
         resources.after_render(self, |renderer, rect| {
             clear_atlas_region(renderer, rect);

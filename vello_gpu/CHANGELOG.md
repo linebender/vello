@@ -31,6 +31,7 @@ This release has an [MSRV][] of 1.89.
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
+- A render that fails after writing the scene's glyphs into the glyph atlas now ages the glyph cache like any other render, so that glyphs cached by a render that failed can be evicted once later renders no longer draw them. (by [@AdrianEddy][])
 
 ## [0.5.0][] - 2026-12-07
 
