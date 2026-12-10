@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use vello_common::color::palette::css::BLUE;
+use vello_common::color::palette::css::{BLUE, RED};
 use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::paint::{Image, ImageSource, TextureRegion};
@@ -64,6 +64,14 @@ fn draw_pixmap(scene: &mut Scene, pixmap: &Arc<Pixmap>) {
     draw_image(scene, ImageSource::Pixmap(Arc::clone(pixmap)));
 }
 
+/// A red pixmap of 30×30 pixels, which takes 32×32 pixels of the atlas page: it doesn't fit beside
+/// a glyph drawn at 60 pixels.
+fn red_pixmap() -> Arc<Pixmap> {
+    let mut pixmap = Pixmap::new(30, 30);
+    pixmap.data_mut().fill(RED.premultiply().to_rgba8());
+    Arc::new(pixmap)
+}
+
 /// A scene that draws a pixmap wider than the atlas page, which fails when the pixmap is uploaded.
 fn pixmap_larger_than_the_atlas() -> Scene {
     let mut scene = Scene::new(SIZE, SIZE);
@@ -102,6 +110,54 @@ fn renders_that_fail_age_the_glyph_cache(mut ctx: impl AtlasRenderer, failing: &
         matches!(error, Some(RenderError::MissingAtlasEntry(_))),
         "the glyph should have been evicted, got {error:?}"
     );
+}
+
+/// A pixmap takes the atlas space of a cached glyph that the scene doesn't draw. The glyph's
+/// region is cleared: a glyph cached into it later draws as on an empty atlas.
+fn pixmap_takes_the_atlas_space_of_a_glyph_the_scene_does_not_draw(
+    mut ctx: impl AtlasRenderer,
+    mut fresh: impl AtlasRenderer,
+) {
+    let mut large_glyph = Scene::new(SIZE, SIZE);
+    draw_glyph(&mut large_glyph, ctx.resources(), 60.0);
+    ctx.render(&large_glyph).unwrap();
+
+    let pixmap = red_pixmap();
+    let mut pixmap_only = Scene::new(SIZE, SIZE);
+    draw_pixmap(&mut pixmap_only, &pixmap);
+    ctx.render(&pixmap_only).unwrap();
+
+    // The small glyph is cached beside the pixmap, in what was the large glyph's region.
+    let small_glyph_and_pixmap = |resources: &mut Resources| {
+        let mut scene = Scene::new(SIZE, SIZE);
+        draw_pixmap(&mut scene, &pixmap);
+        draw_glyph(&mut scene, resources, 10.0);
+        scene
+    };
+    let scene = small_glyph_and_pixmap(ctx.resources());
+    let fresh_scene = small_glyph_and_pixmap(fresh.resources());
+    assert!(
+        ctx.render(&scene).unwrap() == fresh.render(&fresh_scene).unwrap(),
+        "the small glyph draws differently than on fresh resources"
+    );
+}
+
+/// A render that fails still ages the glyph cache, so that a later render can evict the glyphs
+/// that the failed render cached.
+fn render_that_failed_does_not_keep_its_glyphs_cached(mut ctx: impl AtlasRenderer) {
+    let pixmap = red_pixmap();
+    let mut glyph_and_pixmap = Scene::new(SIZE, SIZE);
+    draw_glyph(&mut glyph_and_pixmap, ctx.resources(), 60.0);
+    draw_pixmap(&mut glyph_and_pixmap, &pixmap);
+    let result = ctx.render(&glyph_and_pixmap);
+    assert!(
+        matches!(result, Err(RenderError::PixmapAtlasAllocation(_))),
+        "the glyph and the pixmap don't fit into the atlas together, got {result:?}"
+    );
+
+    let mut pixmap_only = Scene::new(SIZE, SIZE);
+    draw_pixmap(&mut pixmap_only, &pixmap);
+    ctx.render(&pixmap_only).unwrap();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -229,6 +285,21 @@ mod wgpu_renderer {
             &super::unbound_texture(),
         );
     }
+
+    #[test]
+    fn glyph_atlas_pixmap_takes_the_atlas_space_of_a_glyph_the_scene_does_not_draw() {
+        let _gpu_guard = lock_wgpu_tests();
+        super::pixmap_takes_the_atlas_space_of_a_glyph_the_scene_does_not_draw(
+            WgpuAtlasRenderer::new(),
+            WgpuAtlasRenderer::new(),
+        );
+    }
+
+    #[test]
+    fn glyph_atlas_render_that_failed_does_not_keep_its_glyphs_cached() {
+        let _gpu_guard = lock_wgpu_tests();
+        super::render_that_failed_does_not_keep_its_glyphs_cached(WgpuAtlasRenderer::new());
+    }
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
@@ -308,5 +379,18 @@ mod webgl_renderer {
             WebGlAtlasRenderer::new(),
             &super::unbound_texture(),
         );
+    }
+
+    #[wasm_bindgen_test]
+    fn glyph_atlas_pixmap_takes_the_atlas_space_of_a_glyph_the_scene_does_not_draw() {
+        super::pixmap_takes_the_atlas_space_of_a_glyph_the_scene_does_not_draw(
+            WebGlAtlasRenderer::new(),
+            WebGlAtlasRenderer::new(),
+        );
+    }
+
+    #[wasm_bindgen_test]
+    fn glyph_atlas_render_that_failed_does_not_keep_its_glyphs_cached() {
+        super::render_that_failed_does_not_keep_its_glyphs_cached(WebGlAtlasRenderer::new());
     }
 }
