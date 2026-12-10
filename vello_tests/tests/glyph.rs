@@ -18,7 +18,7 @@ use std::sync::Arc;
 use vello_common::color::Srgb;
 use vello_common::color::palette::css::{BLACK, BLUE, GREEN, REBECCA_PURPLE, WHITE};
 use vello_common::kurbo::{Affine, Diagonal2, Point, Rect, Stroke};
-use vello_common::paint::{Image, PaintType, PremulColor};
+use vello_common::paint::{Image, PaintType, PremulColor, Tint, TintMode};
 use vello_common::peniko::{
     Blob, Color, Extend, FontData, Gradient, ImageQuality, ImageSampler, LinearGradientPosition,
 };
@@ -842,6 +842,26 @@ fn glyphs_bitmap_noto_transformed(ctx: &mut impl Renderer) {
         .atlas_cache(true)
         .fill_glyphs(glyphs.into_iter())
         .unwrap();
+}
+
+/// The image tint applies to a bitmap glyph drawn without the glyph atlas, cached into it, and
+/// drawn from it.
+#[vello_test(width = 220, height = 70, cpu_u8_tolerance = 1)]
+fn glyphs_bitmap_noto_tinted(ctx: &mut impl Renderer) {
+    let font_size = 50.0;
+    let (font, glyphs) = layout_glyphs_noto_cbtf("✅", font_size);
+    ctx.set_tint(Some(Tint {
+        color: REBECCA_PURPLE,
+        mode: TintMode::AlphaMask,
+    }));
+    for (x, atlas_cache) in [(0.0, false), (75.0, true), (150.0, true)] {
+        ctx.set_transform(Affine::translate((x, f64::from(font_size))));
+        ctx.glyph_run(&font)
+            .font_size(font_size)
+            .atlas_cache(atlas_cache)
+            .fill_glyphs(glyphs.iter().copied())
+            .unwrap();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
