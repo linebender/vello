@@ -4690,7 +4690,6 @@ dependencies = [
  "fearless_simd",
  "fearless_simd_macros",
  "glifo",
- "hashbrown 0.17.1",
  "ordered-channel",
  "png",
  "rayon",

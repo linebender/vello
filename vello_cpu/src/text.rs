@@ -30,7 +30,6 @@ use kurbo::{Affine, BezPath, Rect};
 use peniko::BlendMode;
 use peniko::color::{AlphaColor, Srgb};
 use vello_common::fearless_simd::Level;
-use vello_common::paint::ImageId;
 
 #[derive(Debug)]
 pub(crate) struct GlyphAtlasResources {
@@ -43,11 +42,13 @@ pub(crate) struct GlyphAtlasResources {
     // rasterization, we need to be able to easily clone the atlas page so that it can be shared
     // across multiple threads. However, we also need to be able to mutate the pixmap to
     // sync new glyphs. The way this is achieved is by calling `Arc::get_mut` when syncing
-    // (at this point, the pixmap isn't shared anywhere else). Before fine rasterization, we
-    // then share it with the image registry such that it can easily be fetched and cloned during
-    // fine rasterization. After that, we remove it from the image registry, such that it's uniquely
-    // owned again and can be mutated in the next frame.
+    // (at this point, the pixmap isn't shared anywhere else). During fine rasterization, the
+    // image registry borrows the pages and hands out clones of them, which are dropped before
+    // rasterization returns, so that the pages are uniquely owned again for the next sync.
     pub(crate) pixmaps: Vec<Arc<Pixmap>>,
+    /// Drawn for cached glyph paints whose atlas entry was evicted since the scene was encoded: a
+    /// transparent pixel, so that such glyphs draw nothing.
+    pub(crate) evicted_entry: Arc<Pixmap>,
     /// Width of each atlas page in pixels.
     page_width: u16,
     /// Height of each atlas page in pixels.
@@ -67,6 +68,7 @@ impl GlyphAtlasResources {
             image_cache: ImageCache::new_with_config(atlas_config),
             glyph_renderer: None,
             pixmaps: Vec::new(),
+            evicted_entry: Arc::new(Pixmap::new(1, 1)),
             page_width,
             page_height,
             level,
@@ -102,10 +104,6 @@ impl Resources {
 
         if let Some(glyph_resources) = self.glyph_resources.as_mut() {
             glyph_resources.maintain();
-            let page_count = glyph_resources.pixmaps.len();
-            for page_index in 0..page_count {
-                self.image_registry.destroy_atlas_page(page_index as u32);
-            }
             self.clear_evicted_glyph_atlas_regions();
         }
     }
@@ -192,11 +190,6 @@ impl Resources {
                 Ok::<(), core::convert::Infallible>(())
             })
             .unwrap_or_else(|error| match error {});
-
-        for (page_index, pixmap) in glyph_resources.pixmaps.iter().enumerate() {
-            self.image_registry
-                .register_atlas_page(page_index as u32, Arc::clone(pixmap));
-        }
     }
 
     fn clear_evicted_glyph_atlas_regions(&mut self) {
@@ -466,7 +459,7 @@ impl glifo::GlyphRenderer for RenderContext {
 
     #[inline]
     fn atlas_image_source(&self, atlas_slot: &AtlasSlot) -> ImageSource {
-        ImageSource::Atlas(ImageId::new(atlas_slot.page_index))
+        ImageSource::Atlas(atlas_slot.image_id)
     }
 
     #[inline]
