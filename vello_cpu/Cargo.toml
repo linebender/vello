@@ -19,7 +19,6 @@ targets = []
 bytemuck = { workspace = true }
 glifo = { workspace = true, default-features = false, optional = true }
 vello_common = { workspace = true }
-hashbrown = { workspace = true }
 # Required by `#[simd]`, whose expansion refers to `fearless_simd` by name.
 fearless_simd = { workspace = true }
 fearless_simd_macros = { workspace = true }
