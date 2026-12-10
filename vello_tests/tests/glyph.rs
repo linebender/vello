@@ -819,6 +819,31 @@ fn red_blue_swapped_image(request: &BitmapGlyphRequest<'_>) -> BitmapGlyphImage 
     BitmapGlyphImage::Ready(Arc::new(pixmap))
 }
 
+#[vello_test(width = 300, height = 190, cpu_u8_tolerance = 1)]
+fn glyphs_bitmap_noto_transformed(ctx: &mut impl Renderer) {
+    let (font, glyphs) = layout_glyphs_noto_cbtf("✅", 40.0);
+    for transform in [
+        Affine::translate((185.0, 45.0)) * Affine::rotate(0.3),
+        Affine::translate((240.0, 45.0)) * Affine::skew(-0.35, 0.0),
+        Affine::translate((250.0, 150.0)) * Affine::scale_non_uniform(-1.0, 1.0),
+    ] {
+        ctx.set_transform(transform);
+        ctx.glyph_run(&font)
+            .font_size(40.0)
+            .atlas_cache(true)
+            .fill_glyphs(glyphs.iter().copied())
+            .unwrap();
+    }
+
+    let (font, glyphs) = layout_glyphs_noto_cbtf("✅", 150.0);
+    ctx.set_transform(Affine::translate((0.0, 150.0)));
+    ctx.glyph_run(&font)
+        .font_size(150.0)
+        .atlas_cache(true)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DrawMode {
     Fill,
