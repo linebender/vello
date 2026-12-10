@@ -1019,6 +1019,10 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                 hinting_instance,
             );
 
+            let glyph_dy = f64::from(glyph.y) - f64::from(baseline_y);
+            let band_y0 = layout_y0 - glyph_dy;
+            let band_y1 = layout_y1 - glyph_dy;
+
             // If the glyph's bounding box doesn't intersect the underline at all, we don't need to calculate
             // intersections. This saves a lot of time, since most glyphs don't have descenders.
             //
@@ -1035,21 +1039,21 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                     f + bx0.max(bx1) + dy0.max(dy1),
                 )
             };
-            if y_max < layout_y0 || y_min > layout_y1 {
+            if y_max < band_y0 || y_min > band_y1 {
                 continue;
             }
 
             let mut rect = Rect {
                 x0: f64::INFINITY,
                 x1: f64::NEG_INFINITY,
-                y0: layout_y0,
-                y1: layout_y1,
+                y0: band_y0,
+                y1: band_y1,
             };
 
             for seg in cached.path.segments() {
                 // Transform the segment to layout space
                 let seg = outline_transform * seg;
-                expand_rect_with_segment(&mut rect, seg, layout_y0..=layout_y1);
+                expand_rect_with_segment(&mut rect, seg, band_y0..=band_y1);
             }
 
             // Add glyph position and buffer, then clip to decoration x-range

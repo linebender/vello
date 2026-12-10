@@ -23,6 +23,7 @@ This release has an [MSRV][] of 1.89.
 ### Fixed
 
 - PNG bitmap glyphs being decoded on every draw, even when they were already in the glyph atlas.
+- Skip-ink decorations ignoring each glyph's `y` position, so they cut gaps for glyphs raised above the line and drew through glyphs lowered into it.
 
 ## [0.6.0][] - 2026-12-07
 
