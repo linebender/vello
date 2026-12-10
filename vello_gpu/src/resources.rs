@@ -13,7 +13,7 @@ use glifo::{GlyphPrepCache, HintCacheConfig};
 use hashbrown::HashMap;
 use vello_common::encode::EncodedPaint;
 use vello_common::image_cache::ImageCache;
-use vello_common::multi_atlas::{AtlasConfig, AtlasId};
+use vello_common::multi_atlas::{AtlasConfig, AtlasError, AtlasId};
 use vello_common::paint::{ImageId, ImageSource};
 use vello_common::pixmap::Pixmap;
 
@@ -61,11 +61,14 @@ impl Resources {
     /// Pixmaps that are already in the atlas are not uploaded again, so scenes rendered in
     /// between, such as thumbnails, don't force a re-upload. The atlas slots of pixmaps that
     /// haven't been drawn for more than [`MAX_PIXMAP_AGE`] renders, or that aren't drawn by this
-    /// scene when the atlas is full, are cleared with `clear` and freed, so the commands of the
-    /// previous render must have been submitted already.
+    /// scene when the atlas is full, are cleared with `clear` and freed, and so are those of cached
+    /// glyphs that the current glyph cache frame didn't use if that doesn't make enough room. The
+    /// commands of the previous render must have been submitted already, and the glyphs encoded
+    /// since then written into the atlas.
     ///
-    /// Returns [`RenderError::MissingAtlasEntry`], without uploading anything, if a cached glyph
-    /// is no longer in the atlas: another image may have taken its slot.
+    /// Returns [`RenderError::MissingAtlasEntry`] if a cached glyph is no longer in the atlas
+    /// (another image may have taken its slot), and [`RenderError::PixmapAtlasAllocation`] if a
+    /// pixmap is larger than an atlas page, before anything is evicted to make room or uploaded.
     pub(crate) fn upload_pixmaps<T, E: From<RenderError>>(
         &mut self,
         backend: &mut T,
@@ -89,7 +92,9 @@ impl Resources {
             .glyph_resources
             .as_mut()
             .map(|glyph_resources| &mut glyph_resources.glyph_atlas);
+        let (max_width, max_height) = self.image_cache.atlas_manager().config().atlas_size;
         let mut missing_pixmaps = false;
+        let mut too_large_pixmap = None;
         #[cfg(feature = "text")]
         let mut missing_glyph = None;
         for paint in encoded_paints {
@@ -100,7 +105,21 @@ impl Resources {
                 ImageSource::Pixmap(pixmap) => {
                     match pixmap_images.entries.get_mut(&PixmapImages::key(pixmap)) {
                         Some(entry) => entry.last_drawn = serial,
-                        None => missing_pixmaps = true,
+                        None => {
+                            missing_pixmaps = true;
+                            // It fits into no page, so evicting can't help.
+                            let padding = 2 * u32::from(PIXMAP_PADDING);
+                            let width = u32::from(pixmap.width()) + padding;
+                            let height = u32::from(pixmap.height()) + padding;
+                            if width > u32::from(max_width) || height > u32::from(max_height) {
+                                too_large_pixmap.get_or_insert(AtlasError::TextureTooLarge {
+                                    width,
+                                    height,
+                                    max_width,
+                                    max_height,
+                                });
+                            }
+                        }
                     }
                 }
                 #[cfg(feature = "text")]
@@ -124,6 +143,9 @@ impl Resources {
         if let Some(image_id) = missing_glyph {
             return Err(RenderError::MissingAtlasEntry(image_id).into());
         }
+        if let Some(error) = too_large_pixmap {
+            return Err(RenderError::PixmapAtlasAllocation(error).into());
+        }
         if !missing_pixmaps {
             return Ok(());
         }
@@ -140,9 +162,43 @@ impl Resources {
                     pixmap_images.evict(&mut self.image_cache, backend, &mut clear, |entry| {
                         entry.last_drawn != serial
                     })?;
-                    self.image_cache
-                        .allocate(width, height, PIXMAP_PADDING)
-                        .map_err(RenderError::PixmapAtlasAllocation)?
+                    let allocation = self.image_cache.allocate(width, height, PIXMAP_PADDING);
+                    // Cached glyphs go after pixmaps: a scene that draws an evicted pixmap uploads
+                    // it again, but one that draws an evicted glyph must be encoded again. The
+                    // least recently used go first: those that age eviction is due to free, then
+                    // those that neither this nor the previous frame used, then all that this
+                    // frame didn't use, which still keeps the glyphs of the scene being rendered
+                    // and of the scenes encoded since the last frame.
+                    #[cfg(feature = "text")]
+                    let allocation = {
+                        let mut allocation = allocation;
+                        if let Some(glyph_resources) = &mut self.glyph_resources {
+                            let glyph_atlas = &mut glyph_resources.glyph_atlas;
+                            for frames in [glyph_atlas.config().max_entry_age, 1, 0] {
+                                if allocation.is_ok() {
+                                    break;
+                                }
+                                let mut evicted = false;
+                                let image_cache = &mut self.image_cache;
+                                for region in glyph_atlas.evict_unused(image_cache, frames) {
+                                    evicted = true;
+                                    clear(
+                                        backend,
+                                        AtlasId::new(region.page_index),
+                                        [region.x, region.y],
+                                        region.width,
+                                        region.height,
+                                    )?;
+                                }
+                                if evicted {
+                                    allocation =
+                                        self.image_cache.allocate(width, height, PIXMAP_PADDING);
+                                }
+                            }
+                        }
+                        allocation
+                    };
+                    allocation.map_err(RenderError::PixmapAtlasAllocation)?
                 }
             };
             pixmap_images.entries.insert(
@@ -239,7 +295,7 @@ mod tests {
     use alloc::vec::Vec;
     use vello_common::draw::FillDraw;
     use vello_common::kurbo::Rect;
-    use vello_common::multi_atlas::{AtlasConfig, AtlasId};
+    use vello_common::multi_atlas::{AtlasConfig, AtlasError, AtlasId};
     use vello_common::paint::{Image, ImageId, ImageSource};
     use vello_common::peniko::ImageSampler;
     use vello_common::pixmap::Pixmap;
@@ -296,7 +352,7 @@ mod tests {
     /// Encode a scene that draws a cached glyph, and write the glyph into the atlas as a render
     /// does before it uploads the scene's pixmaps. Returns the scene and the glyph's image id.
     #[cfg(feature = "text")]
-    fn scene_drawing_a_glyph(resources: &mut Resources) -> (Scene, ImageId) {
+    fn scene_drawing_a_glyph(resources: &mut Resources, font_size: f32) -> (Scene, ImageId) {
         use core::convert::Infallible;
         use glifo::Glyph;
         use vello_common::encode::EncodedPaint;
@@ -315,7 +371,7 @@ mod tests {
         let mut scene = Scene::new(10, 10);
         scene
             .glyph_run(resources, &font, BLACK, Affine::IDENTITY)
-            .font_size(10.0)
+            .font_size(font_size)
             .atlas_cache(true)
             .fill_glyphs(core::iter::once(glyph))
             .unwrap();
@@ -351,7 +407,7 @@ mod tests {
     #[test]
     fn scene_drawing_a_glyph_whose_slot_now_holds_a_pixmap_fails() {
         let mut resources = resources((64, 64));
-        let (glyph_scene, glyph_id) = scene_drawing_a_glyph(&mut resources);
+        let (glyph_scene, glyph_id) = scene_drawing_a_glyph(&mut resources, 10.0);
         let mut uploads = Uploads::default();
         upload(&mut resources, &glyph_scene, &mut uploads).unwrap();
         // Renders that don't draw the glyph, until it is evicted.
@@ -372,7 +428,7 @@ mod tests {
     #[test]
     fn pixmaps_age_in_renders_that_fail_on_a_glyph_that_is_no_longer_cached() {
         let mut resources = resources((64, 64));
-        let (glyph_scene, _) = scene_drawing_a_glyph(&mut resources);
+        let (glyph_scene, _) = scene_drawing_a_glyph(&mut resources, 10.0);
         let mut uploads = Uploads::default();
         upload(&mut resources, &glyph_scene, &mut uploads).unwrap();
         let config = glifo::GlyphCacheConfig::default();
@@ -518,6 +574,171 @@ mod tests {
         assert!(matches!(result, Err(RenderError::PixmapAtlasAllocation(_))));
         assert!(uploads.clears.is_empty());
         assert!(resources.pixmap_images.image_id(&first).is_some());
+    }
+
+    /// The padded atlas region of the cached glyph in the slot `image_id`, which its eviction
+    /// clears.
+    #[cfg(feature = "text")]
+    fn glyph_region(resources: &Resources, image_id: ImageId) -> (AtlasId, [u16; 2], u16, u16) {
+        let slot = resources.image_cache.get(image_id).unwrap();
+        (slot.atlas_id, slot.offset, slot.width, slot.height)
+    }
+
+    /// Mark the cached glyph in the slot `image_id` as used, and return whether there is one.
+    #[cfg(feature = "text")]
+    fn mark_glyph_used(resources: &mut Resources, image_id: ImageId) -> bool {
+        let glyph_resources = resources.glyph_resources.as_mut().unwrap();
+        glyph_resources.glyph_atlas.mark_used(image_id)
+    }
+
+    /// A pixmap that doesn't fit into a 64×64 atlas page beside a glyph drawn at 60 pixels.
+    #[cfg(feature = "text")]
+    fn large_pixmap() -> Arc<Pixmap> {
+        Arc::new(Pixmap::new(30, 30))
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn glyphs_not_used_since_the_last_render_are_evicted_when_the_atlas_is_full() {
+        #[derive(Debug, PartialEq)]
+        enum Upload {
+            Clear(AtlasId, [u16; 2], u16, u16),
+            Write(ImageId),
+        }
+
+        let mut resources = resources((64, 64));
+        let (glyph_scene, glyph_id) = scene_drawing_a_glyph(&mut resources, 60.0);
+        upload(&mut resources, &glyph_scene, &mut Uploads::default()).unwrap();
+        let (atlas_id, offset, width, height) = glyph_region(&resources, glyph_id);
+        age_glyphs(&mut resources);
+        let pixmap = large_pixmap();
+        let mut log = Vec::new();
+
+        resources
+            .upload_pixmaps(
+                &mut log,
+                &scene_drawing(&[&pixmap]).encoded_paints,
+                |log, atlas_id, offset, width, height| {
+                    log.push(Upload::Clear(atlas_id, offset, width, height));
+                    Ok::<(), RenderError>(())
+                },
+                |log, _, image_id, _| {
+                    log.push(Upload::Write(image_id));
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        // The glyph's region is cleared before the pixmap is written into the space it freed.
+        let pixmap_id = resources.pixmap_images.image_id(&pixmap).unwrap();
+        assert_eq!(
+            log,
+            [
+                Upload::Clear(atlas_id, offset, width, height),
+                Upload::Write(pixmap_id),
+            ]
+        );
+        assert!(!mark_glyph_used(&mut resources, glyph_id));
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn glyphs_drawn_by_the_scene_are_not_evicted_when_the_atlas_is_full() {
+        let mut resources = resources((64, 64));
+        let (mut scene, glyph_id) = scene_drawing_a_glyph(&mut resources, 60.0);
+        upload(&mut resources, &scene, &mut Uploads::default()).unwrap();
+        age_glyphs(&mut resources);
+        let image = Image {
+            image: ImageSource::Pixmap(large_pixmap()),
+            sampler: ImageSampler::default(),
+        };
+        scene.fill(FillDraw::new(Rect::new(0.0, 0.0, 10.0, 10.0), &image));
+        let mut uploads = Uploads::default();
+
+        let result = upload(&mut resources, &scene, &mut uploads);
+
+        assert!(matches!(result, Err(RenderError::PixmapAtlasAllocation(_))));
+        assert!(uploads.clears.is_empty());
+        assert!(mark_glyph_used(&mut resources, glyph_id));
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn glyphs_cached_since_the_last_render_are_not_evicted_when_the_atlas_is_full() {
+        let mut resources = resources((64, 64));
+        // Encoded for a render that hasn't happened yet.
+        let (_, glyph_id) = scene_drawing_a_glyph(&mut resources, 60.0);
+        let mut uploads = Uploads::default();
+
+        let result = upload(
+            &mut resources,
+            &scene_drawing(&[&large_pixmap()]),
+            &mut uploads,
+        );
+
+        assert!(matches!(result, Err(RenderError::PixmapAtlasAllocation(_))));
+        assert!(uploads.clears.is_empty());
+        assert!(mark_glyph_used(&mut resources, glyph_id));
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn least_recently_used_glyphs_are_evicted_first_when_the_atlas_is_full() {
+        let max_entry_age = glifo::GlyphCacheConfig::default().max_entry_age;
+        // Renders since a large and a small glyph were last used. The pixmap fits once the large
+        // glyph is gone: first because age eviction is due to free it, then because neither this
+        // nor the previous render used it.
+        for (large_age, small_age) in [(max_entry_age + 1, 2), (2, 1)] {
+            let mut resources = resources((64, 64));
+            let (_, large_id) = scene_drawing_a_glyph(&mut resources, 60.0);
+            let (_, small_id) = scene_drawing_a_glyph(&mut resources, 10.0);
+            for age in (1..=large_age).rev() {
+                if age == large_age {
+                    mark_glyph_used(&mut resources, large_id);
+                }
+                if age == small_age {
+                    mark_glyph_used(&mut resources, small_id);
+                }
+                age_glyphs(&mut resources);
+            }
+
+            let result = upload(
+                &mut resources,
+                &scene_drawing(&[&large_pixmap()]),
+                &mut Uploads::default(),
+            );
+
+            assert!(result.is_ok(), "{large_age}, {small_age}: {result:?}");
+            assert!(!mark_glyph_used(&mut resources, large_id));
+            assert!(mark_glyph_used(&mut resources, small_id));
+        }
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn pixmap_larger_than_the_atlas_evicts_no_glyphs() {
+        let too_large = Arc::new(Pixmap::new(80, 8));
+        // Fits once the glyph is evicted.
+        let fits = large_pixmap();
+        for pixmaps in [[&fits, &too_large], [&too_large, &fits]] {
+            let mut resources = resources((64, 64));
+            let (glyph_scene, glyph_id) = scene_drawing_a_glyph(&mut resources, 60.0);
+            upload(&mut resources, &glyph_scene, &mut Uploads::default()).unwrap();
+            age_glyphs(&mut resources);
+            let mut uploads = Uploads::default();
+
+            let result = upload(&mut resources, &scene_drawing(&pixmaps), &mut uploads);
+
+            assert!(matches!(
+                result,
+                Err(RenderError::PixmapAtlasAllocation(
+                    AtlasError::TextureTooLarge { .. }
+                ))
+            ));
+            assert!(uploads.clears.is_empty());
+            assert!(uploads.writes.is_empty());
+            assert!(mark_glyph_used(&mut resources, glyph_id));
+        }
     }
 
     #[test]

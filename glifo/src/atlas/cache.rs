@@ -384,7 +384,33 @@ impl GlyphAtlas {
         }
 
         self.last_eviction_serial = self.serial;
-        self.evict_old_entries(image_cache);
+        self.evict_old_entries(image_cache, self.eviction_config.max_entry_age);
+    }
+
+    /// Evict the entries that weren't used in the current frame or in the `frames` frames before
+    /// it, to make room for an image that doesn't fit into the atlas, and return their padded
+    /// atlas regions, which must be cleared before anything else is written to them.
+    ///
+    /// Renderers call this while they render a scene, after they marked the glyphs that it draws
+    /// with [`mark_used`](Self::mark_used) and wrote every pending glyph into the atlas: an evicted
+    /// entry's pending writes would still be made, into a region that may hold something else.
+    pub fn evict_unused(
+        &mut self,
+        image_cache: &mut ImageCache,
+        frames: u64,
+    ) -> impl Iterator<Item = PendingClearRect> + use<'_> {
+        debug_assert!(
+            self.pending_uploads.is_empty()
+                && self
+                    .pending_atlas_commands
+                    .iter()
+                    .flatten()
+                    .all(|recorder| recorder.commands.is_empty()),
+            "glyphs must not be evicted while atlas writes are pending"
+        );
+        let first_evicted = self.pending_clear_rects.len();
+        self.evict_old_entries(image_cache, frames);
+        self.pending_clear_rects.drain(first_evicted..)
     }
 
     /// Advance the frame counter.
@@ -392,16 +418,15 @@ impl GlyphAtlas {
         self.serial += 1;
     }
 
-    /// Evict entries that haven't been used recently.
+    /// Evict entries that were last used more than `max_age` frames ago.
     ///
     /// For each evicted entry, queues a [`PendingClearRect`] covering the full
     /// padded atlas region. The application must drain these via
     /// [`drain_pending_clear_rects`](GlyphAtlas::drain_pending_clear_rects) and
     /// zero each region so that stale pixel data doesn't bleed through when
     /// the slot is later reused and composited with `SrcOver`.
-    fn evict_old_entries(&mut self, image_cache: &mut ImageCache) {
+    fn evict_old_entries(&mut self, image_cache: &mut ImageCache, max_age: u64) {
         let serial = self.serial;
-        let max_entry_age = self.eviction_config.max_entry_age;
         let entry_count = &mut self.entry_count;
         let entry_serials = &mut self.entry_serials;
         let pending_clear_rects = &mut self.pending_clear_rects;
@@ -409,7 +434,7 @@ impl GlyphAtlas {
         let mut should_retain = |entry: &GlyphCacheEntry| -> bool {
             let entry_serial = &mut entry_serials[entry.atlas_slot.image_id.as_u32() as usize];
             let age = serial - *entry_serial;
-            if age > max_entry_age {
+            if age > max_age {
                 *entry_serial = EVICTED;
                 image_cache.deallocate(entry.atlas_slot.image_id);
                 *entry_count = entry_count.saturating_sub(1);
@@ -685,11 +710,12 @@ impl From<VarLookupKey<'_>> for VarKey {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtlasConfig, GlyphAtlas, ImageCache};
+    use super::{AtlasConfig, GlyphAtlas, ImageCache, PendingClearRect};
     use crate::FontEmbolden;
     use crate::atlas::key::{GlyphCacheKey, pack_color};
     use crate::atlas::region::RasterMetrics;
     use crate::color::palette::css::BLACK;
+    use alloc::vec::Vec;
     use vello_common::paint::ImageId;
 
     fn key(glyph_id: u32) -> GlyphCacheKey {
@@ -752,5 +778,41 @@ mod tests {
 
         assert!(!atlas.mark_used(evicted));
         assert!(!atlas.mark_used(ImageId::new(evicted.as_u32() + 1)));
+    }
+
+    #[test]
+    fn evict_unused_returns_only_the_regions_it_evicts() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let aged = insert(&mut atlas, &mut image_cache, 1);
+        let unused = insert(&mut atlas, &mut image_cache, 2);
+        let region = |image_cache: &ImageCache, image_id| {
+            let slot = image_cache.get(image_id).unwrap();
+            (slot.atlas_id.as_u32(), slot.offset, slot.width, slot.height)
+        };
+        let pending =
+            |rect: PendingClearRect| (rect.page_index, [rect.x, rect.y], rect.width, rect.height);
+        let (aged_region, unused_region) =
+            (region(&image_cache, aged), region(&image_cache, unused));
+        // Age the first glyph out, leaving its region queued, and use the second in the previous
+        // frame.
+        for _ in 0..4 * atlas.config().max_entry_age {
+            assert!(atlas.mark_used(unused));
+            atlas.maintain(&mut image_cache);
+        }
+        assert!(!atlas.mark_used(aged));
+
+        let evicted = atlas
+            .evict_unused(&mut image_cache, 0)
+            .map(pending)
+            .collect::<Vec<_>>();
+
+        assert_eq!(evicted, [unused_region]);
+        assert!(!atlas.mark_used(unused));
+        let queued = atlas
+            .drain_pending_clear_rects()
+            .map(pending)
+            .collect::<Vec<_>>();
+        assert_eq!(queued, [aged_region]);
     }
 }
