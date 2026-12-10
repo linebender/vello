@@ -743,8 +743,9 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
             if let Some((bitmap_glyph, png_data)) = bitmap_glyph {
                 // Bitmaps use the strike's own ppem, not the run's, because the
-                // image was pre-rendered at that specific size.
-                let bitmap_ppem = bitmap_glyph.ppem_x;
+                // image was pre-rendered at that specific size. Strikes are selected by
+                // their vertical ppem, which may differ from the horizontal one.
+                let bitmap_ppem = bitmap_glyph.ppem_y;
                 let bitmap_transform = |height| {
                     calculate_bitmap_transform(
                         glyph,
@@ -2955,6 +2956,82 @@ mod tests {
         // Each run drew its glyph from the atlas.
         assert_eq!(resources.renderer.filled_rects.len(), 5);
         assert!(resources.renderer.painted_pixmaps.is_empty());
+    }
+
+    /// The Noto CBDT test font, with a second strike that has the first one's glyphs and
+    /// horizontal ppem, 109, but a vertical ppem of 120.
+    fn cbdt_font_with_strikes_sharing_ppem_x() -> FontData {
+        let mut font = NOTO_CBTF_FONT.to_vec();
+        let read_u32 = |data: &[u8], offset: usize| {
+            u32::from_be_bytes(data[offset..offset + 4].try_into().unwrap())
+        };
+        let num_tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let record = (0..num_tables)
+            .map(|index| 12 + 16 * index)
+            .find(|&record| &font[record..record + 4] == b"CBLC")
+            .unwrap();
+        let offset = read_u32(&font, record + 8) as usize;
+        let length = read_u32(&font, record + 12) as usize;
+        let cblc = font[offset..offset + length].to_vec();
+        // An 8-byte header, ending with the number of strikes, then a 48-byte `BitmapSize` per
+        // strike, which starts with the offset of its index subtables from the start of the table
+        // and ends with `ppemX`, `ppemY`, `bitDepth` and `flags`.
+        assert_eq!(read_u32(&cblc, 4), 1);
+        let strike = &cblc[8..56];
+        assert_eq!(strike[44..46], [109, 109]);
+
+        let mut new_cblc = cblc[..4].to_vec();
+        new_cblc.extend(2_u32.to_be_bytes());
+        for ppem_y in [109, 120] {
+            let mut new_strike = strike.to_vec();
+            new_strike[..4].copy_from_slice(&(read_u32(strike, 0) + 48).to_be_bytes());
+            new_strike[45] = ppem_y;
+            new_cblc.extend(new_strike);
+        }
+        new_cblc.extend(&cblc[56..]);
+
+        // Append the new table and point the table record at it.
+        font.resize(font.len().next_multiple_of(4), 0);
+        let new_offset = u32::try_from(font.len()).unwrap();
+        let new_length = u32::try_from(new_cblc.len()).unwrap();
+        font.extend(new_cblc);
+        font[record + 8..record + 12].copy_from_slice(&new_offset.to_be_bytes());
+        font[record + 12..record + 16].copy_from_slice(&new_length.to_be_bytes());
+        FontData::new(Blob::new(Arc::new(font)), 0)
+    }
+
+    #[test]
+    fn bitmap_strikes_that_share_their_horizontal_ppem_are_cached_apart() {
+        let font = cbdt_font_with_strikes_sharing_ppem_x();
+        let glyph = Glyph {
+            id: font.as_skrifa().charmap().map('✅').unwrap().to_u32(),
+            x: 0.0,
+            y: 0.0,
+        };
+        let requested = RefCell::new(Vec::new());
+        let provider = |request: &BitmapGlyphRequest<'_>| {
+            requested.borrow_mut().push(request.key.ppem);
+            BitmapGlyphImage::Ready(blank_image_for_png(request.png_data))
+        };
+        let mut resources = TestResources::default();
+
+        // 100 px selects the strike with a vertical ppem of 109, 115 px the one with 120.
+        for font_size in [100.0, 115.0, 100.0, 115.0] {
+            let result = try_draw_test_glyph_with(
+                &font,
+                glyph,
+                font_size,
+                Affine::translate((0.0, 20.0)),
+                true,
+                Style::Fill,
+                &mut resources,
+                Some(&provider),
+            );
+            assert_eq!(result, Ok(()));
+        }
+
+        assert_eq!(*requested.borrow(), [109, 120]);
+        assert_eq!(resources.glyph_atlas.len(), 2);
     }
 
     #[test]

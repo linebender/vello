@@ -28,6 +28,7 @@ This release has an [MSRV][] of 1.89.
 
 - PNG bitmap glyphs being decoded on every draw, even when they were already in the glyph atlas.
 - Skip-ink decorations ignoring each glyph's `y` position, so they cut gaps for glyphs raised above the line and drew through glyphs lowered into it.
+- Bitmap glyphs from strikes that share their horizontal ppem but not their vertical one being cached under one key, so that one strike was drawn with the other's image. (by [@AdrianEddy][])
 
 ## [0.6.0][] - 2026-12-07
 
