@@ -436,6 +436,62 @@ fn gradient_interpolation_color_space() {
     }
 }
 
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn gradient_pad_preserves_coincident_stops_at_both_ends() {
+    use palette::css::{BLUE, LIME, RED, YELLOW};
+    use vello::peniko::Fill;
+    use vello::peniko::color::ColorSpaceTag;
+
+    let gradient = Gradient::new_linear((8.0, 0.0), (48.0, 0.0))
+        .with_extend(Extend::Pad)
+        .with_stops([
+            (0.0, RED),
+            (0.0, BLUE),
+            (0.5, BLUE),
+            (0.5, LIME),
+            (1.0, LIME),
+            (1.0, YELLOW),
+        ]);
+    let mut scene = Scene::new();
+    let spaces = [ColorSpaceTag::Srgb, ColorSpaceTag::LinearSrgb];
+    for (index, color_space) in spaces.into_iter().enumerate() {
+        let y = index as f64 * 4.0;
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &gradient.clone().with_interpolation_cs(color_space),
+            None,
+            &Rect::new(0.0, y, 56.0, y + 4.0),
+        );
+    }
+    let params = TestParams::new(
+        "gradient_pad_preserves_coincident_stops_at_both_ends",
+        56,
+        8,
+    );
+    let image = vello_research_tests::render_then_debug_sync(&scene, &params).unwrap();
+    let pixels = image.data.as_ref().as_chunks::<4>().0;
+    for (index, color_space) in spaces.into_iter().enumerate() {
+        let y = index * 4 + 1;
+        for (x, color) in [
+            (2, RED),
+            (12, BLUE),
+            (27, BLUE),
+            (29, LIME),
+            (44, LIME),
+            (52, YELLOW),
+        ] {
+            let [r, g, b, a] = pixels[y * 56 + x];
+            assert_eq!(
+                vello::peniko::color::Rgba8 { r, g, b, a },
+                color.to_rgba8(),
+                "color at x={x} in {color_space:?}"
+            );
+        }
+    }
+}
+
 /// Test created from <https://github.com/linebender/vello/issues/680>
 fn many_bins(use_cpu: bool) {
     let mut scene = Scene::new();

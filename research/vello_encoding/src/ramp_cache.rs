@@ -6,7 +6,10 @@ use std::hash::Hash;
 use std::hash::Hasher;
 
 use peniko::color::cache_key::{BitEq, BitHash, CacheKey};
-use peniko::color::{ColorSpaceTag, HueDirection, Interpolator, Srgb, UnpremultipliedInterpolator};
+use peniko::color::{
+    AlphaColor, ColorSpaceTag, DynamicColor, HueDirection, Interpolator, Srgb,
+    UnpremultipliedInterpolator,
+};
 use peniko::{ColorStop, ColorStops, InterpolationAlphaSpace};
 
 const N_SAMPLES: usize = 512;
@@ -29,7 +32,7 @@ impl RampInterpolation {
     }
 }
 
-/// Data and dimensions for a set of resolved gradient ramps.
+/// Data and dimensions for gradient ramps in premultiplied sRGB RGBA8.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Ramps<'a> {
     pub data: &'a [u32],
@@ -105,16 +108,27 @@ impl RampCache {
         };
         let start = id as usize * N_SAMPLES;
         let ramp = &mut self.data[start..start + N_SAMPLES];
-        if interpolation.color_space == ColorSpaceTag::Srgb {
-            for (dst, src) in ramp
-                .iter_mut()
-                .zip(make_srgb_ramp(stops, interpolation.alpha_space))
-            {
-                *dst = src;
-            }
-        } else {
-            for (dst, src) in ramp.iter_mut().zip(make_color_ramp(stops, interpolation)) {
-                *dst = src;
+        match stops {
+            [] => ramp.fill(0),
+            [stop] => ramp.fill(pack_srgb8(stop.color.to_alpha_color::<Srgb>())),
+            [first, .., last] => {
+                if interpolation.color_space == ColorSpaceTag::Srgb {
+                    for (dst, color) in ramp
+                        .iter_mut()
+                        .zip(make_srgb_ramp(stops, interpolation.alpha_space))
+                    {
+                        *dst = pack_srgb8(color);
+                    }
+                } else {
+                    for (dst, color) in ramp.iter_mut().zip(make_color_ramp(stops, interpolation)) {
+                        *dst = pack_srgb8(color.to_alpha_color::<Srgb>());
+                    }
+                }
+
+                // Pad sampling uses the edge texels, even when coincident stops
+                // make the adjacent interior color different.
+                ramp[0] = pack_srgb8(first.color.to_alpha_color::<Srgb>());
+                ramp[N_SAMPLES - 1] = pack_srgb8(last.color.to_alpha_color::<Srgb>());
             }
         }
         self.map.insert(key, (id, self.epoch));
@@ -130,10 +144,20 @@ impl RampCache {
     }
 }
 
+fn pack_srgb8(color: AlphaColor<Srgb>) -> u32 {
+    // The current ramp texture stores normalized premultiplied RGBA8. Clip straight RGB
+    // at this boundary so interpolation can still use extended-range values.
+    color
+        .map(|r, g, b, a| [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), a])
+        .premultiply()
+        .to_rgba8()
+        .to_u32()
+}
+
 fn make_srgb_ramp(
     stops: &[ColorStop],
     interpolation_alpha_space: InterpolationAlphaSpace,
-) -> impl Iterator<Item = u32> + '_ {
+) -> impl Iterator<Item = AlphaColor<Srgb>> + '_ {
     let mut last_u = 0.0;
     let mut last_c = stops[0].color.to_alpha_color::<Srgb>();
     let mut this_u = last_u;
@@ -153,7 +177,7 @@ fn make_srgb_ramp(
             }
         }
         let du = this_u - last_u;
-        let c = if du < 1e-9 {
+        if du < 1e-9 {
             this_c
         } else {
             let t = (u - last_u) / du;
@@ -163,15 +187,14 @@ fn make_srgb_ramp(
                 }
                 InterpolationAlphaSpace::Unpremultiplied => last_c + (this_c - last_c) * t,
             }
-        };
-        c.premultiply().to_rgba8().to_u32()
+        }
     })
 }
 
 fn make_color_ramp(
     stops: &[ColorStop],
     interpolation: RampInterpolation,
-) -> impl Iterator<Item = u32> + '_ {
+) -> impl Iterator<Item = DynamicColor> + '_ {
     enum Segment {
         Premultiplied(Interpolator),
         Unpremultiplied(UnpremultipliedInterpolator),
@@ -211,15 +234,10 @@ fn make_color_ramp(
         } else {
             1.0
         };
-        let color = match &segment {
+        match &segment {
             Segment::Premultiplied(interpolator) => interpolator.eval(t),
             Segment::Unpremultiplied(interpolator) => interpolator.eval(t),
-        };
-        color
-            .to_alpha_color::<Srgb>()
-            .premultiply()
-            .to_rgba8()
-            .to_u32()
+        }
     })
 }
 
@@ -227,6 +245,74 @@ fn make_color_ramp(
 mod tests {
     use super::*;
     use peniko::color::{PremulRgba8, palette::css};
+
+    #[test]
+    fn oklch_ramp_stores_valid_premultiplied_srgb8() {
+        let stops = [
+            ColorStop {
+                offset: 0.0,
+                color: css::RED.with_alpha(0.5).into(),
+            },
+            ColorStop {
+                offset: 1.0,
+                color: css::YELLOW.with_alpha(0.5).into(),
+            },
+        ];
+        for alpha_space in [
+            InterpolationAlphaSpace::Premultiplied,
+            InterpolationAlphaSpace::Unpremultiplied,
+        ] {
+            let interpolation = RampInterpolation {
+                color_space: ColorSpaceTag::Oklch,
+                alpha_space,
+                hue_direction: HueDirection::default(),
+            };
+            let mut cache = RampCache::default();
+            cache.add(interpolation, &stops);
+            for (index, &sample) in cache.ramps().data.iter().enumerate() {
+                let color = PremulRgba8::from_u32(sample);
+                assert!(
+                    color.r <= color.a && color.g <= color.a && color.b <= color.a,
+                    "invalid premultiplied color {color:?} at sample {index} in {alpha_space:?}"
+                );
+                if index == N_SAMPLES / 2 {
+                    assert_eq!((color.r, color.a), (128, 128));
+                    assert!(color.g.abs_diff(76) <= 1, "unexpected midpoint {color:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn extended_range_is_preserved_until_ramp_packing() {
+        use peniko::color::{AlphaColor, LinearSrgb};
+
+        let stops = [
+            ColorStop {
+                offset: 0.0,
+                color: AlphaColor::<LinearSrgb>::new([2.0, 0.0, 0.0, 1.0]).into(),
+            },
+            ColorStop {
+                offset: 1.0,
+                color: css::BLACK.into(),
+            },
+        ];
+        let interpolation = RampInterpolation {
+            color_space: ColorSpaceTag::LinearSrgb,
+            alpha_space: InterpolationAlphaSpace::Premultiplied,
+            hue_direction: HueDirection::default(),
+        };
+        let sample = make_color_ramp(&stops, interpolation)
+            .nth(N_SAMPLES / 4)
+            .unwrap();
+        // Interpolating extended linear red 2.0 toward black by 25% gives about 1.5.
+        assert!(
+            (sample.components[0] - 1.5).abs() < 0.01,
+            "unexpected sample {sample:?}"
+        );
+        let packed = PremulRgba8::from_u32(pack_srgb8(sample.to_alpha_color::<Srgb>()));
+        assert_eq!(packed.r, 255);
+    }
 
     #[test]
     fn hue_direction_selects_distinct_ramps() {
@@ -277,11 +363,10 @@ mod tests {
                 alpha_space,
                 hue_direction: HueDirection::default(),
             };
-            PremulRgba8::from_u32(
-                make_color_ramp(&stops, interpolation)
-                    .nth(N_SAMPLES / 2)
-                    .unwrap(),
-            )
+            let sample = make_color_ramp(&stops, interpolation)
+                .nth(N_SAMPLES / 2)
+                .unwrap();
+            PremulRgba8::from_u32(pack_srgb8(sample.to_alpha_color::<Srgb>()))
         };
 
         let premultiplied = midpoint(InterpolationAlphaSpace::Premultiplied);
