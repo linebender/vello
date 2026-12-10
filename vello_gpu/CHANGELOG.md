@@ -14,7 +14,7 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images.
+- Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. When a pixmap doesn't fit into the atlas, the pixmaps and then the cached glyphs that the scene doesn't draw are evicted to make room, and rendering fails with `RenderError::PixmapAtlasAllocation` if it doesn't fit even then. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images.
 - Pixmap images that use pad extend, nearest or bilinear sampling, and no tint other than opacity are sampled with the GPU's texture sampler, and no longer require the `full_image_support` feature. This includes bitmap glyphs drawn without glyph atlas caching.
 
 ### Changed

@@ -176,10 +176,13 @@ impl WebGlRenderer {
     ///
     /// Pixmap images drawn by the scene are uploaded into the renderer's image atlas, and stay
     /// there until they haven't been drawn for a number of renders, or the atlas is full and the
-    /// scene doesn't draw them. This returns [`WebGlError::Render`] containing
-    /// [`RenderError::PixmapAtlasAllocation`] if one doesn't fit. Prefer external textures where
-    /// possible: pixmaps are uploaded again for every new `Arc<Pixmap>`, must each fit into a
-    /// single atlas page, and are only sampled by the texture hardware when they use pad extend.
+    /// scene doesn't draw them. If that doesn't make enough room, cached glyphs that the scene
+    /// doesn't draw are evicted too, the least recently used first; scenes that draw them must be
+    /// encoded again. This returns [`WebGlError::Render`] containing
+    /// [`RenderError::PixmapAtlasAllocation`] if a pixmap doesn't fit even then, and retrying the
+    /// same scene evicts the glyphs of other scenes again each time. Prefer external textures
+    /// where possible: pixmaps are uploaded again for every new `Arc<Pixmap>`, must each fit into
+    /// a single atlas page, and are only sampled by the texture hardware when they use pad extend.
     /// With other extend modes, they are sampled in the shader and require the
     /// `full_image_support` feature.
     ///
