@@ -9,7 +9,7 @@ use crate::glyph::{
     CachedOutline, FontEmbolden, FontInfo, GlyphColr, OutlineCacheSession, VarLookupKey,
 };
 use crate::interface::DrawSink;
-use crate::kurbo::{Affine, BezPath, Point, Rect, Shape};
+use crate::kurbo::{Affine, Point, Rect};
 use crate::peniko::{self, BlendMode, ColorStops, Compose, Extend, Gradient, Mix};
 use crate::util::FloatExt;
 use alloc::sync::Arc;
@@ -33,7 +33,6 @@ pub(crate) struct ColrPainter<'a, 'b> {
     colr_glyph: &'a GlyphColr<'a>,
     outline_glyphs: OutlineGlyphCollection<'a>,
     outline_cache: &'a mut OutlineCacheSession<'b>,
-    clip_box_path: BezPath,
     context_color: AlphaColor<Srgb>,
     transform: Affine,
     painter: &'a mut dyn DrawSink,
@@ -67,7 +66,6 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
             colr_glyph,
             outline_glyphs: colr_glyph.font_ref.outline_glyphs(),
             outline_cache,
-            clip_box_path: BezPath::new(),
             context_color,
             transform,
             painter,
@@ -339,12 +337,9 @@ impl ColorPainter for ColrPainter<'_, '_> {
     }
 
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
-        self.clip_box_path.truncate(0);
-        self.clip_box_path
-            .extend(convert_bounding_box(clip_box).path_elements(0.1));
         let transform = self.clip_transform();
         self.painter
-            .push_clip(Clip::new(&self.clip_box_path), transform);
+            .push_clip(Clip::new(convert_bounding_box(clip_box)), transform);
         self.stack.push(ColrStackEntry::Clip);
     }
 
