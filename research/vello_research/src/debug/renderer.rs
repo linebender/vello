@@ -13,8 +13,20 @@ use crate::{
 use {
     bytemuck::{Pod, Zeroable, offset_of},
     peniko::color::{OpaqueColor, Srgb, palette},
-    vello_encoding::{BumpAllocators, LineSoup, PathBbox},
+    vello_encoding::{LineSoup, PathBbox},
 };
+
+/// Bindings for the pipelines that draw the line soup: `Uniforms`, `LinepointsUniforms`, and the
+/// bump allocators. `linesoup_vert` doesn't read `LinepointsUniforms`, but sharing one layout lets
+/// both pipelines bind the bump allocators at the same slot.
+const LINESOUP_BIND_LAYOUT: &[(BindType, wgpu::ShaderStages)] = &[
+    (BindType::Uniform, wgpu::ShaderStages::VERTEX),
+    (
+        BindType::Uniform,
+        wgpu::ShaderStages::VERTEX.union(wgpu::ShaderStages::FRAGMENT),
+    ),
+    (BindType::BufReadOnly, wgpu::ShaderStages::VERTEX),
+];
 pub(crate) struct DebugRenderer {
     // `clear_tint` slightly darkens the output from the vello renderer to make the debug overlays
     // more distinguishable.
@@ -118,13 +130,13 @@ impl DebugRenderer {
                     },
                 ],
             }),
-            &[(BindType::Uniform, wgpu::ShaderStages::VERTEX)],
+            LINESOUP_BIND_LAYOUT,
         );
         let linesoup_points = engine.add_render_shader(
             device,
             "vello.debug.linesoup_points",
             &module,
-            "linepoints_vert",
+            "linesoup_points_vert",
             "sdf_circle_frag",
             wgpu::PrimitiveTopology::TriangleStrip,
             wgpu::ColorTargetState {
@@ -152,13 +164,7 @@ impl DebugRenderer {
                     shader_location: 0,
                 }],
             }),
-            &[
-                (BindType::Uniform, wgpu::ShaderStages::VERTEX),
-                (
-                    BindType::Uniform,
-                    wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ),
-            ],
+            LINESOUP_BIND_LAYOUT,
         );
         let unpaired_points = engine.add_render_shader(
             device,
@@ -207,21 +213,24 @@ impl DebugRenderer {
         }
     }
 
+    /// Record draws of `layers` into `target`.
+    ///
+    /// [`DebugLayers::VALIDATION`] is skipped unless `downloads` is provided.
     pub fn render(
         &self,
         recording: &mut Recording,
         target: ImageProxy,
         captured: &CapturedBuffers,
-        bump: &BumpAllocators,
         params: &RenderParams,
-        downloads: &DebugDownloads<'_>,
+        downloads: Option<&DebugDownloads<'_>>,
         layers: DebugLayers,
     ) {
         if layers.is_empty() {
             return;
         }
 
-        let (unpaired_pts_len, unpaired_pts_buf) = if layers.contains(DebugLayers::VALIDATION) {
+        let validation_downloads = downloads.filter(|_| layers.contains(DebugLayers::VALIDATION));
+        let (unpaired_pts_len, unpaired_pts_buf) = if let Some(downloads) = validation_downloads {
             // TODO: have this write directly to a GPU buffer?
             let unpaired_pts: Vec<LineEndpoint> = validate_line_soup(bytemuck::cast_slice(
                 &downloads.lines.get_mapped_range().unwrap(),
@@ -278,13 +287,24 @@ impl DebugRenderer {
                 clear_color: None,
             });
         }
+        // The number of lines is only known on the GPU, so these draw an instance for every
+        // slot in the lines buffer and the vertex shader discards those past `bump.lines`.
+        let linesoup_resources = vec![
+            uniforms_buf,
+            ResourceProxy::BufferRange {
+                proxy: linepoints_uniforms_buf,
+                offset: 0,
+                size: size_of::<LinepointsUniforms>() as u64,
+            },
+            ResourceProxy::Buffer(captured.bump),
+        ];
         if layers.contains(DebugLayers::LINESOUP_SEGMENTS) {
             recording.draw(DrawParams {
                 shader_id: self.linesoup,
-                instance_count: bump.lines,
+                instance_count: captured.sizes.lines.len(),
                 vertex_count: 4,
                 vertex_buffer: Some(captured.lines),
-                resources: vec![uniforms_buf],
+                resources: linesoup_resources.clone(),
                 target,
                 clear_color: None,
             });
@@ -292,17 +312,10 @@ impl DebugRenderer {
         if layers.contains(DebugLayers::LINESOUP_POINTS) {
             recording.draw(DrawParams {
                 shader_id: self.linesoup_points,
-                instance_count: bump.lines,
+                instance_count: captured.sizes.lines.len(),
                 vertex_count: 4,
                 vertex_buffer: Some(captured.lines),
-                resources: vec![
-                    uniforms_buf,
-                    ResourceProxy::BufferRange {
-                        proxy: linepoints_uniforms_buf,
-                        offset: 0,
-                        size: size_of::<LinepointsUniforms>() as u64,
-                    },
-                ],
+                resources: linesoup_resources,
                 target,
                 clear_color: None,
             });
@@ -418,6 +431,22 @@ fn bbox_vert(@builtin(vertex_index) vid: u32, bbox: BboxIn) -> VSOut {
 
 ////////////
 
+// Must be kept in sync with `BumpAllocators` in `vello_encoding`.
+struct BumpAllocators {
+    failed: u32,
+    binning: u32,
+    ptcl: u32,
+    tile: u32,
+    seg_counts: u32,
+    segments: u32,
+    blend: u32,
+    lines: u32,
+}
+@binding(2) @group(0) var<storage, read> bump: BumpAllocators;
+
+// A degenerate position that rasterizes nothing, for instances past the end of the line soup.
+const DISCARDED_VERTEX: vec4f = vec4(0., 0., 0., 1.);
+
 struct LinesoupIn {
     @location(0) p0: vec2f,
     @location(1) p1: vec2f,
@@ -428,7 +457,14 @@ const WIND_DOWN_COLOR: vec3f = vec3(0., 1., 0.);
 const WIND_UP_COLOR: vec3f = vec3(1., 0., 0.);
 
 @vertex
-fn linesoup_vert(@builtin(vertex_index) vid: u32, line: LinesoupIn) -> VSOut {
+fn linesoup_vert(
+    @builtin(vertex_index) vid: u32,
+    @builtin(instance_index) iid: u32,
+    line: LinesoupIn,
+) -> VSOut {
+    if iid >= bump.lines {
+        return VSOut(DISCARDED_VERTEX, vec4(0.));
+    }
     let quad_corner = quad_vertices[quad_fill_indices[vid]] - vec2(0.5);
     let v = line.p1 - line.p0;
     let m = mix(line.p0, line.p1, 0.5);
@@ -460,8 +496,7 @@ struct SDFCircleOut {
     @location(1) quad_relative: vec2f,
 }
 
-@vertex
-fn linepoints_vert(@builtin(vertex_index) vid: u32, @location(0) point: vec2f) -> SDFCircleOut {
+fn linepoint(vid: u32, point: vec2f) -> SDFCircleOut {
     let quad_corner = quad_vertices[quad_fill_indices[vid]] - vec2(0.5);
     let rect_dim = vec2(linepoints_uniforms.point_size);
     let p = (point + rect_dim * quad_corner) / vec2(f32(uniforms.width), f32(uniforms.height));
@@ -475,6 +510,23 @@ fn linepoints_vert(@builtin(vertex_index) vid: u32, @location(0) point: vec2f) -
         // (where the distance is relative to the center of the circle).
         normalize(quad_corner) * sqrt(2.),
     );
+}
+
+@vertex
+fn linepoints_vert(@builtin(vertex_index) vid: u32, @location(0) point: vec2f) -> SDFCircleOut {
+    return linepoint(vid, point);
+}
+
+@vertex
+fn linesoup_points_vert(
+    @builtin(vertex_index) vid: u32,
+    @builtin(instance_index) iid: u32,
+    @location(0) point: vec2f,
+) -> SDFCircleOut {
+    if iid >= bump.lines {
+        return SDFCircleOut(DISCARDED_VERTEX, vec3(0.), vec2(0.));
+    }
+    return linepoint(vid, point);
 }
 
 @fragment
