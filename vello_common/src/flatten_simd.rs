@@ -9,14 +9,14 @@
 use crate::kurbo::common::FloatFuncs as _;
 use crate::kurbo::{CubicBez, Line, ParamCurve, ParamCurveNearest, PathEl, Point, QuadBez};
 use crate::{
-    flatten::{SQRT_TOL, TOL, TOL_2},
+    flatten::{SQRT_TOL, TOL_2},
     geometry::RectU16,
     kurbo::Affine,
     tile::Tile,
 };
-use alloc::vec::Vec;
-use bytemuck::{Pod, Zeroable};
 use fearless_simd::*;
+
+mod cubic;
 
 /// The element of a path made of lines.
 ///
@@ -58,8 +58,6 @@ pub(crate) fn flatten<S: Simd>(
     flatten_ctx: &mut FlattenCtx,
     cull_bbox: RectU16,
 ) {
-    flatten_ctx.flattened_cubics.clear();
-
     // For the culling performed here to be correct, the top y coordinate of the cull bbox must be
     // aligned to strip row boundaries. Consider the alternative: for example, a strip row starting
     // at y=8, a cull bbox starting at y=10, and (nearly) horizontal geometry at y=9 that does not
@@ -109,6 +107,7 @@ pub(crate) fn flatten<S: Simd>(
 
     let mut start_pt = start_pt;
     let mut last_pt = start_pt;
+    let mut callback = cubic::Batcher::new(simd, &mut flatten_ctx.cubics, callback);
     callback.callback(LinePathEl::MoveTo(start_pt));
 
     for el in path {
@@ -224,15 +223,7 @@ pub(crate) fn flatten<S: Simd>(
                     // way, the same curve is flattened the same way regardless of its position.
                     let origin = p0.to_vec2();
                     let c = CubicBez::new(p0 - origin, p1 - origin, p2 - origin, p3 - origin);
-                    let max = flatten_cubic_simd(simd, c, flatten_ctx);
-
-                    for p in &flatten_ctx.flattened_cubics[1..max - 1] {
-                        callback.callback(LinePathEl::LineTo(
-                            Point::new(p.x as f64, p.y as f64) + origin,
-                        ));
-                    }
-                    // Emit the end point exactly, so that the subpath stays watertight.
-                    callback.callback(LinePathEl::LineTo(p3));
+                    callback.cubic(c, origin, p3);
                 }
                 last_pt = p3;
             }
@@ -258,6 +249,7 @@ pub(crate) fn flatten<S: Simd>(
     if last_pt != start_pt && !is_culled(&[last_pt, start_pt]) {
         callback.callback(LinePathEl::LineTo(start_pt));
     }
+    callback.finish();
 }
 
 // The below methods are copied from kurbo and needed to implement flattening of normal quad curves.
@@ -329,19 +321,6 @@ trait FlattenParamsExt {
     fn determine_subdiv_t(&self, params: &FlattenParams, x: f64) -> f64;
 }
 
-// Everything below is a SIMD implementation of flattening of cubic curves.
-// It's a combination of https://gist.github.com/raphlinus/5f4e9feb85fd79bafc72da744571ec0e
-// and https://gist.github.com/raphlinus/44e114fef2fd33b889383a60ced0129b.
-
-// TODO(laurenz): Perhaps we should get rid of this in the future and work directly with f32,
-// as it's the only reason we have to pull in proc_macros via the `derive` feature of bytemuck.
-#[derive(Clone, Copy, Debug, Default, Zeroable, Pod)]
-#[repr(C)]
-struct Point32 {
-    x: f32,
-    y: f32,
-}
-
 struct FlattenParams {
     a0: f64,
     a2: f64,
@@ -351,342 +330,16 @@ struct FlattenParams {
     val: f64,
 }
 
-/// This limit was chosen based on the pre-existing GitHub gist.
-/// This limit should not be hit in normal operation, but _might_ be hit for very large
-/// transforms.
-const MAX_QUADS: usize = 16;
-
 /// The context needed for flattening curves.
 #[derive(Default, Debug)]
 pub struct FlattenCtx {
-    // The +4 is to encourage alignment; might be better to be explicit
-    even_pts: [Point32; MAX_QUADS + 4],
-    odd_pts: [Point32; MAX_QUADS],
-    a0: [f32; MAX_QUADS],
-    da: [f32; MAX_QUADS],
-    u0: [f32; MAX_QUADS],
-    uscale: [f32; MAX_QUADS],
-    val: [f32; MAX_QUADS],
-    n_quads: usize,
-    /// Reusable buffer for flattened cubic points.
-    flattened_cubics: Vec<Point32>,
-}
-
-#[inline(always)]
-fn is_finite_simd<S: Simd>(x: f32x4<S>) -> mask32x4<S> {
-    let simd = x.simd;
-
-    let x_abs = x.abs();
-    let reinterpreted = u32x4::from_bytes(x_abs.to_bytes());
-    simd.simd_lt_u32x4(reinterpreted, u32x4::splat(simd, 0x7f80_0000))
-}
-
-/// An approximation to $\int (1 + 4x^2) ^ -0.25 dx$
-///
-/// This is used for flattening curves.
-///
-/// SIMD version of [`approx_parabola_integral`].
-#[inline(always)]
-fn approx_parabola_integral_simd<S: Simd, F: SimdFloat<S, Element = f32>>(x: F) -> F {
-    let simd = x.token();
-
-    const D: f32 = 0.67;
-    const D_POWI_4: f32 = 0.201_511_2;
-
-    let temp = F::splat(x.token(), 0.25)
-        .mul_add(x * x, F::splat(simd, D_POWI_4))
-        .sqrt()
-        .sqrt();
-    let denom = temp + (1. - D);
-    x / denom
-}
-
-/// An approximation to the inverse parabola integral.
-///
-/// SIMD version of [`approx_parabola_inv_integral`].
-#[inline(always)]
-fn approx_parabola_inv_integral_simd<S: Simd>(x: f32x8<S>) -> f32x8<S> {
-    let simd = x.simd;
-
-    const B: f32 = 0.39;
-    const ONE_MINUS_B: f32 = 1.0 - B;
-
-    let temp = f32x8::splat(simd, 0.25).mul_add(x * x, B * B).sqrt();
-    let factor = f32x8::splat(simd, ONE_MINUS_B) + temp;
-    x * factor
-}
-
-#[inline(always)]
-fn pt_splat_simd<S: Simd>(simd: S, pt: Point32) -> f32x8<S> {
-    let p_f64: f64 = bytemuck::cast(pt);
-    f64x4::splat(simd, p_f64).bitcast()
-}
-
-#[inline(always)]
-fn eval_cubics_simd<S: Simd>(simd: S, c: &CubicBez, n: usize, result: &mut FlattenCtx) {
-    result.n_quads = n;
-    let dt = 0.5 / n as f32;
-
-    // TODO(laurenz): Perhaps we can SIMDify this better
-    let p0p1 = f32x4::from_slice(
-        simd,
-        &[c.p0.x as f32, c.p0.y as f32, c.p1.x as f32, c.p1.y as f32],
-    );
-    let p2p3 = f32x4::from_slice(
-        simd,
-        &[c.p2.x as f32, c.p2.y as f32, c.p3.x as f32, c.p3.y as f32],
-    );
-
-    let split_single = |input: f32x4<S>| {
-        let t1: f64x2<S> = input.bitcast();
-        let p0 = simd.zip_low_f64x2(t1, t1);
-        let p1 = simd.zip_high_f64x2(t1, t1);
-
-        let p0: f32x4<S> = p0.bitcast();
-        let p1: f32x4<S> = p1.bitcast();
-
-        (f32x8::block_splat(p0), f32x8::block_splat(p1))
-    };
-
-    let (p0_128, p1_128) = split_single(p0p1);
-    let (p2_128, p3_128) = split_single(p2p3);
-
-    // Use Horner's method to evaluate p(t) as ((a*t + b)*t + c)*t + d. This allows hoisting
-    // coefficients out of the loop, and then evaluating as three sequential FMAs. Estrin's method
-    // would expose more ILP, but the increase in work on such small polynomials (cubic here and
-    // quad below) makes it a net slowdown.
-    let coeff_a = (p1_128 - p2_128).mul_add(3.0, p3_128 - p0_128);
-    let coeff_b = p1_128.mul_add(-2.0, p0_128 + p2_128) * 3.0;
-    let coeff_c = (p1_128 - p0_128) * 3.0;
-    let coeff_d = p0_128;
-
-    let iota = f32x8::from_slice(simd, &[0.0, 0.0, 2.0, 2.0, 1.0, 1.0, 3.0, 3.0]);
-    let step = iota * dt;
-    let mut t = step;
-    let t_inc = f32x8::splat(simd, 4.0 * dt);
-
-    let even_pts: &mut [f32] = bytemuck::cast_slice_mut(&mut result.even_pts);
-    let odd_pts: &mut [f32] = bytemuck::cast_slice_mut(&mut result.odd_pts);
-
-    for i in 0..n.div_ceil(2) {
-        let evaluated = (coeff_a.mul_add(t, coeff_b))
-            .mul_add(t, coeff_c)
-            .mul_add(t, coeff_d);
-
-        let (low, high) = simd.split_f32x8(evaluated);
-
-        low.store_slice(&mut even_pts[i * 4..][..4]);
-        high.store_slice(&mut odd_pts[i * 4..][..4]);
-
-        t += t_inc;
-    }
-
-    p3_128.store_slice(&mut even_pts[n * 2..][..8]);
-}
-
-#[inline(always)]
-fn estimate_subdiv_simd<S: Simd>(simd: S, sqrt_tol: f32, ctx: &mut FlattenCtx) {
-    let n = ctx.n_quads;
-
-    let even_pts: &mut [f32] = bytemuck::cast_slice_mut(&mut ctx.even_pts);
-    let odd_pts: &mut [f32] = bytemuck::cast_slice_mut(&mut ctx.odd_pts);
-
-    for i in 0..n.div_ceil(4) {
-        let p0 = f32x8::from_slice(simd, &even_pts[i * 8..][..8]);
-        let p_onehalf = f32x8::from_slice(simd, &odd_pts[i * 8..][..8]);
-        let p2 = f32x8::from_slice(simd, &even_pts[(i * 8 + 2)..][..8]);
-        let x = p0 * -0.5;
-        let x1 = p_onehalf.mul_add(2.0, x);
-        let p1 = p2.mul_add(-0.5, x1);
-
-        p1.store_slice(&mut odd_pts[(i * 8)..][..8]);
-
-        let d01 = p1 - p0;
-        let d12 = p2 - p1;
-        let d01x = simd.unzip_low_f32x8(d01, d01);
-        let d01y = simd.unzip_high_f32x8(d01, d01);
-        let d12x = simd.unzip_low_f32x8(d12, d12);
-        let d12y = simd.unzip_high_f32x8(d12, d12);
-        let ddx = d01x - d12x;
-        let ddy = d01y - d12y;
-        let d02x = d01x + d12x;
-        let d02y = d01y + d12y;
-        // (d02x * ddy) - (d02y * ddx)
-        let cross = ddx.mul_add(-d02y, d02x * ddy);
-
-        let x0_x2_a = {
-            let (d01x_low, _) = simd.split_f32x8(d01x);
-            let (d12x_low, _) = simd.split_f32x8(d12x);
-
-            simd.combine_f32x4(d12x_low, d01x_low) * ddx
-        };
-        let temp1 = {
-            let (d12y_low, _) = simd.split_f32x8(d12y);
-            let (d01y_low, _) = simd.split_f32x8(d01y);
-
-            simd.combine_f32x4(d12y_low, d01y_low)
-        };
-        let x0_x2_num = temp1.mul_add(ddy, x0_x2_a);
-        let x0_x2 = x0_x2_num / cross;
-        let (ddx_low, _) = simd.split_f32x8(ddx);
-        let (ddy_low, _) = simd.split_f32x8(ddy);
-        let dd_hypot = ddy_low.mul_add(ddy_low, ddx_low * ddx_low).sqrt();
-        let (x0, x2) = simd.split_f32x8(x0_x2);
-        let scale_denom = dd_hypot * (x2 - x0);
-        let (temp2, _) = simd.split_f32x8(cross);
-        let scale = (temp2 / scale_denom).abs();
-        let a0_a2 = approx_parabola_integral_simd(x0_x2);
-        let (a0, a2) = simd.split_f32x8(a0_a2);
-        let da = a2 - a0;
-        let da_abs = da.abs();
-        let sqrt_scale = scale.sqrt();
-        let temp3 = simd.or_i32x4(x0.bitcast(), x2.bitcast());
-        let mask = simd.simd_ge_i32x4(temp3, i32x4::splat(simd, 0));
-        let noncusp = da_abs * sqrt_scale;
-        // TODO: should we skip this if neither is a cusp? Maybe not worth branch prediction cost
-        let xmin = sqrt_tol / sqrt_scale;
-        let approxint = approx_parabola_integral_simd(xmin);
-        let cusp = (sqrt_tol * da_abs) / approxint;
-        let val_raw = simd.select_f32x4(mask, noncusp, cusp);
-        let u0_u2 = approx_parabola_inv_integral_simd(a0_a2);
-        let (u0, u2) = simd.split_f32x8(u0_u2);
-        let uscale_a = u2 - u0;
-        let uscale = 1.0 / uscale_a;
-        let finite_mask = simd.and_mask32x4(is_finite_simd(val_raw), is_finite_simd(uscale));
-        let val = simd.select_f32x4(finite_mask, val_raw, f32x4::splat(simd, 0.0));
-
-        a0.store_slice(&mut ctx.a0[i * 4..][..4]);
-        da.store_slice(&mut ctx.da[i * 4..][..4]);
-        u0.store_slice(&mut ctx.u0[i * 4..][..4]);
-        uscale.store_slice(&mut ctx.uscale[i * 4..][..4]);
-        val.store_slice(&mut ctx.val[i * 4..][..4]);
-    }
-}
-
-#[inline(always)]
-fn output_lines_simd<S: Simd>(
-    simd: S,
-    ctx: &mut FlattenCtx,
-    i: usize,
-    x0: f32,
-    dx: f32,
-    n: usize,
-    start_idx: usize,
-) {
-    let p0 = pt_splat_simd(simd, ctx.even_pts[i]);
-    let p1 = pt_splat_simd(simd, ctx.odd_pts[i]);
-    let p2 = pt_splat_simd(simd, ctx.even_pts[i + 1]);
-
-    const IOTA2: [f32; 8] = [0., 0., 1., 1., 2., 2., 3., 3.];
-    let iota2 = f32x8::from_slice(simd, IOTA2.as_ref());
-    let x = iota2.mul_add(dx, f32x8::splat(simd, x0));
-    let da = f32x8::splat(simd, ctx.da[i]);
-    let mut a = da.mul_add(x, f32x8::splat(simd, ctx.a0[i]));
-    let a_inc = 4.0 * dx * da;
-    let uscale = f32x8::splat(simd, ctx.uscale[i]);
-    let u0 = f32x8::splat(simd, ctx.u0[i]);
-
-    // See Horner comment above
-    let coeff_a = p1.mul_add(-2.0, p0) + p2;
-    let coeff_b = (p1 - p0) * 2.0;
-    let coeff_c = p0;
-
-    let out: &mut [f32] = bytemuck::cast_slice_mut(&mut ctx.flattened_cubics[start_idx..]);
-
-    for j in 0..n.div_ceil(4) {
-        let u = approx_parabola_inv_integral_simd(a);
-        let t = (u - u0) * uscale;
-        let p = coeff_a.mul_add(t, coeff_b).mul_add(t, coeff_c);
-        p.store_slice(&mut out[j * 8..][..8]);
-        a += a_inc;
-    }
-}
-
-#[inline(always)]
-fn flatten_cubic_simd<S: Simd>(simd: S, c: CubicBez, ctx: &mut FlattenCtx) -> usize {
-    let n_quads = estimate_num_quads(c, TOL as f32);
-    eval_cubics_simd(simd, &c, n_quads, ctx);
-    let tol = (TOL as f32) * (1.0 - TO_QUAD_TOL);
-    let sqrt_tol = tol.sqrt();
-    estimate_subdiv_simd(simd, sqrt_tol, ctx);
-    let sum: f32 = ctx.val[..n_quads].iter().sum();
-    let n = ((0.5 * sum / sqrt_tol).ceil() as usize).max(1);
-    let target_len = n + 4;
-    if target_len > ctx.flattened_cubics.len() {
-        ctx.flattened_cubics.resize(target_len, Point32::default());
-    }
-
-    let step = sum / (n as f32);
-    let step_recip = 1.0 / step;
-    let mut val_sum = 0.0;
-    let mut last_n = 0;
-    let mut x0base = 0.0;
-
-    for i in 0..n_quads {
-        let val = ctx.val[i];
-        val_sum += val;
-        let this_n = val_sum * step_recip;
-        let this_n_next = 1.0 + this_n.floor();
-        let dn = this_n_next as usize - last_n;
-        if dn > 0 {
-            let dx = step / val;
-            let x0 = x0base * dx;
-            output_lines_simd(simd, ctx, i, x0, dx, dn, last_n);
-        }
-        x0base = this_n_next - this_n;
-        last_n = this_n_next as usize;
-    }
-
-    ctx.flattened_cubics[n] = ctx.even_pts[n_quads];
-
-    n + 1
-}
-
-#[inline(always)]
-fn estimate_num_quads(c: CubicBez, accuracy: f32) -> usize {
-    let q_accuracy = (accuracy * TO_QUAD_TOL) as f64;
-    let max_hypot2 = 432.0 * q_accuracy * q_accuracy;
-    let p1x2 = c.p1.to_vec2() * 3.0 - c.p0.to_vec2();
-    let p2x2 = c.p2.to_vec2() * 3.0 - c.p3.to_vec2();
-    let err = (p2x2 - p1x2).hypot2();
-    let err_div = err / max_hypot2;
-
-    estimate(err_div)
-}
-
-const TO_QUAD_TOL: f32 = 0.1;
-
-#[inline(always)]
-fn estimate(err_div: f64) -> usize {
-    // The original version of this method was:
-    // let n_quads = (err_div.powf(1. / 6.0).ceil() as usize).max(1);
-    // n_quads.min(MAX_QUADS)
-    //
-    // Note how we always round up and clamp to the range [1, max_quads]. Since we don't
-    // care about the actual fractional value resulting from the powf call we can simply
-    // compute this using a precomputed lookup table evaluating 1^6, 2^6, 3^6, etc. and simply
-    // comparing if the value is less than or equal to each threshold.
-
-    const LUT: [f64; MAX_QUADS] = [
-        1.0, 64.0, 729.0, 4096.0, 15625.0, 46656.0, 117649.0, 262144.0, 531441.0, 1000000.0,
-        1771561.0, 2985984.0, 4826809.0, 7529536.0, 11390625.0, 16777216.0,
-    ];
-
-    #[expect(clippy::needless_range_loop, reason = "better clarity")]
-    for i in 0..MAX_QUADS {
-        if err_div <= LUT[i] {
-            return i + 1;
-        }
-    }
-
-    MAX_QUADS
+    cubics: cubic::Batch,
 }
 
 #[cfg(test)]
 mod tests {
     use crate::fearless_simd::Level;
     use crate::flatten::{self, FlattenCtx, Line, Point};
-    use crate::flatten_simd::{MAX_QUADS, estimate};
     use crate::geometry::RectU16;
     use crate::kurbo::{Affine, BezPath};
     use alloc::vec::Vec;
@@ -747,11 +400,6 @@ mod tests {
                 (p(30.0, 40.0), p(10.0, 70.0)),
             ]
         );
-    }
-
-    fn old_estimate(err_div: f64) -> usize {
-        let n_quads = (err_div.powf(1. / 6.0).ceil() as usize).max(1);
-        n_quads.min(MAX_QUADS)
     }
 
     fn flatten_translated(path: &BezPath, dy: f64) -> Vec<Line> {
@@ -828,19 +476,6 @@ mod tests {
                         "{path:?} at {level:?}"
                     );
                 }
-            }
-        }
-    }
-
-    // Test is disabled by default since it takes 10-20 seconds to run, even in release mode.
-    #[test]
-    #[ignore]
-    fn accuracy() {
-        for i in 0..u32::MAX {
-            let num = f32::from_bits(i);
-
-            if num.is_finite() {
-                assert_eq!(old_estimate(num as f64), estimate(num as f64), "{num}");
             }
         }
     }
