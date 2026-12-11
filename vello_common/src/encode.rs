@@ -957,8 +957,8 @@ impl BlurredRoundedRect {
         let height = rect.height() as f32;
         let radius = self.radius.min(0.5 * width.min(height));
 
-        // The approximation (https://git.sr.ht/~raph/blurrr/tree/master/src/distfield.rs) is fitted
-        // to a blur by `exp(-(x / erf_scale)^2)`, whose standard deviation is `erf_scale / √2`.
+        // The approximation's constants are fitted to `erf(x / s)`, a Gaussian with standard
+        // deviation `s / √2`, so every term takes `s = std_dev * √2`.
         // To avoid divide by 0; potentially should be a bigger number for antialiasing.
         let erf_scale = SQRT_2 * self.std_dev.max(1e-6);
 

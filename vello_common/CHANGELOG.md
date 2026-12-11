@@ -16,7 +16,7 @@ This release has an [MSRV][] of 1.89.
 
 - `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `BlurredRoundedRectDraw`, `Clip`, `Layer`, `DrawShape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
 - `MaskRef::with_offset`, which places a mask at an offset, so that it can cover only part of the target, and `OwnedMask`, the owned counterpart of `MaskRef`. `Mask::data` returns the values of a mask. ([#2068][] by [@yhay81][])
-- `blurred_rounded_rect::painted_rect`, the rectangle a blurred rounded rectangle is painted in. ([#2062][] by [@YevheniiKotyrlo][])
+- `blurred_rounded_rect::painted_rect`, the area a blurred rounded rectangle is painted in. ([#2062][] by [@YevheniiKotyrlo][])
 
 ### Changed
 
@@ -29,12 +29,12 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: The `transforms` and `render_state` modules have been removed. `ViewportState::root_transform` returns the shift that filter layers apply to their contents. ([#2121][] by [@LaurenzV][])
 - Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, `fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, `push_layer` takes a `Layer` and replaces `push_filter_layer`, and the state setters have been removed. ([#2121][] by [@LaurenzV][])
 - Breaking change: `record::LayerProps::mask` is an `OwnedMask` instead of a `Mask`. ([#2068][] by [@yhay81][])
-- Breaking change: `EncodedBlurredRoundedRectangle::std_dev_inv` is now `recip_erf_scale`, `1 / (std_dev * √2)`. ([#2062][] by [@YevheniiKotyrlo][])
+- Breaking change: `EncodedBlurredRoundedRectangle::std_dev_inv` is renamed to `recip_erf_scale`, which is `1 / (std_dev * √2)`. ([#2062][] by [@YevheniiKotyrlo][])
 
 ### Fixed
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
-- `BlurredRoundedRect::encode_into` blurring with `std_dev / √2` instead of `std_dev`. ([#2062][] by [@YevheniiKotyrlo][])
+- Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.5.0][] - 2026-12-07
 

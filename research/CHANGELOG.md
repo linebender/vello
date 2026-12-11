@@ -14,7 +14,7 @@ This release has an [MSRV][] of 1.89.
 
 ### Fixed
 
-- `Scene::draw_blurred_rounded_rect` and `draw_blurred_rounded_rect_in` blurring with `std_dev / √2` instead of `std_dev`; `draw_blurred_rounded_rect` now paints up to `3 * std_dev` beyond the rectangle, and draws it unblurred for a negative or NaN `std_dev`, where a negative one shrank it. ([#2062][] by [@YevheniiKotyrlo][])
+- Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`. `Scene::draw_blurred_rounded_rect` paints up to `3 * std_dev` beyond the rectangle and treats a negative or NaN `std_dev` as zero. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.12.1][] - 2026-12-07
 

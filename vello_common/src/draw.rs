@@ -190,11 +190,11 @@ impl<'a> StrokeDraw<'a> {
 
 /// Fill a blurred rounded rectangle.
 ///
-/// Without a path, the area the blur reaches is filled, up to three standard deviations beyond
-/// `shape.rect`. With a path, the path is filled with the coverage (`alpha`) of the blurred
-/// rounded rectangle. Points which are more than approximately 3 times `shape.std_dev` outside of
-/// the edges of `shape.rect` will not be perceptibly painted to, but calculations will still be
-/// performed for them. So for performance reasons, the path should not extend further than that.
+/// Without a path, the area the blur reaches is filled. With a path, the path is filled with the
+/// coverage (`alpha`) of the blurred rounded rectangle. Points which are more than approximately
+/// 3 times `shape.std_dev` outside of the edges of `shape.rect` will not be perceptibly painted
+/// to, but calculations will still be performed for them. So for performance reasons, the path
+/// should not extend further than that.
 ///
 /// When inverted, the inverse (`1 - alpha`) of that coverage is applied instead. The coverage
 /// then falls off towards the inside of `shape.rect`, and is effectively full at all points of the

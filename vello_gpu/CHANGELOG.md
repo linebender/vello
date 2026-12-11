@@ -30,7 +30,7 @@ This release has an [MSRV][] of 1.89.
 ### Fixed
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
-- `Scene::fill_blurred_rounded_rect` blurring with `std_dev / √2` instead of `std_dev`; without a path, it now paints up to `3 * std_dev` beyond the rectangle, and a negative `std_dev` draws it unblurred instead of shrinking it. ([#2062][] by [@YevheniiKotyrlo][])
+- Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.5.0][] - 2026-12-07
 

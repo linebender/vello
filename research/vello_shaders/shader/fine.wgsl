@@ -1189,8 +1189,8 @@ fn main(
 
                 let blur = read_blur_rect(cmd_ix);
 
-                // The approximation is fitted to a blur by exp(-(x / erf_scale)^2), whose standard
-                // deviation is erf_scale / sqrt(2).
+                // The approximation's constants are fitted to erf(x / s), a Gaussian with standard
+                // deviation s / sqrt(2), so every term takes s = std_dev * sqrt(2).
                 // Avoid division by 0
                 let erf_scale = sqrt(2.0) * max(blur.std_dev, 1e-5);
                 let inv_erf_scale = 1.0 / erf_scale;

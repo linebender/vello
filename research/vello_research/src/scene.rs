@@ -242,8 +242,7 @@ impl Scene {
 
     /// Draw a rounded rectangle blurred with a gaussian filter.
     ///
-    /// The blur is painted up to three standard deviations beyond `rect`. Negative and NaN
-    /// values of `std_dev` are treated as zero.
+    /// Negative and NaN values of `std_dev` are treated as zero.
     pub fn draw_blurred_rounded_rect(
         &mut self,
         transform: Affine,
@@ -268,8 +267,8 @@ impl Scene {
     /// For many users, that method will be easier to use.
     ///
     /// The blurred rounded rectangle is `rect` with its corners rounded by `radius`, blurred by
-    /// a gaussian filter with a standard deviation of `std_dev`. Negative values of `std_dev`
-    /// are treated as zero.
+    /// a gaussian filter with a standard deviation of `std_dev`. Negative and NaN values of
+    /// `std_dev` are treated as zero.
     ///
     /// When `invert` is `false`, `brush` is painted with the coverage (`alpha`) of the blurred
     /// rounded rectangle. Points which are more than approximately 3 times `std_dev` outside

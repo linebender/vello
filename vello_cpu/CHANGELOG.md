@@ -32,7 +32,7 @@ This release has an [MSRV][] of 1.89.
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Masks inside filter layers are no longer sampled in the coordinates of the filter layer, which misplaced them. ([#2004][] by [@Haven-King][])
-- `RenderContext::fill_blurred_rounded_rect` blurring with `std_dev / √2` instead of `std_dev`; without a path, it now paints up to `3 * std_dev` beyond the rectangle, and a negative or NaN `std_dev` draws it unblurred instead of shrinking it or drawing nothing. ([#2062][] by [@YevheniiKotyrlo][])
+- Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative or NaN `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.5.0][] - 2026-12-07
 
