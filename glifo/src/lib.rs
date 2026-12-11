@@ -66,3 +66,4 @@ pub use glyph::{
     HintCacheConfig, HintKey, NormalizedCoord, OutlineCache, SkippedGlyph,
 };
 pub use interface::{DrawSink, GlyphRenderer};
+pub use vello_common::strip_generator::CoverageTransfer;

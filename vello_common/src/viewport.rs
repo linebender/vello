@@ -71,6 +71,7 @@ impl ViewportState {
     }
 
     /// Use the active strip generator together with the current clip.
+    #[inline]
     pub fn with_generator_and_clip<R>(
         &mut self,
         f: impl FnOnce(&mut StripGenerator, Option<ClipRef<'_>>) -> R,

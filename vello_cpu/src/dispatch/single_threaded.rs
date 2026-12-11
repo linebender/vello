@@ -22,7 +22,7 @@ use vello_common::mask::OwnedMask;
 use vello_common::paint::{ImageResolver, PaintHandle, PremulColor};
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::record::{CommandRecorder, LayerProps, Node, RecordedLayerKind};
-use vello_common::strip_generator::{GenerationMode, StripStorage};
+use vello_common::strip_generator::{CoverageTransfer, GenerationMode, StripStorage};
 use vello_common::viewport::ViewportState;
 
 /// Single-threaded implementation of the rendering dispatcher.
@@ -304,6 +304,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
+        coverage_transfer: CoverageTransfer,
         mask: Option<OwnedMask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
@@ -315,6 +316,7 @@ impl Dispatcher for SingleThreadedDispatcher {
                     fill_rule,
                     transform,
                     aliasing_threshold,
+                    coverage_transfer,
                     strip_storage,
                     clip_path.map(|clip| clip.path),
                 );
@@ -556,6 +558,7 @@ mod tests {
             PaintHandle::Solid(PremulColor::from_alpha_color(BLUE)),
             BlendMode::default(),
             None,
+            CoverageTransfer::IDENTITY,
             None,
         );
 

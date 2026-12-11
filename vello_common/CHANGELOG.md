@@ -17,6 +17,7 @@ This release has an [MSRV][] of 1.89.
 - `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `BlurredRoundedRectDraw`, `Clip`, `Layer`, `DrawShape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
 - `MaskRef::with_offset`, which places a mask at an offset, so that it can cover only part of the target, and `OwnedMask`, the owned counterpart of `MaskRef`. `Mask::data` returns the values of a mask. ([#2068][] by [@yhay81][])
 - `blurred_rounded_rect::painted_rect`, the area a blurred rounded rectangle is painted in. ([#2062][] by [@YevheniiKotyrlo][])
+- `CoverageTransfer`, a curve applied to the coverage of a fill before it is clipped, set with `FillDraw::with_coverage_transfer`. ([#2165][] by [@AdrianEddy][])
 
 ### Changed
 
@@ -30,6 +31,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, `fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, `push_layer` takes a `Layer` and replaces `push_filter_layer`, and the state setters have been removed. ([#2121][] by [@LaurenzV][])
 - Breaking change: `record::LayerProps::mask` is an `OwnedMask` instead of a `Mask`. ([#2068][] by [@yhay81][])
 - Breaking change: `EncodedBlurredRoundedRectangle::std_dev_inv` is renamed to `recip_erf_scale`, which is `1 / (std_dev * √2)`. ([#2062][] by [@YevheniiKotyrlo][])
+- Breaking change: `StripGenerator::generate_filled_path` takes a `CoverageTransfer`; pass `CoverageTransfer::IDENTITY` to keep the previous behavior. ([#2165][] by [@AdrianEddy][])
 
 ### Fixed
 
@@ -467,6 +469,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2133]: https://github.com/linebender/vello/pull/2133
 [#2150]: https://github.com/linebender/vello/pull/2150
+[#2165]: https://github.com/linebender/vello/pull/2165
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

@@ -100,6 +100,7 @@ impl Worker {
                     fill_rule,
                     blend_mode,
                     aliasing_threshold,
+                    coverage_transfer,
                     mask,
                 } => {
                     let start = self.strip_storage.strips.len() as u32;
@@ -111,6 +112,7 @@ impl Worker {
                         fill_rule,
                         transform,
                         aliasing_threshold,
+                        coverage_transfer,
                         &mut self.strip_storage,
                         path_clip.map(|clip| clip.path),
                     );
