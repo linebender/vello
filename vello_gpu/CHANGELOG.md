@@ -30,6 +30,7 @@ This release has an [MSRV][] of 1.89.
 ### Fixed
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
+- Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -356,6 +357,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [@upsuper]: https://github.com/upsuper
 [@waywardmonkeys]: https://github.com/waywardmonkeys
 [@xStrom]: https://github.com/xStrom
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@zlstringham]: https://github.com/zlstringham
 
 [#1203]: https://github.com/linebender/vello/pull/1203
@@ -517,6 +519,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2051]: https://github.com/linebender/vello/pull/2051
 [#2058]: https://github.com/linebender/vello/pull/2058
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2062]: https://github.com/linebender/vello/pull/2062
 [#2070]: https://github.com/linebender/vello/pull/2070
 [#2078]: https://github.com/linebender/vello/pull/2078
 [#2082]: https://github.com/linebender/vello/pull/2082

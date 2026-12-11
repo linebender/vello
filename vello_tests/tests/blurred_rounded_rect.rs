@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::renderer::Renderer;
-use vello_common::blurred_rounded_rect::BlurredRoundedRect;
+use vello_common::blurred_rounded_rect::{BlurredRoundedRect, painted_rect};
 use vello_common::color::palette::css::{PALE_GOLDENROD, REBECCA_PURPLE};
 use vello_common::draw::{BlurredRoundedRectDraw, FillDraw};
 use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Vec2};
@@ -30,6 +30,16 @@ fn blurred_rounded_rect_zero(ctx: &mut impl Renderer) {
 #[vello_test]
 fn blurred_rounded_rect_zero_with_radius(ctx: &mut impl Renderer) {
     rect_with(ctx, 10.0, 0.0, Affine::IDENTITY);
+}
+
+#[vello_test]
+fn blurred_rounded_rect_negative_std_dev(ctx: &mut impl Renderer) {
+    rect_with(ctx, 10.0, -5.0, Affine::IDENTITY);
+}
+
+#[vello_test]
+fn blurred_rounded_rect_nan_std_dev(ctx: &mut impl Renderer) {
+    rect_with(ctx, 10.0, f32::NAN, Affine::IDENTITY);
 }
 
 #[vello_test]
@@ -72,11 +82,20 @@ fn blurred_rounded_rect_with_transform(ctx: &mut impl Renderer) {
     );
 }
 
+#[vello_test]
+fn blurred_rounded_rect_thin(ctx: &mut impl Renderer) {
+    ctx.fill_blurred_rounded_rect(BlurredRoundedRectDraw::new(BlurredRoundedRect {
+        rect: Rect::new(20.0, 38.0, 80.0, 62.0),
+        radius: 8.0,
+        std_dev: 8.0,
+        color: REBECCA_PURPLE,
+    }));
+}
+
 fn inverse_rect_with(ctx: &mut impl Renderer, radius: f32, std_dev: f32, affine: Affine) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0);
-    // Extend the path to the blur kernel, so the fully covered area outside of `rect` is painted.
-    let kernel_size = 2.5 * f64::from(std_dev);
-    let path = rect.inflate(kernel_size, kernel_size).to_path(0.1);
+    // Extend the path to the blur's extent, so the fully covered area outside of `rect` is painted.
+    let path = painted_rect(rect, std_dev).to_path(0.1);
     ctx.fill_blurred_rounded_rect(
         BlurredRoundedRectDraw::new(BlurredRoundedRect {
             rect,

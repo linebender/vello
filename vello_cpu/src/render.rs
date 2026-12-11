@@ -19,6 +19,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
+use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
@@ -339,13 +340,7 @@ impl RenderContext {
         let path = match draw.path {
             Some(path) => path,
             None => {
-                // The impulse response of a gaussian filter is infinite. For performance reasons,
-                // we cut it off where the response is close to zero.
-                let kernel_size = 2.5 * shape.std_dev;
-                let inflated_rect = shape
-                    .rect
-                    .abs()
-                    .inflate(f64::from(kernel_size), f64::from(kernel_size));
+                let inflated_rect = painted_rect(shape.rect, shape.std_dev);
                 self.rect_to_temp_path(&inflated_rect);
                 &self.temp_path
             }

@@ -192,13 +192,13 @@ impl<'a> StrokeDraw<'a> {
 ///
 /// Without a path, the area the blur reaches is filled. With a path, the path is filled with the
 /// coverage (`alpha`) of the blurred rounded rectangle. Points which are more than approximately
-/// 2.5 times `shape.std_dev` outside of the edges of `shape.rect` will not be perceptibly painted
+/// 3 times `shape.std_dev` outside of the edges of `shape.rect` will not be perceptibly painted
 /// to, but calculations will still be performed for them. So for performance reasons, the path
 /// should not extend further than that.
 ///
 /// When inverted, the inverse (`1 - alpha`) of that coverage is applied instead. The coverage
 /// then falls off towards the inside of `shape.rect`, and is effectively full at all points of the
-/// path which are more than approximately 2.5 times `shape.std_dev` outside of the edges of
+/// path which are more than approximately 3 times `shape.std_dev` outside of the edges of
 /// `shape.rect`. This means that the extent of the painted area is determined only by the path,
 /// which can extend as far beyond `shape.rect` as is needed. This can be used to implement inset
 /// box shadows, by using the box as the path, the box shrunk by the spread of the shadow and
