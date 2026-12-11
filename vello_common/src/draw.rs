@@ -40,18 +40,26 @@ impl<'a> From<&'a BezPath> for DrawShape<'a> {
 /// A mask applied to a draw or layer.
 #[derive(Debug, Clone, Copy)]
 pub struct MaskRef<'a> {
-    mask: &'a Mask,
+    /// The mask to apply.
+    pub mask: &'a Mask,
+    /// The horizontal position of the top-left pixel of the mask.
+    pub x: i32,
+    /// The vertical position of the top-left pixel of the mask.
+    pub y: i32,
 }
 
 impl<'a> MaskRef<'a> {
     /// Apply `mask`.
     pub fn new(mask: &'a Mask) -> Self {
-        Self { mask }
+        Self { mask, x: 0, y: 0 }
     }
 
-    /// The mask to apply.
-    pub fn mask(&self) -> &'a Mask {
-        self.mask
+    /// Place the top-left pixel of the mask at `(x, y)`.
+    #[must_use]
+    pub fn with_offset(mut self, x: i32, y: i32) -> Self {
+        self.x = x;
+        self.y = y;
+        self
     }
 }
 
@@ -76,8 +84,7 @@ pub struct FillDraw<'a> {
     pub aliasing_threshold: Option<u8>,
     /// A mask applied to the draw.
     ///
-    /// The mask must have the same dimension as the render target. Vello GPU doesn't support
-    /// masks and panics if one is set.
+    /// Vello GPU doesn't support masks and panics if one is set.
     pub mask: Option<MaskRef<'a>>,
 }
 
@@ -138,8 +145,7 @@ pub struct StrokeDraw<'a> {
     pub aliasing_threshold: Option<u8>,
     /// A mask applied to the draw.
     ///
-    /// The mask must have the same dimension as the render target. Vello GPU doesn't support
-    /// masks and panics if one is set.
+    /// Vello GPU doesn't support masks and panics if one is set.
     pub mask: Option<MaskRef<'a>>,
 }
 
@@ -214,8 +220,7 @@ pub struct BlurredRoundedRectDraw<'a> {
     pub transform: Affine,
     /// A mask applied to the draw.
     ///
-    /// The mask must have the same dimension as the render target. Vello GPU doesn't support
-    /// masks and panics if one is set.
+    /// Vello GPU doesn't support masks and panics if one is set.
     pub mask: Option<MaskRef<'a>>,
 }
 
@@ -329,8 +334,7 @@ pub struct Layer<'a> {
     pub opacity: f32,
     /// A mask applied to the layer.
     ///
-    /// The mask must have the same dimension as the render target. Vello GPU doesn't support
-    /// masks and panics if one is set.
+    /// Vello GPU doesn't support masks and panics if one is set.
     // TODO: Support masks in Vello GPU.
     pub mask: Option<MaskRef<'a>>,
     /// A filter applied to the layer.

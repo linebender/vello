@@ -3,6 +3,7 @@
 
 //! Alpha and luminance masks.
 
+use crate::draw::MaskRef;
 use crate::pixmap::Pixmap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -99,6 +100,12 @@ impl Mask {
         self.0.height
     }
 
+    /// Return the `width * height` values of the mask in row-major order.
+    #[inline(always)]
+    pub fn data(&self) -> &[u8] {
+        &self.0.data
+    }
+
     /// Sample the value at a specific location.
     ///
     /// This function might panic or yield a wrong result if the location
@@ -112,5 +119,38 @@ impl Mask {
         );
 
         repr.data[y as usize * repr.width as usize + x as usize]
+    }
+}
+
+/// A mask placed at an offset, the owned counterpart of [`MaskRef`].
+///
+/// Outside of the pixels the mask covers, its value is 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedMask {
+    /// The mask.
+    pub mask: Mask,
+    /// The horizontal position of the top-left pixel of the mask.
+    pub x: i32,
+    /// The vertical position of the top-left pixel of the mask.
+    pub y: i32,
+}
+
+impl From<MaskRef<'_>> for OwnedMask {
+    fn from(mask: MaskRef<'_>) -> Self {
+        Self {
+            mask: mask.mask.clone(),
+            x: mask.x,
+            y: mask.y,
+        }
+    }
+}
+
+impl<'a> From<&'a OwnedMask> for MaskRef<'a> {
+    fn from(mask: &'a OwnedMask) -> Self {
+        Self {
+            mask: &mask.mask,
+            x: mask.x,
+            y: mask.y,
+        }
     }
 }

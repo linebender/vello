@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use glifo::GlyphRunBackend;
 use vello_common::color::{AlphaColor, Srgb};
-use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, StrokeDraw};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, MaskRef, StrokeDraw};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
 use vello_common::mask::Mask;
@@ -58,6 +58,15 @@ pub trait Renderer: Sized {
         paint: impl Into<PaintRef<'a>>,
         transform: Affine,
     ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>>;
+    fn glyph_run_with_mask<'a>(
+        &'a mut self,
+        _font: &FontData,
+        _paint: impl Into<PaintRef<'a>>,
+        _transform: Affine,
+        _mask: MaskRef<'_>,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
+        unimplemented!("Vello GPU doesn't support masks")
+    }
     fn push_layer(&mut self, layer: Layer<'_>, transform: Affine);
     fn push_clip_layer<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
         self.push_layer(Layer::default().with_clip(clip), transform);
@@ -213,6 +222,20 @@ impl Renderer for CpuRenderer {
         let paint = with_resolved_image(paint, &self.glyph_run_image);
         self.ctx
             .glyph_run(&mut self.resources, font, paint, transform, None)
+    }
+
+    fn glyph_run_with_mask<'a>(
+        &'a mut self,
+        font: &FontData,
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
+        mask: MaskRef<'_>,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
+        let paint = paint.into();
+        self.glyph_run_image = self.resolve_external_texture(paint);
+        let paint = with_resolved_image(paint, &self.glyph_run_image);
+        self.ctx
+            .glyph_run(&mut self.resources, font, paint, transform, Some(mask))
     }
 
     fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {

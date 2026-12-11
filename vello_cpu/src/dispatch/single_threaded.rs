@@ -18,7 +18,7 @@ use vello_common::encode::EncodedPaint;
 use vello_common::fearless_simd::{Level, Simd};
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
-use vello_common::mask::Mask;
+use vello_common::mask::OwnedMask;
 use vello_common::paint::{ImageResolver, PaintHandle, PremulColor};
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::record::{CommandRecorder, LayerProps, Node, RecordedLayerKind};
@@ -204,7 +204,7 @@ impl SingleThreadedDispatcher {
         strip_start: usize,
         paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let strip_end = self.strip_storage.strips.len();
         let strip_range = strip_start..strip_end;
@@ -293,7 +293,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
         let strip_storage = &mut self.strip_storage;
@@ -319,7 +319,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
         let strip_storage = &mut self.strip_storage;
@@ -342,7 +342,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         rect: &Rect,
         paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
         let strip_storage = &mut self.strip_storage;
@@ -361,7 +361,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         blend_mode: BlendMode,
         opacity: f32,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         filter_data: Option<FilterData>,
     ) {
         let clip_path = self.viewport.push_layer(

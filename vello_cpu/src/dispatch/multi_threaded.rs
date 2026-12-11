@@ -29,7 +29,7 @@ use vello_common::encode::EncodedPaint;
 use vello_common::fearless_simd::{Level, Simd, dispatch};
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
-use vello_common::mask::Mask;
+use vello_common::mask::OwnedMask;
 use vello_common::paint::{ImageResolver, PaintHandle, PremulColor};
 use vello_common::pixmap::PixmapMut;
 use vello_common::record::{CommandRecorder, LayerClip, LayerProps, PoppedLayer};
@@ -471,7 +471,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let start = self.allocation_group.path.len() as u32;
         self.allocation_group.path.extend(path);
@@ -495,7 +495,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let start = self.allocation_group.path.len() as u32;
         self.allocation_group.path.extend(path);
@@ -516,7 +516,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         rect: &Rect,
         paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         self.register_task(RenderTaskType::FillRect {
             rect: *rect,
@@ -534,7 +534,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         blend_mode: BlendMode,
         opacity: f32,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         filter_data: Option<FilterData>,
     ) {
         // TODO: Implement filter support in multi-threaded dispatcher.
@@ -843,7 +843,7 @@ pub(crate) enum RenderTaskType {
         rect: Rect,
         paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     },
     FillPath {
         path_range: Range<u32>,
@@ -852,7 +852,7 @@ pub(crate) enum RenderTaskType {
         fill_rule: Fill,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     },
     StrokePath {
         path_range: Range<u32>,
@@ -861,13 +861,13 @@ pub(crate) enum RenderTaskType {
         stroke: Stroke,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     },
     PushLayer {
         clip_path: Option<(Range<u32>, Affine)>,
         blend_mode: BlendMode,
         opacity: f32,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         fill_rule: Fill,
         aliasing_threshold: Option<u8>,
     },
@@ -885,14 +885,14 @@ pub(crate) enum RecordedCommand {
         strips: Range<u32>,
         blend_mode: BlendMode,
         paint: PaintHandle,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     },
     PushLayer {
         thread_id: u8,
         clip_path: Option<Range<u32>>,
         clip_bbox: Option<RectU16>,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         opacity: f32,
     },
     PopLayer,

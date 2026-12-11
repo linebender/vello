@@ -15,6 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `BlurredRoundedRectDraw`, `Clip`, `Layer`, `DrawShape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
+- `MaskRef::with_offset`, which places a mask at an offset, so that it can cover only part of the target, and `OwnedMask`, the owned counterpart of `MaskRef`. `Mask::data` returns the values of a mask. ([#2068][] by [@yhay81][])
 
 ### Changed
 
@@ -26,6 +27,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `BlurredRoundedRectangle` has been replaced by `BlurredRoundedRect`, whose `encode_into` takes whether to invert the coverage. ([#2121][] by [@LaurenzV][])
 - Breaking change: The `transforms` and `render_state` modules have been removed. `ViewportState::root_transform` returns the shift that filter layers apply to their contents. ([#2121][] by [@LaurenzV][])
 - Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, `fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, `push_layer` takes a `Layer` and replaces `push_filter_layer`, and the state setters have been removed. ([#2121][] by [@LaurenzV][])
+- Breaking change: `record::LayerProps::mask` is an `OwnedMask` instead of a `Mask`. ([#2068][] by [@yhay81][])
 
 ### Fixed
 
@@ -347,6 +349,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [@upsuper]: https://github.com/upsuper
 [@valadaptive]: https://github.com/valadaptive
 [@waywardmonkeys]: https://github.com/waywardmonkeys
+[@yhay81]: https://github.com/yhay81
 
 [#1159]: https://github.com/linebender/vello/pull/1159
 [#1203]: https://github.com/linebender/vello/pull/1203
@@ -446,6 +449,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2028]: https://github.com/linebender/vello/pull/2028
 [#2039]: https://github.com/linebender/vello/pull/2039
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2068]: https://github.com/linebender/vello/pull/2068
 [#2083]: https://github.com/linebender/vello/pull/2083
 [#2087]: https://github.com/linebender/vello/pull/2087
 [#2091]: https://github.com/linebender/vello/pull/2091
