@@ -504,6 +504,7 @@ pub(crate) fn rasterize_region<S: Simd, T: FineKernel<S>>(
     let span = region.span().tile_aligned();
 
     fine.set_row_y(scene_y);
+    fine.set_origin(bucketer.viewport_origin());
     fine.buffer_span = span;
     depth.clear();
 
@@ -602,8 +603,8 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         self.row_y = row_y;
     }
 
-    fn set_paint_offset(&mut self, paint_offset: (u16, u16)) {
-        self.origin = paint_offset;
+    fn set_origin(&mut self, origin: (u16, u16)) {
+        self.origin = origin;
     }
 
     fn scratch_range(span: TileAlignedSpan) -> core::ops::Range<usize> {
@@ -836,9 +837,9 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         let width = span.pixel_width();
         let target = self.blend_buffers.last_mut().unwrap();
         let target = &mut target[Self::scratch_range(span)];
-        let mask = StripMask::new(mask, row_y);
+        let mask = StripMask::new(mask, row_y.saturating_add(self.origin.1));
         let iter = (x..x.saturating_add(width)).map(|x| {
-            let [s1, s2, s3, s4] = mask.column(x);
+            let [s1, s2, s3, s4] = mask.column(x.saturating_add(self.origin.0));
 
             let samples = u8x16::from_slice(
                 self.simd,
@@ -901,7 +902,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         resources: FineResources<'_>,
         alphas: Option<&[u8]>,
     ) {
-        self.set_paint_offset(attrs.origin);
+        self.set_origin(attrs.origin);
         match &attrs.paint {
             PaintHandle::Solid(color) => {
                 self.solid_fill(span, *color, attrs, alphas);
@@ -943,8 +944,8 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         T::blend(
             simd,
             &mut scratch[Self::scratch_range(span)],
-            x,
-            self.row_y,
+            x.saturating_add(self.origin.0),
+            self.row_y.saturating_add(self.origin.1),
             iter::repeat(color),
             attrs.blend_mode,
             alphas,
@@ -1015,8 +1016,8 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
                         T::blend(
                             simd,
                             dest,
-                            x,
-                            y,
+                            sample_x,
+                            sample_y,
                             color_buf
                                 .chunks_exact(T::Composite::LENGTH)
                                 .map(|s| T::Composite::from_slice(simd, s)),

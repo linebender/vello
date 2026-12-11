@@ -2475,3 +2475,79 @@ fn filter_transformed_in_clip_path(ctx: &mut impl Renderer) {
     ctx.pop_layer();
     ctx.pop_clip();
 }
+
+fn disc_mask(x: f64, y: f64) -> vello_common::mask::Mask {
+    let settings = vello_cpu::RenderSettings {
+        level: vello_cpu::Level::baseline(),
+        num_threads: 0,
+    };
+    let mut mask_ctx = vello_cpu::RenderContext::new_with(100, 100, settings);
+    let mut mask_pix = vello_cpu::Pixmap::new(100, 100);
+    mask_ctx.fill(FillDraw::new(
+        &Circle::new((x, y), 20.0).to_path(0.1),
+        BLACK,
+    ));
+    mask_ctx.render(&mut mask_pix, &mut vello_cpu::Resources::new());
+    vello_common::mask::Mask::new_alpha(&mask_pix)
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_nested_mask_layer(ctx: &mut impl Renderer) {
+    let blur = Filter::from_primitive(FilterPrimitive::GaussianBlur {
+        std_deviation_x: 1.0,
+        std_deviation_y: 1.0,
+        edge_mode: EdgeMode::None,
+    });
+    let offset = Filter::from_primitive(FilterPrimitive::Offset { dx: 10.0, dy: 5.0 });
+    ctx.push_filter_layer(blur, Affine::IDENTITY);
+    ctx.push_filter_layer(offset, Affine::IDENTITY);
+    ctx.push_mask_layer(&disc_mask(40.0, 45.0));
+    ctx.fill(FillDraw::new(
+        Rect::from_center_size((40.0, 45.0), (50.0, 50.0)),
+        RED,
+    ));
+    ctx.pop_layer();
+    ctx.pop_layer();
+    ctx.pop_layer();
+}
+
+#[vello_test(skip_multithreaded)]
+fn filter_masked_filter_layer_nested(ctx: &mut impl Renderer) {
+    let blur = Filter::from_primitive(FilterPrimitive::GaussianBlur {
+        std_deviation_x: 1.0,
+        std_deviation_y: 1.0,
+        edge_mode: EdgeMode::None,
+    });
+    let offset = Filter::from_primitive(FilterPrimitive::Offset { dx: 10.0, dy: 5.0 });
+    let mask = disc_mask(50.0, 50.0);
+    ctx.push_filter_layer(blur, Affine::IDENTITY);
+    ctx.push_layer(
+        Layer::default().with_filter(offset).with_mask(&mask),
+        Affine::IDENTITY,
+    );
+    ctx.fill(FillDraw::new(
+        Rect::from_center_size((40.0, 45.0), (50.0, 50.0)),
+        RED,
+    ));
+    ctx.pop_layer();
+    ctx.pop_layer();
+}
+
+#[vello_test(skip_multithreaded, skip_gpu)]
+fn filter_offset_mask_non_isolated(ctx: &mut impl Renderer) {
+    let filter = Filter::from_primitive(FilterPrimitive::Offset { dx: 10.0, dy: 5.0 });
+    let mask = disc_mask(40.0, 45.0);
+    let gradient = Gradient {
+        kind: LinearGradientPosition {
+            start: Point::new(40.0, 20.0),
+            end: Point::new(65.0, 20.0),
+        }
+        .into(),
+        stops: stops_blue_green_red_yellow(),
+        ..Default::default()
+    };
+    ctx.push_filter_layer(filter, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(15.0, 20.0, 40.0, 70.0), RED).with_mask(&mask));
+    ctx.fill(FillDraw::new(Rect::new(40.0, 20.0, 65.0, 70.0), &gradient).with_mask(&mask));
+    ctx.pop_layer();
+}

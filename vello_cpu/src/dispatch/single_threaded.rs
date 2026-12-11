@@ -206,12 +206,23 @@ impl SingleThreadedDispatcher {
         blend_mode: BlendMode,
         mask: Option<OwnedMask>,
     ) {
+        let mask = self.shift_mask(mask);
         let strip_end = self.strip_storage.strips.len();
         let strip_range = strip_start..strip_end;
         let strips = &self.strip_storage.strips[strip_range.start..strip_range.end];
         let draw = RecordedFill::new(0, strip_range, paint, blend_mode, mask);
 
         self.recorder.push_draw(draw, strips);
+    }
+
+    /// Shift `mask` by the root transform, like the geometry drawn inside filter layers.
+    fn shift_mask(&self, mask: Option<OwnedMask>) -> Option<OwnedMask> {
+        let shift = self.viewport.root_transform().translation();
+        mask.map(|mask| OwnedMask {
+            x: mask.x.saturating_add(shift.x as i32),
+            y: mask.y.saturating_add(shift.y as i32),
+            ..mask
+        })
     }
 
     fn rasterize_filter_layers<S: Simd, F: FineKernel<S>>(
@@ -364,6 +375,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         mask: Option<OwnedMask>,
         filter_data: Option<FilterData>,
     ) {
+        let mask = self.shift_mask(mask);
         let clip_path = self.viewport.push_layer(
             clip_path.map(|path| (path, fill_rule, clip_transform, aliasing_threshold)),
             blend_mode,
