@@ -9,12 +9,11 @@ use std::{path::PathBuf, sync::Arc};
 use oxipng::Options;
 use vello_common::{
     TargetInit,
-    blurred_rounded_rect::BlurredRoundedRect,
     color::palette::css,
-    draw::FillDraw,
+    draw::{BlurredRoundedRectDraw, FillDraw},
     kurbo::Affine,
     paint::ImageSource,
-    peniko::{BlendMode, ImageAlphaType},
+    peniko::ImageAlphaType,
     pixmap::Pixmap,
     probe::{self, ProbeRenderer},
 };
@@ -52,9 +51,8 @@ impl ProbeRenderer for CpuProbeContext<'_> {
         self.0.fill(draw);
     }
 
-    fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect) {
-        self.0
-            .fill_blurred_rounded_rect(shape, BlendMode::default(), Affine::IDENTITY, None);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.0.fill_blurred_rounded_rect(draw);
     }
 
     fn push_layer(&mut self, layer: Layer<'_>) {

@@ -13,9 +13,8 @@ use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::palette::css::{
     BEIGE, BLUE, DARK_BLUE, GREEN, LIME, MAROON, REBECCA_PURPLE, RED, TRANSPARENT,
 };
-use vello_common::draw::{Clip, FillDraw, StrokeDraw};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, StrokeDraw};
 use vello_common::kurbo::{Affine, BezPath, Circle, Join, Point, Rect, Shape, Stroke};
-use vello_common::peniko::BlendMode;
 use vello_common::peniko::{Fill, Gradient};
 use vello_cpu::color::palette::css::BLACK;
 use vello_cpu::peniko::LinearGradientPosition;
@@ -354,16 +353,12 @@ fn filled_transformed_rect_4(ctx: &mut impl Renderer) {
 fn blurred_rounded_rect_inverted(ctx: &mut impl Renderer) {
     let rect = Rect::new(80.0, 80.0, 20.0, 20.0);
 
-    ctx.fill_blurred_rounded_rect(
-        &BlurredRoundedRect {
-            rect,
-            radius: 10.0,
-            std_dev: 2.0,
-            color: REBECCA_PURPLE,
-        },
-        BlendMode::default(),
-        Affine::IDENTITY,
-    );
+    ctx.fill_blurred_rounded_rect(BlurredRoundedRectDraw::new(BlurredRoundedRect {
+        rect,
+        radius: 10.0,
+        std_dev: 2.0,
+        color: REBECCA_PURPLE,
+    }));
 }
 
 #[vello_test(width = 30, height = 30)]

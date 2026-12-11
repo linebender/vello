@@ -104,7 +104,9 @@ pub use target::TargetInit;
 pub mod reexports {
     mod shared {
         pub use crate::blurred_rounded_rect::BlurredRoundedRect;
-        pub use crate::draw::{Clip, DrawShape, FillDraw, Layer, MaskRef, StrokeDraw};
+        pub use crate::draw::{
+            BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, MaskRef, StrokeDraw,
+        };
         pub use crate::filter_effects;
         pub use crate::geometry;
         pub use crate::mask::Mask;

@@ -6,7 +6,7 @@
 
 use crate::blurred_rounded_rect::BlurredRoundedRect;
 use crate::color::palette::css;
-use crate::draw::{FillDraw, Layer};
+use crate::draw::{BlurredRoundedRectDraw, FillDraw, Layer};
 use crate::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 #[cfg(not(feature = "std"))]
 use crate::kurbo::common::FloatFuncs as _;
@@ -194,7 +194,7 @@ impl ProbeImage {
 /// API necessary to draw the probe scene.
 pub trait ProbeRenderer {
     fn fill(&mut self, draw: FillDraw<'_>);
-    fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>);
     fn push_layer(&mut self, layer: Layer<'_>);
     fn pop_layer(&mut self);
 }
@@ -415,12 +415,12 @@ fn draw_probe_element(
         ProbeFeature::DepthBuffer => draw_depth_buffer_rects(ctx, cell),
         ProbeFeature::DropShadow => draw_drop_shadow_rect(ctx, cell),
         ProbeFeature::BlurredRoundedRect => {
-            ctx.fill_blurred_rounded_rect(&BlurredRoundedRect {
+            ctx.fill_blurred_rounded_rect(BlurredRoundedRectDraw::new(BlurredRoundedRect {
                 rect: centered_rect(cell, 8.0, 8.0),
                 radius: 2.0,
                 std_dev: 0.75,
                 color: css::REBECCA_PURPLE,
-            });
+            }));
         }
         ProbeFeature::RadialGradient => {
             let rect = centered_rect(cell, RECT_SIZE, RECT_SIZE);

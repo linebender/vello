@@ -5,14 +5,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glifo::GlyphRunBackend;
-use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::{AlphaColor, Srgb};
-use vello_common::draw::{Clip, FillDraw, StrokeDraw};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, StrokeDraw};
 use vello_common::filter_effects::Filter;
-use vello_common::kurbo::{Affine, BezPath};
+use vello_common::kurbo::Affine;
 use vello_common::mask::Mask;
 use vello_common::paint::{BrushRef, Image, ImageSource, PaintRef, TextureRegion};
-use vello_common::peniko::{BlendMode, Fill, FontData};
+use vello_common::peniko::{BlendMode, FontData};
 use vello_common::pixmap::Pixmap;
 use vello_common::reset::ResetOptions;
 use vello_cpu::{
@@ -52,21 +51,7 @@ pub trait Renderer: Sized {
     ) -> Self;
     fn fill(&mut self, draw: FillDraw<'_>);
     fn stroke(&mut self, draw: StrokeDraw<'_>);
-    fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    );
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        shape: &BlurredRoundedRect,
-        invert: bool,
-        blend_mode: BlendMode,
-        transform: Affine,
-    );
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>);
     fn glyph_run<'a>(
         &'a mut self,
         font: &FontData,
@@ -213,27 +198,8 @@ impl Renderer for CpuRenderer {
         });
     }
 
-    fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.ctx
-            .fill_blurred_rounded_rect(shape, blend_mode, transform, None);
-    }
-
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        shape: &BlurredRoundedRect,
-        invert: bool,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.ctx
-            .fill_blurred_rounded_rect_in(path, fill, shape, invert, blend_mode, transform, None);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.ctx.fill_blurred_rounded_rect(draw);
     }
 
     fn glyph_run<'a>(
@@ -529,27 +495,8 @@ impl Renderer for GpuRenderer {
         self.scene.stroke(draw);
     }
 
-    fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.scene
-            .fill_blurred_rounded_rect(shape, blend_mode, transform);
-    }
-
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        shape: &BlurredRoundedRect,
-        invert: bool,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.scene
-            .fill_blurred_rounded_rect_in(path, fill, shape, invert, blend_mode, transform);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.scene.fill_blurred_rounded_rect(draw);
     }
 
     fn glyph_run<'a>(
@@ -984,27 +931,8 @@ impl Renderer for GpuRenderer {
         self.scene.stroke(draw);
     }
 
-    fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.scene
-            .fill_blurred_rounded_rect(shape, blend_mode, transform);
-    }
-
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        shape: &BlurredRoundedRect,
-        invert: bool,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.scene
-            .fill_blurred_rounded_rect_in(path, fill, shape, invert, blend_mode, transform);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.scene.fill_blurred_rounded_rect(draw);
     }
 
     fn glyph_run<'a>(

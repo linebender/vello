@@ -3,6 +3,7 @@
 
 //! Descriptions of draw operations, layers and clips.
 
+use crate::blurred_rounded_rect::BlurredRoundedRect;
 use crate::filter_effects::Filter;
 use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::mask::Mask;
@@ -170,6 +171,100 @@ impl<'a> StrokeDraw<'a> {
     #[must_use]
     pub fn with_aliasing_threshold(mut self, threshold: u8) -> Self {
         self.aliasing_threshold = Some(threshold);
+        self
+    }
+
+    /// Set the mask.
+    #[must_use]
+    pub fn with_mask(mut self, mask: impl Into<MaskRef<'a>>) -> Self {
+        self.mask = Some(mask.into());
+        self
+    }
+}
+
+/// Fill a blurred rounded rectangle.
+///
+/// Without a path, the area the blur reaches is filled. With a path, the path is filled with the
+/// coverage (`alpha`) of the blurred rounded rectangle. Points which are more than approximately
+/// 2.5 times `shape.std_dev` outside of the edges of `shape.rect` will not be perceptibly painted
+/// to, but calculations will still be performed for them. So for performance reasons, the path
+/// should not extend further than that.
+///
+/// When inverted, the inverse (`1 - alpha`) of that coverage is applied instead. The coverage
+/// then falls off towards the inside of `shape.rect`, and is effectively full at all points of the
+/// path which are more than approximately 2.5 times `shape.std_dev` outside of the edges of
+/// `shape.rect`. This means that the extent of the painted area is determined only by the path,
+/// which can extend as far beyond `shape.rect` as is needed. This can be used to implement inset
+/// box shadows, by using the box as the path, the box shrunk by the spread of the shadow and
+/// translated by its offset as `shape.rect`, and the corner radius of the box reduced by the
+/// spread as `shape.radius`.
+#[derive(Debug, Clone, Copy)]
+pub struct BlurredRoundedRectDraw<'a> {
+    /// The blurred rounded rectangle.
+    pub shape: BlurredRoundedRect,
+    /// The path to fill, or `None` to fill the area the blur reaches.
+    pub path: Option<&'a BezPath>,
+    /// The fill rule of the path.
+    pub fill_rule: Fill,
+    /// Whether to apply the inverse of the coverage of the blurred rounded rectangle.
+    pub inverted: bool,
+    /// The blend mode used to composite the draw.
+    pub blend_mode: BlendMode,
+    /// The transform of the blurred rounded rectangle and the path.
+    pub transform: Affine,
+    /// A mask applied to the draw.
+    ///
+    /// The mask must have the same dimension as the render target. Vello GPU doesn't support
+    /// masks and panics if one is set.
+    pub mask: Option<MaskRef<'a>>,
+}
+
+impl<'a> BlurredRoundedRectDraw<'a> {
+    /// Fill the area `shape` reaches, using the identity transform and the default blend mode.
+    pub fn new(shape: BlurredRoundedRect) -> Self {
+        Self {
+            shape,
+            path: None,
+            fill_rule: Fill::NonZero,
+            inverted: false,
+            blend_mode: BlendMode::default(),
+            transform: Affine::IDENTITY,
+            mask: None,
+        }
+    }
+
+    /// Fill `path` instead of the area the blur reaches.
+    #[must_use]
+    pub fn with_path(mut self, path: &'a BezPath) -> Self {
+        self.path = Some(path);
+        self
+    }
+
+    /// Set the fill rule of the path.
+    #[must_use]
+    pub fn with_fill_rule(mut self, fill_rule: Fill) -> Self {
+        self.fill_rule = fill_rule;
+        self
+    }
+
+    /// Apply the inverse of the coverage of the blurred rounded rectangle.
+    #[must_use]
+    pub fn inverted(mut self) -> Self {
+        self.inverted = true;
+        self
+    }
+
+    /// Set the blend mode.
+    #[must_use]
+    pub fn with_blend_mode(mut self, blend_mode: BlendMode) -> Self {
+        self.blend_mode = blend_mode;
+        self
+    }
+
+    /// Set the transform.
+    #[must_use]
+    pub fn with_transform(mut self, transform: Affine) -> Self {
+        self.transform = transform;
         self
     }
 

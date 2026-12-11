@@ -14,7 +14,7 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `Clip`, `Layer`, `DrawShape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
+- `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `BlurredRoundedRectDraw`, `Clip`, `Layer`, `DrawShape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
 
 ### Changed
 
@@ -25,7 +25,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `Brush::Image` holds an `ImageBrush`, which carries the tint of the image. ([#2121][] by [@LaurenzV][])
 - Breaking change: `BlurredRoundedRectangle` has been replaced by `BlurredRoundedRect`, whose `encode_into` takes whether to invert the coverage. ([#2121][] by [@LaurenzV][])
 - Breaking change: The `transforms` and `render_state` modules have been removed. `ViewportState::root_transform` returns the shift that filter layers apply to their contents. ([#2121][] by [@LaurenzV][])
-- Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, `fill_blurred_rounded_rect` takes a `BlurredRoundedRect`, `push_layer` takes a `Layer` and replaces `push_filter_layer`, and the state setters have been removed. ([#2121][] by [@LaurenzV][])
+- Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, `fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, `push_layer` takes a `Layer` and replaces `push_filter_layer`, and the state setters have been removed. ([#2121][] by [@LaurenzV][])
 
 ## [0.5.0][] - 2026-12-07
 

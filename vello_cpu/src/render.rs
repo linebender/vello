@@ -19,16 +19,16 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
-use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::{AlphaColor, Srgb};
-use vello_common::draw::{Clip, DrawShape, FillDraw, Layer, StrokeDraw};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::kurbo::{Affine, BezPath, Rect};
+#[cfg(feature = "text")]
 use vello_common::mask::Mask;
 use vello_common::paint::{BrushRef, ImageId, ImageResolver, PaintHandle, PaintRef};
-use vello_common::peniko::{BlendMode, Fill};
+use vello_common::peniko::Fill;
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::reset::ResetOptions;
 use vello_common::util::into_fast_path_rect;
@@ -329,81 +329,36 @@ impl RenderContext {
     }
 
     /// Fill a blurred rounded rectangle.
-    pub fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-        mask: Option<&Mask>,
-    ) {
-        let rect = shape.rect.abs();
-        let transform = self.path_transform(transform);
-        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, false) else {
+    pub fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        let shape = &draw.shape;
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, draw.inverted)
+        else {
             return;
         };
 
-        // The actual rectangle we paint needs to be larger so that the blurring effect
-        // is not cut off.
-        // The impulse response of a gaussian filter is infinite.
-        // For performance reason we cut off the filter at some extent where the response is close to zero.
-        let kernel_size = 2.5 * shape.std_dev;
-        let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
-        self.rect_to_temp_path(&inflated_rect);
-
-        self.dispatcher.fill_path(
-            &self.temp_path,
-            Fill::NonZero,
-            transform,
-            encoded,
-            blend_mode,
-            None,
-            mask.cloned(),
-        );
-    }
-
-    /// Fill `path` with a blurred rounded rectangle.
-    ///
-    /// This effectively draws the blurred rounded rectangle clipped to `path`. If just the blurred
-    /// rounded rectangle is desired without clipping, use the simpler
-    /// [`Self::fill_blurred_rounded_rect`], which will be easier to use for many users.
-    ///
-    /// When `invert` is `false`, the color is applied with the coverage (`alpha`) of the blurred
-    /// rounded rectangle. Points which are more than approximately 2.5 times `shape.std_dev`
-    /// outside of the edges of `shape.rect` will not be perceptibly painted to, but calculations
-    /// will still be performed for them. So for performance reasons, `path` should not extend
-    /// further than that.
-    ///
-    /// When `invert` is `true`, the inverse (`1 - alpha`) of that coverage is applied instead. The
-    /// coverage then falls off towards the inside of `shape.rect`, and is effectively full at all
-    /// points of `path` which are more than approximately 2.5 times `shape.std_dev` outside of the
-    /// edges of `shape.rect`. This means that the extent of the painted area is determined only by
-    /// `path`, which can extend as far beyond `shape.rect` as is needed. This can be used to
-    /// implement inset box shadows, by using the box as `path`, the box shrunk by the spread of the
-    /// shadow and translated by its offset as `shape.rect`, and the corner radius of the box
-    /// reduced by the spread as `shape.radius`.
-    pub fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        shape: &BlurredRoundedRect,
-        invert: bool,
-        blend_mode: BlendMode,
-        transform: Affine,
-        mask: Option<&Mask>,
-    ) {
-        let transform = self.path_transform(transform);
-        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, invert) else {
-            return;
+        let path = match draw.path {
+            Some(path) => path,
+            None => {
+                // The impulse response of a gaussian filter is infinite. For performance reasons,
+                // we cut it off where the response is close to zero.
+                let kernel_size = 2.5 * shape.std_dev;
+                let inflated_rect = shape
+                    .rect
+                    .abs()
+                    .inflate(f64::from(kernel_size), f64::from(kernel_size));
+                self.rect_to_temp_path(&inflated_rect);
+                &self.temp_path
+            }
         };
-
         self.dispatcher.fill_path(
             path,
-            fill,
+            draw.fill_rule,
             transform,
             encoded,
-            blend_mode,
+            draw.blend_mode,
             None,
-            mask.cloned(),
+            draw.mask.map(|mask| mask.mask().clone()),
         );
     }
 

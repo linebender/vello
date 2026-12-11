@@ -13,9 +13,8 @@ use core::cell::RefCell;
 use core::ops::Range;
 #[cfg(feature = "text")]
 use glifo::HintCacheConfig;
-use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::clip::{ClipRef, ClipShape};
-use vello_common::draw::{Clip, DrawShape, FillDraw, Layer, StrokeDraw};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
@@ -599,24 +598,28 @@ impl Scene {
     ///
     /// # Panics
     ///
-    /// Panics if the `blurred_rounded_rect` feature is disabled or `blend_mode` is destructive.
+    /// Panics if the `blurred_rounded_rect` feature is disabled, the blend mode is destructive or
+    /// a mask is set.
     #[track_caller]
-    pub fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
+    pub fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
         if !cfg!(feature = "blurred_rounded_rect") {
             panic!("blurred rounded rectangles require the `blurred_rounded_rect` feature");
         }
+        assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
 
-        let transform = self.path_transform(transform);
-        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, false) else {
+        let shape = &draw.shape;
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, draw.inverted)
+        else {
             return;
         };
 
-        self.with_optional_blend_layer(blend_mode, |ctx| {
+        self.with_optional_blend_layer(draw.blend_mode, |ctx| {
+            if let Some(path) = draw.path {
+                ctx.fill_path_with(path, transform, draw.fill_rule, encoded, None);
+                return;
+            }
+
             let rect = shape.rect.abs();
             let kernel_size = 2.5 * shape.std_dev;
             let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
@@ -644,54 +647,6 @@ impl Scene {
                     None,
                 );
             }
-        });
-    }
-
-    /// Fill `path` with a blurred rounded rectangle.
-    ///
-    /// This effectively draws the blurred rounded rectangle clipped to `path`. If just the blurred
-    /// rounded rectangle is desired without clipping, use the simpler
-    /// [`Self::fill_blurred_rounded_rect`], which will be easier to use for many users.
-    ///
-    /// When `invert` is `false`, the color is applied with the coverage (`alpha`) of the blurred
-    /// rounded rectangle. Points which are more than approximately 2.5 times `shape.std_dev`
-    /// outside of the edges of `shape.rect` will not be perceptibly painted to, but calculations
-    /// will still be performed for them. So for performance reasons, `path` should not extend
-    /// further than that.
-    ///
-    /// When `invert` is `true`, the inverse (`1 - alpha`) of that coverage is applied instead. The
-    /// coverage then falls off towards the inside of `shape.rect`, and is effectively full at all
-    /// points of `path` which are more than approximately 2.5 times `shape.std_dev` outside of the
-    /// edges of `shape.rect`. This means that the extent of the painted area is determined only by
-    /// `path`, which can extend as far beyond `shape.rect` as is needed. This can be used to
-    /// implement inset box shadows, by using the box as `path`, the box shrunk by the spread of the
-    /// shadow and translated by its offset as `shape.rect`, and the corner radius of the box
-    /// reduced by the spread as `shape.radius`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the `blurred_rounded_rect` feature is disabled or `blend_mode` is destructive.
-    #[track_caller]
-    pub fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        fill: Fill,
-        shape: &BlurredRoundedRect,
-        invert: bool,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        if !cfg!(feature = "blurred_rounded_rect") {
-            panic!("blurred rounded rectangles require the `blurred_rounded_rect` feature");
-        }
-
-        let transform = self.path_transform(transform);
-        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, invert) else {
-            return;
-        };
-
-        self.with_optional_blend_layer(blend_mode, |ctx| {
-            ctx.fill_path_with(path, transform, fill, encoded, None);
         });
     }
 
@@ -842,8 +797,8 @@ impl vello_common::probe::ProbeRenderer for Scene {
         Self::fill(self, draw);
     }
 
-    fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect) {
-        Self::fill_blurred_rounded_rect(self, shape, BlendMode::default(), Affine::IDENTITY);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        Self::fill_blurred_rounded_rect(self, draw);
     }
 
     fn push_layer(&mut self, layer: Layer<'_>) {

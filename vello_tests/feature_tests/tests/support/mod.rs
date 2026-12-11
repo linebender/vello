@@ -3,14 +3,14 @@
 
 use glifo::{Glyph, GlyphRunBackend, GlyphRunBuilder};
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use vello_common::draw::BlurredRoundedRectDraw;
 use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::paint::{Image, ImageSource, Paint};
 use vello_common::peniko::{Blob, Extend, FontData, ImageQuality, ImageSampler};
 use vello_common::pixmap::Pixmap;
 use vello_common::probe::{self, ProbeFeature, ProbeRenderer};
-#[cfg(not(target_arch = "wasm32"))]
-use vello_common::{blurred_rounded_rect::BlurredRoundedRect, peniko::BlendMode};
 #[cfg(not(target_arch = "wasm32"))]
 use vello_cpu::Layer;
 
@@ -165,9 +165,8 @@ impl ProbeRenderer for CpuProbeContext<'_> {
         self.0.fill(draw);
     }
 
-    fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect) {
-        self.0
-            .fill_blurred_rounded_rect(shape, BlendMode::default(), Affine::IDENTITY, None);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.0.fill_blurred_rounded_rect(draw);
     }
 
     fn push_layer(&mut self, layer: Layer<'_>) {

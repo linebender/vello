@@ -5,11 +5,10 @@
 
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::kurbo::{Affine, Rect};
-use vello_common::peniko::BlendMode;
 use vello_common::peniko::color::palette;
 use vello_common::peniko::color::{AlphaColor, Srgb};
 
-use crate::{ExampleScene, FillDraw, RenderingContext};
+use crate::{BlurredRoundedRectDraw, ExampleScene, FillDraw, RenderingContext};
 
 /// Scene state for blurred rounded rectangle examples.
 #[derive(Debug)]
@@ -105,13 +104,12 @@ fn draw_blurred_rect(
     std_dev: f32,
 ) {
     ctx.fill_blurred_rounded_rect(
-        &BlurredRoundedRect {
+        BlurredRoundedRectDraw::new(BlurredRoundedRect {
             rect,
             radius,
             std_dev,
             color,
-        },
-        BlendMode::default(),
-        transform,
+        })
+        .with_transform(transform),
     );
 }

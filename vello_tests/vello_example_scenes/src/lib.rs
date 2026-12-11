@@ -25,8 +25,7 @@ pub mod svg;
 pub mod text;
 
 use glifo::GlyphRunBackend;
-use vello_common::blurred_rounded_rect::BlurredRoundedRect;
-pub use vello_common::draw::{Clip, FillDraw, Layer, StrokeDraw};
+pub use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, Layer, StrokeDraw};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
 pub use vello_common::kurbo::{BezPath, Rect, Shape, Stroke};
@@ -66,12 +65,7 @@ pub trait RenderingContext: Sized {
     /// Stroke a shape.
     fn stroke(&mut self, draw: StrokeDraw<'_>);
     /// Fill a blurred rounded rectangle.
-    fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    );
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>);
     /// Create a glyph run builder for text rendering.
     fn glyph_run<'a>(
         &'a mut self,
@@ -119,13 +113,8 @@ impl RenderingContext for RenderContext {
         Self::stroke(self, draw);
     }
 
-    fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.fill_blurred_rounded_rect(shape, blend_mode, transform, None);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        Self::fill_blurred_rounded_rect(self, draw);
     }
 
     fn glyph_run<'a>(
@@ -175,13 +164,8 @@ impl RenderingContext for Scene {
         Self::stroke(self, draw);
     }
 
-    fn fill_blurred_rounded_rect(
-        &mut self,
-        shape: &BlurredRoundedRect,
-        blend_mode: BlendMode,
-        transform: Affine,
-    ) {
-        self.fill_blurred_rounded_rect(shape, blend_mode, transform);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        Self::fill_blurred_rounded_rect(self, draw);
     }
 
     fn glyph_run<'a>(
