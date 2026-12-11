@@ -247,10 +247,10 @@ impl<'a> BlurredRoundedRectDraw<'a> {
         self
     }
 
-    /// Apply the inverse of the coverage of the blurred rounded rectangle.
+    /// Set whether to apply the inverse of the coverage of the blurred rounded rectangle.
     #[must_use]
-    pub fn inverted(mut self) -> Self {
-        self.inverted = true;
+    pub fn with_inverted(mut self, inverted: bool) -> Self {
+        self.inverted = inverted;
         self
     }
 

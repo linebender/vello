@@ -85,7 +85,7 @@ fn inverse_rect_with(ctx: &mut impl Renderer, radius: f32, std_dev: f32, affine:
             color: REBECCA_PURPLE,
         })
         .with_path(&path)
-        .inverted()
+        .with_inverted(true)
         .with_transform(affine),
     );
 }
@@ -155,7 +155,7 @@ fn blurred_rounded_rect_in_circle_with_transform(ctx: &mut impl Renderer) {
 #[vello_test]
 fn inverse_blurred_rounded_rect_in_rect(ctx: &mut impl Renderer) {
     let path = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
-    ctx.fill_blurred_rounded_rect(rect_in(&path).inverted());
+    ctx.fill_blurred_rounded_rect(rect_in(&path).with_inverted(true));
 }
 
 /// Emulate a CSS inset box shadow: the inverse blurred rounded rectangle is shrunk by the spread
@@ -184,7 +184,7 @@ fn inset_box_shadow(
             color: REBECCA_PURPLE,
         })
         .with_path(&path)
-        .inverted()
+        .with_inverted(true)
         .with_transform(affine),
     );
 }
