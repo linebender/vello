@@ -21,6 +21,11 @@ This release has an [MSRV][] of 1.89.
 - Non-isolated clips (`push_clip_path` and `push_clip_rect`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
 - Breaking change: `pop_clip` panics for a clip pushed outside the current layer, and `pop_layer` panics while clips pushed inside the layer are still active. ([#2113][] by [@LaurenzV][])
 
+### Fixed
+
+- Rendering a render context keeps the cached glyphs that it draws in the glyph atlas, so that one encoded once and rendered every frame no longer draws them blank after 65 to 128 renders. ([#2156][] by [@AdrianEddy][])
+- Cached bitmap glyphs are drawn with the tint set with `set_tint`, as uncached ones are. ([#2159][] by [@AdrianEddy][])
+
 ## [0.5.0][] - 2026-12-07
 
 This release has an [MSRV][] of 1.89.
@@ -300,6 +305,7 @@ This is the initial release. No changelog was kept for this release.
 
 See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10) release.
 
+[@AdrianEddy]: https://github.com/AdrianEddy
 [@DJMcNab]: https://github.com/DJMcNab
 [@b0nes164]: https://github.com/b0nes164
 [@grebmeg]: https://github.com/grebmeg
@@ -411,6 +417,8 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2105]: https://github.com/linebender/vello/pull/2105
 [#2113]: https://github.com/linebender/vello/pull/2113
 [#2138]: https://github.com/linebender/vello/pull/2138
+[#2156]: https://github.com/linebender/vello/pull/2156
+[#2159]: https://github.com/linebender/vello/pull/2159
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

@@ -348,6 +348,11 @@ impl glifo::GlyphRenderer for Scene {
     }
 
     #[inline]
+    fn current_tint(&self) -> Option<vello_common::paint::Tint> {
+        self.render_state.tint
+    }
+
+    #[inline]
     fn get_context_color(&self) -> AlphaColor<Srgb> {
         let paint = self.paint().clone();
         match paint {

@@ -18,13 +18,13 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use hashbrown::HashMap;
 use vello_common::blurred_rounded_rect::BlurredRoundedRectangle;
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::encode::{EncodeExt, EncodedPaint, invert_paint_transform};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::filter_effects::Filter;
+use vello_common::image_cache::ImageCache;
 use vello_common::kurbo::{Affine, BezPath, Rect, Stroke};
 use vello_common::mask::Mask;
 use vello_common::paint::{ImageId, ImageResolver, Paint, PaintType, Tint};
@@ -41,7 +41,6 @@ use vello_common::util::into_fast_path_rect;
 /// You should create one such instance per renderer.
 #[derive(Debug, Default)]
 pub struct Resources {
-    pub(crate) image_registry: ImageRegistry,
     #[cfg(feature = "text")]
     pub(crate) glyph_prep_cache: GlyphPrepCache,
     // Will be initialized lazily on first use.
@@ -94,17 +93,38 @@ impl Resources {
         self
     }
 
-    pub(crate) fn before_render(&mut self, render_mode: RenderMode) {
+    pub(crate) fn before_render(
+        &mut self,
+        render_mode: RenderMode,
+        encoded_paints: &[EncodedPaint],
+    ) {
         #[cfg(feature = "text")]
-        self.prepare_glyph_cache(render_mode);
+        self.prepare_glyph_cache(render_mode, encoded_paints);
 
         #[cfg(not(feature = "text"))]
-        let _ = render_mode;
+        let _ = (render_mode, encoded_paints);
     }
 
     pub(crate) fn after_render(&mut self) {
         #[cfg(feature = "text")]
         self.maintain_glyph_cache();
+    }
+
+    /// The images that the `ImageSource::Atlas` paints of scenes rendered with these resources
+    /// name.
+    pub(crate) fn image_registry(&self) -> ImageRegistry<'_> {
+        #[cfg(feature = "text")]
+        if let Some(glyph_resources) = &self.glyph_resources {
+            return ImageRegistry {
+                glyph_atlas: Some(GlyphAtlasImages {
+                    image_cache: &glyph_resources.image_cache,
+                    pages: &glyph_resources.pixmaps,
+                    evicted_entry: &glyph_resources.evicted_entry,
+                }),
+            };
+        }
+
+        ImageRegistry::default()
     }
 }
 
@@ -919,6 +939,11 @@ impl RenderContext {
     ///    scene, then anything that exceeds the pixmap boundaries is simply cut off. This can be useful
     ///    if for some reason you only want to rasterize a small cut-out of the original scene.
     ///    Negative offsets cut off the top/left in the same way.
+    ///
+    /// Rendering keeps the cached glyphs that the context draws in the glyph atlas of `resources`,
+    /// as encoding them does. Glyphs that no context has drawn for a number of renders are evicted;
+    /// a context that draws evicted glyphs draws nothing, or parts of other glyphs, in their place
+    /// until it is encoded again.
     pub fn render_with<'a>(
         &self,
         target: impl Into<PixmapMut<'a>>,
@@ -931,7 +956,7 @@ impl RenderContext {
             "some layers haven't been popped yet"
         );
 
-        resources.before_render(settings.render_mode);
+        resources.before_render(settings.render_mode, &self.encoded_paints);
         let mut target = target.into();
         let target_fully_covered = settings.offset == (0, 0)
             && self.width >= target.width()
@@ -972,13 +997,8 @@ impl RenderContext {
             self.height,
             settings,
             &self.encoded_paints,
-            &resources.image_registry,
+            &resources.image_registry(),
         );
-        // TODO: We need to figure something out here API-wise. At the moment, the user can
-        // theoretically rasterize the same `RenderContext` multiple times without resetting in-between.
-        // However, if glyph caching is enabled, this method call could now evict that were previously
-        // assumed to exist in `RenderContext`, meaning that if the user rasterizes the same `RenderContext`
-        // again without resetting it, some of the cached glyphs might be stale and not exist anymore.
         resources.after_render();
     }
 
@@ -1034,27 +1054,32 @@ impl RenderContext {
 
 /// Registry that maps opaque [`ImageId`]s to [`Pixmap`] data.
 ///
-/// Used by [`RenderContext`] to resolve `ImageSource::Atlas` at rasterization time.
+/// Used by [`RenderContext`] to resolve `ImageSource::Atlas` at rasterization time. Such a paint
+/// names the glyph atlas entry of a cached glyph, which resolves to the atlas page it is in.
 #[derive(Debug, Default)]
-pub(crate) struct ImageRegistry {
-    images: HashMap<u32, Arc<Pixmap>>,
+pub(crate) struct ImageRegistry<'a> {
+    /// `None` before the first glyph is cached.
+    glyph_atlas: Option<GlyphAtlasImages<'a>>,
 }
 
-impl ImageRegistry {
-    #[cfg(feature = "text")]
-    pub(crate) fn register_atlas_page(&mut self, page_index: u32, pixmap: Arc<Pixmap>) {
-        self.images.insert(page_index, pixmap);
-    }
-
-    #[cfg(feature = "text")]
-    pub(crate) fn destroy_atlas_page(&mut self, page_index: u32) -> bool {
-        self.images.remove(&page_index).is_some()
-    }
+/// The images of the glyph atlas.
+#[derive(Clone, Copy, Debug)]
+struct GlyphAtlasImages<'a> {
+    /// Maps an atlas entry to its page.
+    image_cache: &'a ImageCache,
+    pages: &'a [Arc<Pixmap>],
+    /// Drawn for an entry that is no longer in the atlas.
+    evicted_entry: &'a Arc<Pixmap>,
 }
 
-impl ImageResolver for ImageRegistry {
+impl ImageResolver for ImageRegistry<'_> {
     fn resolve(&self, id: ImageId) -> Option<Arc<Pixmap>> {
-        self.images.get(&id.as_u32()).cloned()
+        let glyph_atlas = self.glyph_atlas?;
+        let page = match glyph_atlas.image_cache.get(id) {
+            Some(entry) => glyph_atlas.pages.get(entry.atlas_id.as_u32() as usize)?,
+            None => glyph_atlas.evicted_entry,
+        };
+        Some(Arc::clone(page))
     }
 }
 
@@ -1612,6 +1637,49 @@ mod tests {
 
         let glyph_resources = resources.glyph_resources.as_ref().unwrap();
         assert!(glyph_resources.glyph_renderer.is_some());
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn cached_glyphs_evicted_after_encoding_draw_nothing() {
+        use crate::RenderSettings;
+
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 44,
+            x: 10.0,
+            y: 60.0,
+        }];
+
+        // The thread count only has an effect with the `multithreading` feature.
+        for num_threads in [0, 2] {
+            let settings = RenderSettings {
+                num_threads,
+                ..RenderSettings::default()
+            };
+            let mut resources = Resources::new();
+            let mut stale = RenderContext::new_with(100, 100, settings);
+            stale
+                .glyph_run(&mut resources, &font)
+                .font_size(50.0)
+                .atlas_cache(true)
+                .fill_glyphs(glyphs.into_iter())
+                .unwrap();
+            stale.flush();
+
+            // Renders of another context age the glyph out of the atlas.
+            let mut empty = RenderContext::new_with(100, 100, settings);
+            empty.flush();
+            let mut target = Pixmap::new(100, 100);
+            for _ in 0..256 {
+                empty.render(&mut target, &mut resources);
+            }
+
+            stale.render(&mut target, &mut resources);
+            assert!(target.data_as_u8_slice().iter().all(|&byte| byte == 0));
+        }
     }
 
     #[cfg(feature = "text")]
