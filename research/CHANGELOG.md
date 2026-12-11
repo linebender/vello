@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Fixed
+
+- Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`. `Scene::draw_blurred_rounded_rect` paints up to `3 * std_dev` beyond the rectangle and treats a negative or NaN `std_dev` as zero. ([#2062][] by [@YevheniiKotyrlo][])
+
 ## [0.12.1][] - 2026-12-07
 
 This release has an [MSRV][] of 1.89.
@@ -404,6 +408,7 @@ This release has an [MSRV][] of 1.75.
 [@TrueDoctor]: https://github.com/TrueDoctor
 [@waywardmonkeys]: https://github.com/waywardmonkeys
 [@xStrom]: https://github.com/xStrom
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@yutannihilation]: https://github.com/yutannihilation
 [@zlstringham]: https://github.com/zlstringham
 
@@ -524,6 +529,7 @@ This release has an [MSRV][] of 1.75.
 [#1992]: https://github.com/linebender/vello/pull/1992
 [#1996]: https://github.com/linebender/vello/pull/1996
 [#2000]: https://github.com/linebender/vello/pull/2000
+[#2062]: https://github.com/linebender/vello/pull/2062
 [#2090]: https://github.com/linebender/vello/pull/2090
 [#2115]: https://github.com/linebender/vello/pull/2115
 [#2116]: https://github.com/linebender/vello/pull/2116

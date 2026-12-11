@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::{io::Cursor, path::Path};
 use vello_cpu::{
-    Image, ImageSource, Pixmap, RenderContext, Resources,
+    FillDraw, Image, ImageSource, Paint, Pixmap, RenderContext, Resources,
     color::palette::css::{BLUE, CYAN, DEEP_PINK, MAGENTA, NAVY, ORANGE, PURPLE, WHITE, YELLOW},
     kurbo::{Affine, Point, Rect},
     peniko::{
@@ -22,31 +22,30 @@ fn main() {
     let mut ctx = RenderContext::new(500, 500);
     let base_rect = Rect::new(25.0, 25.0, 225.0, 225.0);
 
-    // All you need to is to construct the given gradient/pattern and activate
-    // it by using the `set_paint` method. In this case, we are drawing a
+    // All you need to is to construct the given gradient/pattern and pass it
+    // as the paint of a drawing operation. In this case, we are drawing a
     // linear gradient.
-    ctx.set_paint(linear_gradient(&base_rect));
-    ctx.fill_rect(&base_rect);
+    ctx.fill(FillDraw::new(base_rect, &linear_gradient(&base_rect)));
 
-    // Since we are applying a transform to the render context, the radial
-    // gradient we are about to apply will also be affected to that.
-    ctx.set_transform(Affine::translate((250.0, 0.0)));
-    ctx.set_paint(radial_gradient(&base_rect));
-    ctx.fill_rect(&base_rect);
+    // Since we are applying a transform to the rectangle, the radial
+    // gradient will also be affected by that.
+    ctx.fill(
+        FillDraw::new(base_rect, &radial_gradient(&base_rect))
+            .with_transform(Affine::translate((250.0, 0.0))),
+    );
 
     // Sweep gradient are also supported.
-    ctx.set_transform(Affine::translate((0.0, 250.0)));
-    ctx.set_paint(sweep_gradient(&base_rect));
-    ctx.fill_rect(&base_rect);
+    ctx.fill(
+        FillDraw::new(base_rect, &sweep_gradient(&base_rect))
+            .with_transform(Affine::translate((0.0, 250.0))),
+    );
 
     // Finally, we can use image patterns with different extend modes.
-    ctx.set_transform(Affine::translate((250.0, 250.0)));
-    ctx.set_paint(pattern());
     // If you want to apply an additional transform that just applies to the
     // paint instead of the shape you are drawing, you can do that using the
-    // `set_paint_transform` method.
-    ctx.set_paint_transform(Affine::scale(15.0));
-    ctx.fill_rect(&base_rect);
+    // transform of the paint.
+    let paint = Paint::new_image(pattern()).with_transform(Affine::scale(15.0));
+    ctx.fill(FillDraw::new(base_rect, &paint).with_transform(Affine::translate((250.0, 250.0))));
 
     ctx.flush();
 

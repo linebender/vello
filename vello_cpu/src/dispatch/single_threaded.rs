@@ -18,8 +18,8 @@ use vello_common::encode::EncodedPaint;
 use vello_common::fearless_simd::{Level, Simd};
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
-use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, Paint, PremulColor};
+use vello_common::mask::OwnedMask;
+use vello_common::paint::{ImageResolver, PaintHandle, PremulColor};
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::record::{CommandRecorder, LayerProps, Node, RecordedLayerKind};
 use vello_common::strip_generator::{GenerationMode, StripStorage};
@@ -202,16 +202,27 @@ impl SingleThreadedDispatcher {
     fn record_fill(
         &mut self,
         strip_start: usize,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
+        let mask = self.shift_mask(mask);
         let strip_end = self.strip_storage.strips.len();
         let strip_range = strip_start..strip_end;
         let strips = &self.strip_storage.strips[strip_range.start..strip_range.end];
         let draw = RecordedFill::new(0, strip_range, paint, blend_mode, mask);
 
         self.recorder.push_draw(draw, strips);
+    }
+
+    /// Shift `mask` by the root transform, like the geometry drawn inside filter layers.
+    fn shift_mask(&self, mask: Option<OwnedMask>) -> Option<OwnedMask> {
+        let shift = self.viewport.root_transform().translation();
+        mask.map(|mask| OwnedMask {
+            x: mask.x.saturating_add(shift.x as i32),
+            y: mask.y.saturating_add(shift.y as i32),
+            ..mask
+        })
     }
 
     fn rasterize_filter_layers<S: Simd, F: FineKernel<S>>(
@@ -290,10 +301,10 @@ impl Dispatcher for SingleThreadedDispatcher {
         path: &BezPath,
         fill_rule: Fill,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
         let strip_storage = &mut self.strip_storage;
@@ -316,10 +327,10 @@ impl Dispatcher for SingleThreadedDispatcher {
         path: &BezPath,
         stroke: &Stroke,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
         let strip_storage = &mut self.strip_storage;
@@ -340,9 +351,9 @@ impl Dispatcher for SingleThreadedDispatcher {
     fn fill_rect_fast(
         &mut self,
         rect: &Rect,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
         let strip_storage = &mut self.strip_storage;
@@ -361,9 +372,10 @@ impl Dispatcher for SingleThreadedDispatcher {
         blend_mode: BlendMode,
         opacity: f32,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         filter_data: Option<FilterData>,
     ) {
+        let mask = self.shift_mask(mask);
         let clip_path = self.viewport.push_layer(
             clip_path.map(|path| (path, fill_rule, clip_transform, aliasing_threshold)),
             blend_mode,
@@ -496,6 +508,10 @@ impl Dispatcher for SingleThreadedDispatcher {
     fn is_multi_threaded(&self) -> bool {
         false
     }
+
+    fn root_transform(&self) -> Affine {
+        self.viewport.root_transform()
+    }
 }
 
 /// Saves a filtered pixmap to disk for debugging purposes.
@@ -537,7 +553,7 @@ mod tests {
             &Rect::new(0.0, 0.0, 50.0, 50.0).to_path(0.1),
             Fill::NonZero,
             Affine::IDENTITY,
-            Paint::Solid(PremulColor::from_alpha_color(BLUE)),
+            PaintHandle::Solid(PremulColor::from_alpha_color(BLUE)),
             BlendMode::default(),
             None,
             None,

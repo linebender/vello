@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use glifo::GlyphRunBackend;
 use vello_common::color::{AlphaColor, Srgb};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, MaskRef, StrokeDraw};
 use vello_common::filter_effects::Filter;
-use vello_common::kurbo::{Affine, BezPath, Rect, Stroke};
+use vello_common::kurbo::Affine;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageSource, PaintType, TextureRegion, Tint};
-use vello_common::peniko::{BlendMode, Fill, FontData};
+use vello_common::paint::{BrushRef, Image, ImageSource, PaintRef, TextureRegion};
+use vello_common::peniko::{BlendMode, FontData};
 use vello_common::pixmap::Pixmap;
 use vello_common::reset::ResetOptions;
 use vello_cpu::{
@@ -24,6 +25,8 @@ use vello_gpu::{
 #[cfg(all(target_arch = "wasm32", feature = "webgl"))]
 use web_sys::WebGl2RenderingContext;
 
+pub use vello_common::draw::Layer;
+
 pub trait Renderer: Sized {
     type GlyphRunBackend<'a>: GlyphRunBackend<'a>
     where
@@ -35,67 +38,58 @@ pub trait Renderer: Sized {
         num_threads: u16,
         level: Level,
         render_mode: RenderMode,
-    ) -> Self;
-    fn new_with_depth_buffer(
+    ) -> Self {
+        Self::new_with(width, height, num_threads, level, render_mode, true)
+    }
+    fn new_with(
         width: u16,
         height: u16,
         num_threads: u16,
         level: Level,
         render_mode: RenderMode,
         use_depth_buffer: bool,
-    ) -> Self {
-        assert!(
-            use_depth_buffer,
-            "this test renderer does not support disabling the depth buffer"
-        );
-        Self::new(width, height, num_threads, level, render_mode)
-    }
-    fn fill_path(&mut self, path: &BezPath);
-    fn stroke_path(&mut self, path: &BezPath);
-    fn fill_rect(&mut self, rect: &Rect);
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32);
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        rect: &Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    );
-    fn stroke_rect(&mut self, rect: &Rect);
-    fn glyph_run(
-        &mut self,
+    ) -> Self;
+    fn fill(&mut self, draw: FillDraw<'_>);
+    fn stroke(&mut self, draw: StrokeDraw<'_>);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>);
+    fn glyph_run<'a>(
+        &'a mut self,
         font: &FontData,
-    ) -> glifo::GlyphRunBuilder<'_, Self::GlyphRunBackend<'_>>;
-    fn push_layer(
-        &mut self,
-        clip_path: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        opacity: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    );
-    fn flush(&mut self);
-    fn push_clip_layer(&mut self, path: &BezPath);
-    fn push_clip_path(&mut self, path: &BezPath);
-    fn push_clip_rect(&mut self, rect: &Rect);
-    fn push_blend_layer(&mut self, blend_mode: BlendMode);
-    fn push_opacity_layer(&mut self, opacity: f32);
-    fn push_mask_layer(&mut self, mask: Mask);
-    fn push_filter_layer(&mut self, filter: Filter);
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>>;
+    fn glyph_run_with_mask<'a>(
+        &'a mut self,
+        _font: &FontData,
+        _paint: impl Into<PaintRef<'a>>,
+        _transform: Affine,
+        _mask: MaskRef<'_>,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
+        unimplemented!("Vello GPU doesn't support masks")
+    }
+    fn push_layer(&mut self, layer: Layer<'_>, transform: Affine);
+    fn push_clip_layer<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        self.push_layer(Layer::default().with_clip(clip), transform);
+    }
+    fn push_blend_layer(&mut self, blend_mode: BlendMode) {
+        self.push_layer(
+            Layer::default().with_blend_mode(blend_mode),
+            Affine::IDENTITY,
+        );
+    }
+    fn push_opacity_layer(&mut self, opacity: f32) {
+        self.push_layer(Layer::default().with_opacity(opacity), Affine::IDENTITY);
+    }
+    fn push_mask_layer(&mut self, mask: &Mask) {
+        self.push_layer(Layer::default().with_mask(mask), Affine::IDENTITY);
+    }
+    fn push_filter_layer(&mut self, filter: Filter, transform: Affine) {
+        self.push_layer(Layer::default().with_filter(filter), transform);
+    }
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine);
     fn pop_layer(&mut self);
     fn pop_clip(&mut self);
-    fn set_stroke(&mut self, stroke: Stroke);
-    fn set_mask(&mut self, mask: Mask);
-    fn set_paint(&mut self, paint: impl Into<PaintType>);
-    fn set_tint(&mut self, tint: Option<Tint>);
-    fn set_paint_transform(&mut self, affine: Affine);
-    fn set_fill_rule(&mut self, fill_rule: Fill);
-    fn set_transform(&mut self, transform: Affine);
-    fn set_aliasing_threshold(&mut self, aliasing_threshold: Option<u8>);
-    fn set_blend_mode(&mut self, blend_mode: BlendMode);
-    fn set_filter_effect(&mut self, filter: Filter);
-    fn reset_filter_effect(&mut self);
+    fn flush(&mut self);
     fn reset(&mut self);
     fn reset_and_shrink(&mut self);
     fn set_target_init(&mut self, target_init: GpuTargetInit<'static>);
@@ -115,18 +109,74 @@ pub struct CpuRenderer {
     target: Pixmap,
     target_init: GpuTargetInit<'static>,
     offset: (i32, i32),
+    /// The resolved external texture of the current glyph run, which its builder borrows.
+    glyph_run_image: Option<Image>,
+}
+
+fn with_resolved_image<'a>(mut paint: PaintRef<'a>, resolved: &'a Option<Image>) -> PaintRef<'a> {
+    if let (Some(resolved), BrushRef::Image(image)) = (resolved, &mut paint.brush) {
+        image.image = resolved;
+    }
+    paint
+}
+
+impl CpuRenderer {
+    fn resolve_external_texture(&self, paint: PaintRef<'_>) -> Option<Image> {
+        let BrushRef::Image(image) = paint.brush else {
+            return None;
+        };
+        let ImageSource::ExternalTexture {
+            id, source_region, ..
+        } = &image.image.image
+        else {
+            return None;
+        };
+        let pixmap = self
+            .external_textures
+            .get(id)
+            .unwrap_or_else(|| panic!("External texture {id:?} not found in test registry"));
+        let source_region = match *source_region {
+            TextureRegion::Full => RectU16::new(0, 0, pixmap.width(), pixmap.height()),
+            TextureRegion::Rect(rect) => rect,
+        };
+
+        let mut resolved = image.image.clone();
+        if source_region == RectU16::new(0, 0, pixmap.width(), pixmap.height()) {
+            resolved.image = ImageSource::Pixmap(Arc::clone(pixmap));
+        } else {
+            let mut cropped = Pixmap::new(source_region.width(), source_region.height());
+            let width = usize::from(source_region.width());
+            for (row, y) in cropped
+                .data_mut()
+                .chunks_exact_mut(width)
+                .zip(source_region.y0..source_region.y1)
+            {
+                let start =
+                    usize::from(y) * usize::from(pixmap.width()) + usize::from(source_region.x0);
+                row.copy_from_slice(&pixmap.data()[start..start + width]);
+            }
+            cropped.set_may_have_transparency(pixmap.may_have_transparency());
+            resolved.image = ImageSource::Pixmap(Arc::new(cropped));
+        }
+        Some(resolved)
+    }
 }
 
 impl Renderer for CpuRenderer {
     type GlyphRunBackend<'a> = vello_cpu::CpuGlyphRunBackend<'a>;
 
-    fn new(
+    fn new_with(
         width: u16,
         height: u16,
         num_threads: u16,
         level: Level,
         render_mode: RenderMode,
+        use_depth_buffer: bool,
     ) -> Self {
+        assert!(
+            use_depth_buffer,
+            "Vello CPU does not support disabling the depth buffer"
+        );
         let settings = RenderSettings { level, num_threads };
         Self {
             ctx: RenderContext::new_with(width, height, settings),
@@ -137,90 +187,63 @@ impl Renderer for CpuRenderer {
             target: Pixmap::new(width, height),
             target_init: GpuTargetInit::Clear(ClearSettings::default()),
             offset: (0, 0),
+            glyph_run_image: None,
         }
     }
 
-    fn fill_path(&mut self, path: &BezPath) {
-        self.ctx.fill_path(path);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        let resolved = self.resolve_external_texture(draw.paint);
+        self.ctx.fill(FillDraw {
+            paint: with_resolved_image(draw.paint, &resolved),
+            ..draw
+        });
     }
 
-    fn stroke_path(&mut self, path: &BezPath) {
-        self.ctx.stroke_path(path);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        let resolved = self.resolve_external_texture(draw.paint);
+        self.ctx.stroke(StrokeDraw {
+            paint: with_resolved_image(draw.paint, &resolved),
+            ..draw
+        });
     }
 
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.ctx.fill_rect(rect);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.ctx.fill_blurred_rounded_rect(draw);
     }
 
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        self.ctx.fill_blurred_rounded_rect(rect, radius, std_dev);
-    }
-
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        rect: &Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    ) {
-        self.ctx
-            .fill_blurred_rounded_rect_in(path, rect, radius, std_dev, invert);
-    }
-
-    fn stroke_rect(&mut self, rect: &Rect) {
-        self.ctx.stroke_rect(rect);
-    }
-
-    fn glyph_run(
-        &mut self,
+    fn glyph_run<'a>(
+        &'a mut self,
         font: &FontData,
-    ) -> glifo::GlyphRunBuilder<'_, Self::GlyphRunBackend<'_>> {
-        self.ctx.glyph_run(&mut self.resources, font)
-    }
-
-    fn push_layer(
-        &mut self,
-        clip_path: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        opacity: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    ) {
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
+        let paint = paint.into();
+        self.glyph_run_image = self.resolve_external_texture(paint);
+        let paint = with_resolved_image(paint, &self.glyph_run_image);
         self.ctx
-            .push_layer(clip_path, blend_mode, opacity, mask, filter);
+            .glyph_run(&mut self.resources, font, paint, transform, None)
     }
 
-    fn flush(&mut self) {
-        self.ctx.flush();
+    fn glyph_run_with_mask<'a>(
+        &'a mut self,
+        font: &FontData,
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
+        mask: MaskRef<'_>,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
+        let paint = paint.into();
+        self.glyph_run_image = self.resolve_external_texture(paint);
+        let paint = with_resolved_image(paint, &self.glyph_run_image);
+        self.ctx
+            .glyph_run(&mut self.resources, font, paint, transform, Some(mask))
     }
 
-    fn push_clip_layer(&mut self, path: &BezPath) {
-        self.ctx.push_clip_layer(path);
+    fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        self.ctx.push_layer(layer, transform);
     }
 
-    fn push_clip_path(&mut self, path: &BezPath) {
-        self.ctx.push_clip_path(path);
-    }
-
-    fn push_clip_rect(&mut self, rect: &Rect) {
-        self.ctx.push_clip_rect(rect);
-    }
-
-    fn push_blend_layer(&mut self, blend_mode: BlendMode) {
-        self.ctx.push_blend_layer(blend_mode);
-    }
-
-    fn push_opacity_layer(&mut self, opacity: f32) {
-        self.ctx.push_opacity_layer(opacity);
-    }
-
-    fn push_mask_layer(&mut self, mask: Mask) {
-        self.ctx.push_mask_layer(mask);
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        self.ctx.push_filter_layer(filter);
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        self.ctx.push_clip(clip, transform);
     }
 
     fn pop_layer(&mut self) {
@@ -231,85 +254,11 @@ impl Renderer for CpuRenderer {
         self.ctx.pop_clip();
     }
 
-    fn set_stroke(&mut self, stroke: Stroke) {
-        self.ctx.set_stroke(stroke);
-    }
-
-    fn set_mask(&mut self, mask: Mask) {
-        self.ctx.set_mask(mask);
-    }
-
-    fn set_paint(&mut self, paint: impl Into<PaintType>) {
-        let mut paint = paint.into();
-        if let PaintType::Image(image) = &mut paint
-            && let ImageSource::ExternalTexture {
-                id, source_region, ..
-            } = &image.image
-        {
-            let pixmap = self
-                .external_textures
-                .get(id)
-                .unwrap_or_else(|| panic!("External texture {id:?} not found in test registry"));
-            let source_region = match *source_region {
-                TextureRegion::Full => RectU16::new(0, 0, pixmap.width(), pixmap.height()),
-                TextureRegion::Rect(rect) => rect,
-            };
-
-            if source_region == RectU16::new(0, 0, pixmap.width(), pixmap.height()) {
-                image.image = ImageSource::Pixmap(Arc::clone(pixmap));
-            } else {
-                let mut cropped = Pixmap::new(source_region.width(), source_region.height());
-                let width = usize::from(source_region.width());
-                for (row, y) in cropped
-                    .data_mut()
-                    .chunks_exact_mut(width)
-                    .zip(source_region.y0..source_region.y1)
-                {
-                    let start = usize::from(y) * usize::from(pixmap.width())
-                        + usize::from(source_region.x0);
-                    row.copy_from_slice(&pixmap.data()[start..start + width]);
-                }
-                cropped.set_may_have_transparency(pixmap.may_have_transparency());
-                image.image = ImageSource::Pixmap(Arc::new(cropped));
-            }
-        }
-        self.ctx.set_paint(paint);
-    }
-
-    fn set_tint(&mut self, tint: Option<Tint>) {
-        self.ctx.set_tint(tint);
-    }
-
-    fn set_paint_transform(&mut self, affine: Affine) {
-        self.ctx.set_paint_transform(affine);
-    }
-
-    fn set_fill_rule(&mut self, fill_rule: Fill) {
-        self.ctx.set_fill_rule(fill_rule);
-    }
-
-    fn set_transform(&mut self, transform: Affine) {
-        self.ctx.set_transform(transform);
-    }
-
-    fn set_aliasing_threshold(&mut self, aliasing_threshold: Option<u8>) {
-        self.ctx.set_aliasing_threshold(aliasing_threshold);
-    }
-
-    fn set_blend_mode(&mut self, blend_mode: BlendMode) {
-        self.ctx.set_blend_mode(blend_mode);
-    }
-
-    fn set_filter_effect(&mut self, filter: Filter) {
-        self.ctx.set_filter_effect(filter);
-    }
-
-    fn reset_filter_effect(&mut self) {
-        self.ctx.reset_filter_effect();
-    }
-
     fn reset(&mut self) {
         self.ctx.reset();
+    }
+    fn flush(&mut self) {
+        self.ctx.flush();
     }
 
     fn reset_and_shrink(&mut self) {
@@ -535,18 +484,7 @@ impl GpuRenderer {
 impl Renderer for GpuRenderer {
     type GlyphRunBackend<'a> = vello_gpu::GpuGlyphRunBackend<'a>;
 
-    fn new(width: u16, height: u16, num_threads: u16, level: Level, _: RenderMode) -> Self {
-        Self::new_with_depth_buffer(
-            width,
-            height,
-            num_threads,
-            level,
-            RenderMode::OptimizeSpeed,
-            true,
-        )
-    }
-
-    fn new_with_depth_buffer(
+    fn new_with(
         width: u16,
         height: u16,
         num_threads: u16,
@@ -572,86 +510,34 @@ impl Renderer for GpuRenderer {
         Self::new_with_settings(width, height, settings, use_depth_buffer)
     }
 
-    fn fill_path(&mut self, path: &BezPath) {
-        self.scene.fill_path(path);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        self.scene.fill(draw);
     }
 
-    fn stroke_path(&mut self, path: &BezPath) {
-        self.scene.stroke_path(path);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        self.scene.stroke(draw);
     }
 
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.scene.fill_rect(rect);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.scene.fill_blurred_rounded_rect(draw);
     }
 
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        self.scene.fill_blurred_rounded_rect(rect, radius, std_dev);
-    }
-
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        rect: &Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    ) {
-        self.scene
-            .fill_blurred_rounded_rect_in(path, rect, radius, std_dev, invert);
-    }
-
-    fn stroke_rect(&mut self, rect: &Rect) {
-        self.scene.stroke_rect(rect);
-    }
-
-    fn glyph_run(
-        &mut self,
+    fn glyph_run<'a>(
+        &'a mut self,
         font: &FontData,
-    ) -> glifo::GlyphRunBuilder<'_, Self::GlyphRunBackend<'_>> {
-        self.scene.glyph_run(&mut self.resources, font)
-    }
-
-    fn push_layer(
-        &mut self,
-        clip: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        opacity: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    ) {
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
         self.scene
-            .push_layer(clip, blend_mode, opacity, mask, filter);
+            .glyph_run(&mut self.resources, font, paint, transform)
     }
 
-    fn flush(&mut self) {}
-
-    fn push_clip_layer(&mut self, path: &BezPath) {
-        self.scene.push_clip_layer(path);
+    fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        self.scene.push_layer(layer, transform);
     }
 
-    fn push_clip_path(&mut self, path: &BezPath) {
-        self.scene.push_clip_path(path);
-    }
-
-    fn push_clip_rect(&mut self, rect: &Rect) {
-        self.scene.push_clip_rect(rect);
-    }
-
-    fn push_blend_layer(&mut self, blend_mode: BlendMode) {
-        self.scene
-            .push_layer(None, Some(blend_mode), None, None, None);
-    }
-
-    fn push_opacity_layer(&mut self, opacity: f32) {
-        self.scene.push_layer(None, None, Some(opacity), None, None);
-    }
-
-    fn push_mask_layer(&mut self, mask: Mask) {
-        self.scene.push_mask_layer(mask);
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        self.scene.push_filter_layer(filter);
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        self.scene.push_clip(clip, transform);
     }
 
     fn pop_layer(&mut self) {
@@ -662,53 +548,10 @@ impl Renderer for GpuRenderer {
         self.scene.pop_clip();
     }
 
-    fn set_stroke(&mut self, stroke: Stroke) {
-        self.scene.set_stroke(stroke);
-    }
-
-    fn set_mask(&mut self, _: Mask) {
-        unimplemented!()
-    }
-
-    fn set_paint(&mut self, paint: impl Into<PaintType>) {
-        self.scene.set_paint(paint);
-    }
-
-    fn set_tint(&mut self, tint: Option<Tint>) {
-        self.scene.set_tint(tint);
-    }
-
-    fn set_paint_transform(&mut self, affine: Affine) {
-        self.scene.set_paint_transform(affine);
-    }
-
-    fn set_fill_rule(&mut self, fill_rule: Fill) {
-        self.scene.set_fill_rule(fill_rule);
-    }
-
-    fn set_transform(&mut self, transform: Affine) {
-        self.scene.set_transform(transform);
-    }
-
-    fn set_blend_mode(&mut self, blend_mode: BlendMode) {
-        self.scene.set_blend_mode(blend_mode);
-    }
-
-    fn set_aliasing_threshold(&mut self, aliasing_threshold: Option<u8>) {
-        self.scene.set_aliasing_threshold(aliasing_threshold);
-    }
-
-    fn set_filter_effect(&mut self, filter: Filter) {
-        self.scene.set_filter_effect(filter);
-    }
-
-    fn reset_filter_effect(&mut self) {
-        self.scene.reset_filter_effect();
-    }
-
     fn reset(&mut self) {
         self.scene.reset();
     }
+    fn flush(&mut self) {}
 
     fn reset_and_shrink(&mut self) {
         self.lock_gpu_test();
@@ -1046,18 +889,7 @@ impl GpuRenderer {
 impl Renderer for GpuRenderer {
     type GlyphRunBackend<'a> = vello_gpu::GpuGlyphRunBackend<'a>;
 
-    fn new(width: u16, height: u16, num_threads: u16, level: Level, _: RenderMode) -> Self {
-        Self::new_with_depth_buffer(
-            width,
-            height,
-            num_threads,
-            level,
-            RenderMode::OptimizeSpeed,
-            true,
-        )
-    }
-
-    fn new_with_depth_buffer(
+    fn new_with(
         width: u16,
         height: u16,
         num_threads: u16,
@@ -1114,89 +946,34 @@ impl Renderer for GpuRenderer {
         }
     }
 
-    fn fill_path(&mut self, path: &BezPath) {
-        self.scene.fill_path(path);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        self.scene.fill(draw);
     }
 
-    fn set_blend_mode(&mut self, blend_mode: BlendMode) {
-        self.scene.set_blend_mode(blend_mode);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        self.scene.stroke(draw);
     }
 
-    fn stroke_path(&mut self, path: &BezPath) {
-        self.scene.stroke_path(path);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.scene.fill_blurred_rounded_rect(draw);
     }
 
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.scene.fill_rect(rect);
-    }
-
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        self.scene.fill_blurred_rounded_rect(rect, radius, std_dev);
-    }
-
-    fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        rect: &Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    ) {
-        self.scene
-            .fill_blurred_rounded_rect_in(path, rect, radius, std_dev, invert);
-    }
-
-    fn stroke_rect(&mut self, rect: &Rect) {
-        self.scene.stroke_rect(rect);
-    }
-
-    fn glyph_run(
-        &mut self,
+    fn glyph_run<'a>(
+        &'a mut self,
         font: &FontData,
-    ) -> glifo::GlyphRunBuilder<'_, Self::GlyphRunBackend<'_>> {
-        self.scene.glyph_run(&mut self.resources, font)
-    }
-
-    fn push_clip_path(&mut self, path: &BezPath) {
-        self.scene.push_clip_path(path);
-    }
-
-    fn push_clip_rect(&mut self, rect: &Rect) {
-        self.scene.push_clip_rect(rect);
-    }
-
-    fn push_layer(
-        &mut self,
-        clip: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        opacity: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    ) {
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
+    ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
         self.scene
-            .push_layer(clip, blend_mode, opacity, mask, filter);
+            .glyph_run(&mut self.resources, font, paint, transform)
     }
 
-    fn flush(&mut self) {}
-
-    fn push_clip_layer(&mut self, path: &BezPath) {
-        self.scene.push_clip_layer(path);
+    fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        self.scene.push_layer(layer, transform);
     }
 
-    fn push_blend_layer(&mut self, mode: BlendMode) {
-        self.scene.push_layer(None, Some(mode), None, None, None);
-    }
-
-    fn push_opacity_layer(&mut self, opacity: f32) {
-        self.scene.push_layer(None, None, Some(opacity), None, None);
-    }
-
-    fn push_mask_layer(&mut self, _: Mask) {
-        unimplemented!()
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        self.scene.push_filter_layer(filter);
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        self.scene.push_clip(clip, transform);
     }
 
     fn pop_layer(&mut self) {
@@ -1207,49 +984,10 @@ impl Renderer for GpuRenderer {
         self.scene.pop_clip();
     }
 
-    fn set_stroke(&mut self, stroke: Stroke) {
-        self.scene.set_stroke(stroke);
-    }
-
-    fn set_mask(&mut self, _: Mask) {
-        unimplemented!()
-    }
-
-    fn set_paint(&mut self, paint: impl Into<PaintType>) {
-        self.scene.set_paint(paint);
-    }
-
-    fn set_tint(&mut self, tint: Option<Tint>) {
-        self.scene.set_tint(tint);
-    }
-
-    fn set_paint_transform(&mut self, affine: Affine) {
-        self.scene.set_paint_transform(affine);
-    }
-
-    fn set_fill_rule(&mut self, fill_rule: Fill) {
-        self.scene.set_fill_rule(fill_rule);
-    }
-
-    fn set_transform(&mut self, transform: Affine) {
-        self.scene.set_transform(transform);
-    }
-
-    fn set_aliasing_threshold(&mut self, aliasing_threshold: Option<u8>) {
-        self.scene.set_aliasing_threshold(aliasing_threshold);
-    }
-
-    fn set_filter_effect(&mut self, filter: Filter) {
-        self.scene.set_filter_effect(filter);
-    }
-
-    fn reset_filter_effect(&mut self) {
-        self.scene.reset_filter_effect();
-    }
-
     fn reset(&mut self) {
         self.scene.reset();
     }
+    fn flush(&mut self) {}
 
     fn reset_and_shrink(&mut self) {
         self.scene.reset_with(ResetOptions {

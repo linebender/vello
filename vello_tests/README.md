@@ -32,8 +32,7 @@ fn filled_triangle(ctx: &mut impl Renderer) {
         path
     };
 
-    ctx.set_paint(LIME);
-    ctx.fill_path(&path);
+    ctx.fill(FillDraw::new(&path, LIME));
 }
 ```
 

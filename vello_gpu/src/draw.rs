@@ -15,7 +15,7 @@ use crate::util::{Ranges, VecExt, pack_opacity, pack_u16_pair};
 use alloc::vec::Vec;
 use vello_common::geometry::RectU16;
 use vello_common::kurbo::Rect;
-use vello_common::paint::Paint;
+use vello_common::paint::PaintHandle;
 use vello_common::record::LayerClip;
 use vello_common::strip::{StripAlphaFillSegment, StripFillSegment, visit_strip_fill_segments};
 use vello_common::strip_generator::StripStorage;
@@ -225,7 +225,7 @@ impl<'a, T: DrawTarget> DrawBuilder<'a, T> {
         );
     }
 
-    fn push_rect(&mut self, rect: &Rect, paint: &Paint, paint_resolver: PaintResolver<'_>) {
+    fn push_rect(&mut self, rect: &Rect, paint: &PaintHandle, paint_resolver: PaintResolver<'_>) {
         // Recordings might contain geometry that exceeds the actual layer
         // bounding box. This can happen when a clip path is associated with the layer.
         // Recordings will not cull those for us, so we need to do this manually here.
@@ -598,7 +598,8 @@ mod tests {
     use vello_common::kurbo::{Affine, Rect, Vec2};
     use vello_common::multi_atlas::{AtlasConfig, AtlasId};
     use vello_common::paint::{
-        ImageId, ImageSource, IndexedPaint, Paint, PremulColor, TextureRegion as ImageTextureRegion,
+        ImageId, ImageSource, IndexedPaint, PaintHandle, PremulColor,
+        TextureRegion as ImageTextureRegion,
     };
     use vello_common::peniko::color::palette::css::BLUE;
     use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
@@ -624,7 +625,7 @@ mod tests {
             &mut self,
             draw: &mut Draw,
             rect: Rect,
-            paint: Paint,
+            paint: PaintHandle,
             paint_resolver: PaintResolver<'_>,
         ) {
             let recorded = RecordedDraw::Rect(RecordedRect { rect, paint });
@@ -645,12 +646,12 @@ mod tests {
         }
     }
 
-    fn solid(alpha: f32) -> Paint {
-        Paint::Solid(PremulColor::from_alpha_color(BLUE.with_alpha(alpha)))
+    fn solid(alpha: f32) -> PaintHandle {
+        PaintHandle::Solid(PremulColor::from_alpha_color(BLUE.with_alpha(alpha)))
     }
 
-    fn indexed(index: usize) -> Paint {
-        Paint::Indexed(IndexedPaint::new(index))
+    fn indexed(index: usize) -> PaintHandle {
+        PaintHandle::Indexed(IndexedPaint::new(index))
     }
 
     fn rect(x: f64) -> Rect {
@@ -665,7 +666,9 @@ mod tests {
         encoded
             .iter()
             .map(|paint| match paint {
-                EncodedPaint::Image(image) => encode_native_image_paint(image, 8, 8)
+                EncodedPaint::Image(image) => Some(image)
+                    .filter(|image| matches!(image.source, ImageSource::ExternalTexture { .. }))
+                    .and_then(|image| encode_native_image_paint(image, 8, 8))
                     .unwrap_or_else(|| GpuEncodedPaint::Image(GpuEncodedImage::zeroed())),
                 _ => unreachable!("draw tests only use image paints"),
             })

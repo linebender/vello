@@ -12,7 +12,8 @@ use std::sync::Arc;
 use vello_common::color::DynamicColor;
 use vello_common::color::palette::css::{BLUE, GREEN, RED, WHITE, YELLOW};
 use vello_common::filter_effects::{Filter, FilterGraph, FilterPrimitive};
-use vello_common::kurbo::{BezPath, Join, Point, Stroke, Vec2};
+use vello_common::kurbo::{BezPath, Cap, Join, Point, Stroke, Vec2};
+use vello_common::paint::{BrushRef, PaintRef, Tint};
 use vello_common::peniko::{Blob, ColorStop, ColorStops, FontData};
 use vello_cpu::{Level, RenderMode};
 use vello_gpu::{ClearSettings, TargetInit};
@@ -130,7 +131,7 @@ pub(crate) fn get_ctx_with_depth_buffer<T: Renderer>(
         _ => panic!("unknown level: {level}"),
     };
 
-    let mut ctx = T::new_with_depth_buffer(
+    let mut ctx = T::new_with(
         width,
         height,
         num_threads,
@@ -144,6 +145,24 @@ pub(crate) fn get_ctx_with_depth_buffer<T: Renderer>(
     }
 
     ctx
+}
+
+pub(crate) fn default_stroke() -> Stroke {
+    Stroke {
+        width: 1.0,
+        join: Join::Bevel,
+        start_cap: Cap::Butt,
+        end_cap: Cap::Butt,
+        ..Default::default()
+    }
+}
+
+pub(crate) fn with_tint<'a>(paint: impl Into<PaintRef<'a>>, tint: Option<Tint>) -> PaintRef<'a> {
+    let mut paint = paint.into();
+    if let BrushRef::Image(image) = &mut paint.brush {
+        image.tint = tint;
+    }
+    paint
 }
 
 pub(crate) fn miter_stroke_2() -> Stroke {

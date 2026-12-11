@@ -42,7 +42,9 @@ mod macos {
     use vello_common::kurbo::{Affine, BezPath, Circle, Ellipse, Point, Rect, Shape, Vec2};
     use vello_common::paint::{Image, ImageSource, TextureRegion};
     use vello_common::peniko::{Blob, Extend, FontData, ImageQuality, ImageSampler};
-    use vello_gpu::{RenderOptions, RenderTarget, Resources, Scene, TextureBindings, TextureId};
+    use vello_gpu::{
+        FillDraw, RenderOptions, RenderTarget, Resources, Scene, TextureBindings, TextureId,
+    };
     use wgpu::util::DeviceExt;
     use winit::application::ApplicationHandler;
     use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -313,7 +315,6 @@ mod macos {
 
             // Build the scene and bind each video's current planes.
             self.scene.reset();
-            self.scene.set_transform(self.transform);
             let mut bindings = TextureBindings::new();
 
             let (cols, rows) = grid_dims(self.slots.len());
@@ -350,13 +351,9 @@ mod macos {
                 // they follow the user's pan, zoom and rotation.
                 let center = Point::new(tx + dst_w * 0.5, ty + dst_h * 0.5);
                 let clip = ClipShape::for_index(i).build(center, dst_w, dst_h);
-                self.scene.push_clip_path(&clip);
+                self.scene.push_clip(&clip, self.transform);
 
-                self.scene.set_transform(
-                    self.transform * Affine::translate((tx, ty)) * Affine::scale(scale),
-                );
-                self.scene.set_paint_transform(Affine::IDENTITY);
-                self.scene.set_paint(Image {
+                let image = Image {
                     image: ImageSource::external_texture(
                         slot.texture_id,
                         TextureRegion::Full,
@@ -368,10 +365,13 @@ mod macos {
                         quality: ImageQuality::Medium,
                         alpha: 1.0,
                     },
-                });
-                self.scene
-                    .fill_rect(&Rect::new(0.0, 0.0, f64::from(fw), f64::from(fh)));
-                self.scene.set_transform(self.transform);
+                };
+                self.scene.fill(
+                    FillDraw::new(Rect::new(0.0, 0.0, f64::from(fw), f64::from(fh)), &image)
+                        .with_transform(
+                            self.transform * Affine::translate((tx, ty)) * Affine::scale(scale),
+                        ),
+                );
 
                 self.scene.pop_clip();
             }
@@ -615,9 +615,7 @@ mod macos {
             let ty = (cell_h - h * scale) * 0.5;
 
             bindings.insert(STATIC_IMAGE_TEXTURE_ID, self.view.clone());
-            scene.set_transform(transform * Affine::translate((tx, ty)) * Affine::scale(scale));
-            scene.set_paint_transform(Affine::IDENTITY);
-            scene.set_paint(Image {
+            let image = Image {
                 image: ImageSource::external_texture(
                     STATIC_IMAGE_TEXTURE_ID,
                     TextureRegion::Full,
@@ -629,9 +627,11 @@ mod macos {
                     quality: ImageQuality::Medium,
                     alpha: 1.0,
                 },
-            });
-            scene.fill_rect(&Rect::new(0.0, 0.0, w, h));
-            scene.set_transform(transform);
+            };
+            scene.fill(
+                FillDraw::new(Rect::new(0.0, 0.0, w, h), &image)
+                    .with_transform(transform * Affine::translate((tx, ty)) * Affine::scale(scale)),
+            );
         }
     }
 
@@ -755,11 +755,8 @@ mod macos {
                 y: g.y * scale + baseline_y_f32,
             });
 
-            // Set again so a per-cell transform left over in `render` can't leak in.
-            scene.set_transform(transform);
-            scene.set_paint(YELLOW);
             scene
-                .glyph_run(resources, &self.font)
+                .glyph_run(resources, &self.font, YELLOW, transform)
                 .font_size(font_size)
                 .hint(true)
                 .fill_glyphs(positioned_glyphs)

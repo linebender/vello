@@ -19,8 +19,6 @@ struct ReplaySource {
     body: String,
     next_path: usize,
     nesting: NestingStack,
-    /// Paint transform currently set on `ctx`, mirroring `replay.rs`.
-    paint_transform: Affine,
     /// Images referenced so far; each gets an `image_<asset>` binding at the top of the test.
     images: BTreeSet<FuzzImage>,
 }
@@ -32,19 +30,15 @@ impl ReplaySource {
             body: String::new(),
             next_path: 0,
             nesting: NestingStack::default(),
-            paint_transform: Affine::IDENTITY,
             images: BTreeSet::new(),
         };
-        writeln!(source.body, "    ctx.set_transform(Affine::IDENTITY);").unwrap();
         writeln!(
             source.body,
-            "    ctx.set_paint({});",
+            "    ctx.fill(vello_common::draw::FillDraw::new(\n\
+             \x20       Rect::new(0.0, 0.0, {WIDTH}.0, {HEIGHT}.0),\n\
+             \x20       {},\n\
+             \x20   ));",
             Self::color(&scene.background)
-        )
-        .unwrap();
-        writeln!(
-            source.body,
-            "    ctx.fill_rect(&Rect::new(0.0, 0.0, {WIDTH}.0, {HEIGHT}.0));"
         )
         .unwrap();
 
@@ -87,66 +81,88 @@ impl ReplaySource {
         format!("image_{}", image.asset_name())
     }
 
-    fn set_transform(&mut self, transform: &FuzzTransform) {
-        let [a, b, c, d, e, f] = transform.to_affine().as_coeffs();
+    fn affine(affine: Affine) -> String {
+        let [a, b, c, d, e, f] = affine.as_coeffs();
+        format!("vello_common::kurbo::Affine::new([{a:?}, {b:?}, {c:?}, {d:?}, {e:?}, {f:?}])")
+    }
+
+    fn bind_transform(&mut self, transform: &FuzzTransform) {
         writeln!(
             self.body,
-            "\n    ctx.set_transform(Affine::new([{a:?}, {b:?}, {c:?}, {d:?}, {e:?}, {f:?}]));"
+            "\n    let transform = {};",
+            Self::affine(transform.to_affine())
         )
         .unwrap();
     }
 
-    fn set_fill_rule(&mut self, fill_rule: &FuzzFillRule) {
-        let fill_rule = match fill_rule {
+    fn fill_rule(fill_rule: &FuzzFillRule) -> &'static str {
+        match fill_rule {
             FuzzFillRule::NonZero => "NonZero",
             FuzzFillRule::EvenOdd => "EvenOdd",
-        };
-        writeln!(
-            self.body,
-            "    ctx.set_fill_rule(vello_common::peniko::Fill::{fill_rule});"
-        )
-        .unwrap();
+        }
     }
 
     fn draw(&mut self, draw: &DrawCommand) {
-        self.set_transform(&draw.transform);
+        self.bind_transform(&draw.transform);
+        let mut paint = self.paint(&draw.paint);
         if draw.paint.uses_paint_transform() {
-            let paint_transform = draw.paint_transform.to_affine();
-            if paint_transform != self.paint_transform {
-                let [a, b, c, d, e, f] = paint_transform.as_coeffs();
-                writeln!(
-                    self.body,
-                    "    ctx.set_paint_transform(Affine::new([{a:?}, {b:?}, {c:?}, {d:?}, {e:?}, {f:?}]));"
-                )
-                .unwrap();
-                self.paint_transform = paint_transform;
-            }
+            paint = format!(
+                "vello_common::paint::PaintRef::from({paint})\n\
+                 \x20       .with_transform({})",
+                Self::affine(draw.paint_transform.to_affine())
+            );
         }
-        let paint = self.paint(&draw.paint);
-        writeln!(self.body, "    ctx.set_paint({paint});").unwrap();
 
         match &draw.style {
-            DrawStyle::Fill(fill_rule) => {
-                self.set_fill_rule(fill_rule);
-                match &draw.shape {
-                    FuzzShape::Rect(rect) => {
-                        writeln!(self.body, "    ctx.fill_rect(&{});", Self::rect(rect)).unwrap();
-                    }
-                    FuzzShape::Path(path) => {
-                        let path = self.path(path);
-                        writeln!(self.body, "    ctx.fill_path(&{path});").unwrap();
-                    }
+            DrawStyle::Fill(fill_rule) => match &draw.shape {
+                FuzzShape::Rect(rect) => {
+                    writeln!(
+                        self.body,
+                        "    ctx.fill(\n\
+                         \x20       vello_common::draw::FillDraw::new({}, {paint}).with_transform(transform),\n\
+                         \x20   );",
+                        Self::rect(rect)
+                    )
+                    .unwrap();
                 }
-            }
+                FuzzShape::Path(path) => {
+                    let path = self.path(path);
+                    writeln!(
+                        self.body,
+                        "    ctx.fill(\n\
+                             \x20       vello_common::draw::FillDraw::new(&{path}, {paint})\n\
+                             \x20           .with_fill_rule(vello_common::peniko::Fill::{})\n\
+                             \x20           .with_transform(transform),\n\
+                             \x20   );",
+                        Self::fill_rule(fill_rule)
+                    )
+                    .unwrap();
+                }
+            },
             DrawStyle::Stroke(stroke) => {
-                writeln!(self.body, "    ctx.set_stroke({});", Self::stroke(stroke)).unwrap();
+                let stroke = Self::stroke(stroke);
                 match &draw.shape {
                     FuzzShape::Rect(rect) => {
-                        writeln!(self.body, "    ctx.stroke_rect(&{});", Self::rect(rect)).unwrap();
+                        writeln!(
+                            self.body,
+                            "    ctx.stroke(\n\
+                             \x20       vello_common::draw::StrokeDraw::new({}, &{stroke}, {paint})\n\
+                             \x20           .with_transform(transform),\n\
+                             \x20   );",
+                            Self::rect(rect)
+                        )
+                        .unwrap();
                     }
                     FuzzShape::Path(path) => {
                         let path = self.path(path);
-                        writeln!(self.body, "    ctx.stroke_path(&{path});").unwrap();
+                        writeln!(
+                            self.body,
+                            "    ctx.stroke(\n\
+                             \x20       vello_common::draw::StrokeDraw::new(&{path}, &{stroke}, {paint})\n\
+                             \x20           .with_transform(transform),\n\
+                             \x20   );"
+                        )
+                        .unwrap();
                     }
                 }
             }
@@ -154,30 +170,45 @@ impl ReplaySource {
     }
 
     fn push_clip(&mut self, clip: &ClipCommand) {
-        self.set_transform(&clip.transform);
-        self.set_fill_rule(&clip.fill_rule);
+        self.bind_transform(&clip.transform);
         match &clip.shape {
             FuzzShape::Rect(rect) => {
-                writeln!(self.body, "    ctx.push_clip_rect(&{});", Self::rect(rect)).unwrap();
+                writeln!(
+                    self.body,
+                    "    ctx.push_clip({}, transform);",
+                    Self::rect(rect)
+                )
+                .unwrap();
             }
             FuzzShape::Path(path) => {
                 let path = self.path(path);
-                writeln!(self.body, "    ctx.push_clip_path(&{path});").unwrap();
+                let clip = Self::clip(&path, &clip.fill_rule);
+                writeln!(self.body, "    ctx.push_clip({clip}, transform);").unwrap();
             }
         }
     }
 
+    fn clip(path: &str, fill_rule: &FuzzFillRule) -> String {
+        format!(
+            "vello_common::draw::Clip::new(&{path})\n\
+             \x20           .with_fill_rule(vello_common::peniko::Fill::{})",
+            Self::fill_rule(fill_rule)
+        )
+    }
+
     fn push_layer(&mut self, layer: &LayerKind) {
         match layer {
-            LayerKind::Clip(shape) => {
-                let path = match shape {
+            LayerKind::Clip(clip) => {
+                self.bind_transform(&clip.transform);
+                let path = match &clip.shape {
                     FuzzShape::Rect(rect) => format!(
                         "vello_common::kurbo::Shape::to_path(&{}, 0.1)",
                         Self::rect(rect)
                     ),
                     FuzzShape::Path(path) => self.path(path),
                 };
-                writeln!(self.body, "    ctx.push_clip_layer(&{path});").unwrap();
+                let clip = Self::clip(&path, &clip.fill_rule);
+                writeln!(self.body, "    ctx.push_clip_layer({clip}, transform);").unwrap();
             }
             LayerKind::Opacity(opacity) => {
                 let opacity = LayerKind::opacity(*opacity);
@@ -267,10 +298,10 @@ impl ReplaySource {
     fn paint(&mut self, paint: &FuzzPaint) -> String {
         match paint {
             FuzzPaint::Solid(color) => Self::color(color),
-            FuzzPaint::Gradient(gradient) => Self::gradient(gradient),
+            FuzzPaint::Gradient(gradient) => format!("&{}", Self::gradient(gradient)),
             FuzzPaint::Image(image) => {
                 self.images.insert(image.image);
-                Self::image(image)
+                format!("&{}", Self::image(image))
             }
         }
     }
@@ -480,7 +511,7 @@ pub(crate) fn write_to(scene: &FuzzScene, output: &Path) {
          {load_image_import}\
          use crate::renderer::Renderer;\n\
          use vello_common::color::{{AlphaColor, Srgb}};\n\
-         use vello_common::kurbo::{{Affine, Rect}};\n\
+         use vello_common::kurbo::Rect;\n\
          use vello_dev_macros::vello_test;\n\n\
          #[vello_test(\n\
         \x20   width = {WIDTH},\n\

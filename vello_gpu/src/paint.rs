@@ -10,7 +10,7 @@ use vello_common::TextureId;
 use vello_common::encode::{EncodedKind, EncodedPaint};
 use vello_common::image_cache::ImageCache;
 use vello_common::multi_atlas::AtlasId;
-use vello_common::paint::{ImageSource, Paint, TextureRegion, Tint, TintMode};
+use vello_common::paint::{ImageId, ImageSource, PaintHandle, TextureRegion, Tint, TintMode};
 use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
 
 const COLOR_SOURCE_PAYLOAD: u32 = 0;
@@ -33,21 +33,22 @@ pub(crate) const EXTERNAL_TEXTURE_SLOT_SHIFT: u32 = 24;
 const PAINT_TEXTURE_INDEX_MASK: u32 = (1 << EXTERNAL_TEXTURE_SLOT_SHIFT) - 1;
 
 /// Whether an image can use hardware sampling without the manual image shader.
-// TODO: Also use hardware sampling for untinted glyphs drawn from the glyph atlas or from
-// pixmaps, which only sample the glyph area and are surrounded by transparent padding. This
-// would let bitmap glyphs render without the `full_image_support` feature.
 pub(crate) fn supports_native_image(
     source: &ImageSource,
-    quality: ImageQuality,
+    sampler: &ImageSampler,
     tint: Option<Tint>,
 ) -> bool {
-    matches!(
-        source,
-        ImageSource::ExternalTexture {
-            source_region: TextureRegion::Full,
-            ..
+    let source_supported = match source {
+        // The sampler bound with the texture applies the extend modes.
+        ImageSource::ExternalTexture { source_region, .. } => *source_region == TextureRegion::Full,
+        // The image shares its texture with other images, so the shader keeps the sample
+        // position within the image, which only amounts to pad extend.
+        ImageSource::Atlas(_) | ImageSource::Pixmap(_) => {
+            sampler.x_extend == Extend::Pad && sampler.y_extend == Extend::Pad
         }
-    ) && quality != ImageQuality::High
+    };
+    source_supported
+        && sampler.quality != ImageQuality::High
         && tint.is_none_or(|tint| {
             tint.mode == TintMode::Multiply && tint.color.components[..3] == [1.0; 3]
         })
@@ -149,7 +150,7 @@ enum PaintPayload {
 /// Resolves recorded paints to their encoded GPU offsets.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PaintResolver<'a> {
-    /// Encoded non-solid paints indexed by [`Paint`].
+    /// Encoded non-solid paints indexed by [`PaintHandle`].
     encoded: &'a [EncodedPaint],
     /// GPU data offset corresponding to each encoded paint.
     gpu_offsets: &'a [u32],
@@ -194,16 +195,16 @@ impl<'a> PaintResolver<'a> {
     }
 
     #[inline]
-    pub(crate) fn pack(self, paint: &Paint) -> PackedPaint {
+    pub(crate) fn pack(self, paint: &PaintHandle) -> PackedPaint {
         match paint {
-            Paint::Solid(color) => PackedPaint {
+            PaintHandle::Solid(color) => PackedPaint {
                 payload: PaintPayload::Solid(color.as_premul_rgba8().to_u32()),
                 paint: (COLOR_SOURCE_PAYLOAD << COLOR_SOURCE_SHIFT)
                     | (PAINT_TYPE_SOLID << PAINT_TYPE_SHIFT),
                 texture_source: None,
                 opaque: color.is_opaque(),
             },
-            Paint::Indexed(indexed_paint) => {
+            PaintHandle::Indexed(indexed_paint) => {
                 let paint_id = indexed_paint.index();
                 let gpu_offset = self.gpu_offsets[paint_id];
                 let encoded_paint = &self.encoded[paint_id];
@@ -233,20 +234,10 @@ impl<'a> PaintResolver<'a> {
 
                             (paint_type, Some(TextureSourceId::External(*id, sampler)))
                         }
-                        ImageSource::Atlas(id) => {
-                            let image_resource = self.image_cache.unwrap().get(*id).unwrap();
-                            (
-                                PAINT_TYPE_IMAGE,
-                                Some(TextureSourceId::Atlas(image_resource.atlas_id)),
-                            )
-                        }
+                        ImageSource::Atlas(id) => self.pack_atlas_image(paint_id, *id),
                         ImageSource::Pixmap(pixmap) => {
                             let image_id = self.pixmap_images.unwrap().image_id(pixmap).unwrap();
-                            let image_resource = self.image_cache.unwrap().get(image_id).unwrap();
-                            (
-                                PAINT_TYPE_IMAGE,
-                                Some(TextureSourceId::Atlas(image_resource.atlas_id)),
-                            )
+                            self.pack_atlas_image(paint_id, image_id)
                         }
                     },
                     EncodedPaint::Gradient(gradient) => {
@@ -274,5 +265,151 @@ impl<'a> PaintResolver<'a> {
                 }
             }
         }
+    }
+
+    /// Returns the paint type and texture of an image paint that samples `image_id` in the atlas.
+    fn pack_atlas_image(
+        self,
+        paint_id: usize,
+        image_id: ImageId,
+    ) -> (u32, Option<TextureSourceId>) {
+        let image_resource = self.image_cache.unwrap().get(image_id).unwrap();
+        let paint_type = match &self.gpu_paints[paint_id] {
+            GpuEncodedPaint::NativeAtlasImage(_) => PAINT_TYPE_NATIVE_IMAGE,
+            GpuEncodedPaint::Image(_) => PAINT_TYPE_IMAGE,
+            _ => unreachable!("atlas image has an image GPU paint"),
+        };
+
+        (
+            paint_type,
+            Some(TextureSourceId::Atlas(image_resource.atlas_id)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        PAINT_TYPE_IMAGE, PAINT_TYPE_NATIVE_IMAGE, PAINT_TYPE_SHIFT, PaintResolver,
+        TextureSourceId, supports_native_image,
+    };
+    use crate::render::common::paint::encode_atlas_image_paint;
+    use alloc::sync::Arc;
+    use alloc::vec::Vec;
+    use vello_common::encode::{EncodedImage, EncodedPaint};
+    use vello_common::image_cache::ImageCache;
+    use vello_common::kurbo::{Affine, Vec2};
+    use vello_common::multi_atlas::AtlasConfig;
+    use vello_common::paint::{ImageSource, IndexedPaint, PaintHandle, Tint, TintMode};
+    use vello_common::peniko::{Color, Extend, ImageQuality, ImageSampler};
+    use vello_common::pixmap::Pixmap;
+
+    fn sampler(extend: Extend, quality: ImageQuality) -> ImageSampler {
+        ImageSampler {
+            x_extend: extend,
+            y_extend: extend,
+            quality,
+            alpha: 1.0,
+        }
+    }
+
+    #[test]
+    fn pixmaps_support_native_sampling_with_pad_extend_and_opacity() {
+        let pixmap = ImageSource::Pixmap(Arc::new(Pixmap::new(4, 4)));
+        let tint = |color, mode| Some(Tint { color, mode });
+        let pad = sampler(Extend::Pad, ImageQuality::Medium);
+
+        assert!(supports_native_image(&pixmap, &pad, None));
+        assert!(supports_native_image(
+            &pixmap,
+            &sampler(Extend::Pad, ImageQuality::Low),
+            tint(Color::WHITE.with_alpha(0.5), TintMode::Multiply)
+        ));
+
+        assert!(!supports_native_image(
+            &pixmap,
+            &sampler(Extend::Pad, ImageQuality::High),
+            None
+        ));
+        for extend in [Extend::Repeat, Extend::Reflect] {
+            assert!(!supports_native_image(
+                &pixmap,
+                &ImageSampler {
+                    x_extend: extend,
+                    ..pad
+                },
+                None
+            ));
+            assert!(!supports_native_image(
+                &pixmap,
+                &ImageSampler {
+                    y_extend: extend,
+                    ..pad
+                },
+                None
+            ));
+        }
+        assert!(!supports_native_image(
+            &pixmap,
+            &pad,
+            tint(Color::from_rgb8(255, 0, 0), TintMode::Multiply)
+        ));
+        assert!(!supports_native_image(
+            &pixmap,
+            &pad,
+            tint(Color::BLACK, TintMode::AlphaMask)
+        ));
+    }
+
+    /// Glyphs of all kinds are drawn from the same atlas page, so they must not need
+    /// different texture bindings, which would split them into separate draw calls.
+    #[test]
+    fn native_and_manual_atlas_images_share_a_texture_binding() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let image_id = image_cache.allocate(4, 4, 1).unwrap();
+        let image_resource = image_cache.get(image_id).unwrap();
+        let atlas_size = image_cache.atlas_manager().config().atlas_size;
+        let image = |quality, tint| EncodedImage {
+            source: ImageSource::Atlas(image_id),
+            sampler: sampler(Extend::Pad, quality),
+            may_have_transparency: true,
+            transform: Affine::IDENTITY,
+            x_advance: Vec2::new(1.0, 0.0),
+            y_advance: Vec2::new(0.0, 1.0),
+            tint,
+        };
+        let alpha_mask = Some(Tint {
+            color: Color::BLACK,
+            mode: TintMode::AlphaMask,
+        });
+        let encoded = [
+            image(ImageQuality::Low, None),
+            image(ImageQuality::Medium, None),
+            image(ImageQuality::Low, alpha_mask),
+        ]
+        .map(EncodedPaint::Image);
+        let gpu_paints = encoded
+            .iter()
+            .map(|paint| {
+                let EncodedPaint::Image(image) = paint else {
+                    unreachable!()
+                };
+                encode_atlas_image_paint(image, image_resource, atlas_size)
+            })
+            .collect::<Vec<_>>();
+        let resolver =
+            PaintResolver::new(&encoded, &[0, 3, 6], &gpu_paints).with_images(&image_cache, None);
+        let pack = |index| {
+            let packed = resolver.pack(&PaintHandle::Indexed(IndexedPaint::new(index)));
+            (
+                (packed.paint >> PAINT_TYPE_SHIFT) & 0x7,
+                packed.texture_source,
+            )
+        };
+        let atlas = Some(TextureSourceId::Atlas(image_resource.atlas_id));
+
+        assert_eq!(pack(0), (PAINT_TYPE_NATIVE_IMAGE, atlas));
+        assert_eq!(pack(1), (PAINT_TYPE_NATIVE_IMAGE, atlas));
+        assert_eq!(pack(2), (PAINT_TYPE_IMAGE, atlas));
     }
 }

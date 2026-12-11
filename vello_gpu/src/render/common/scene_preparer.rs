@@ -4,7 +4,8 @@
 //! Scene preparation shared by all backends.
 
 use super::paint::{
-    GpuEncodedPaint, encode_blurred_rounded_rect_paint, encode_gradient_paint, encode_image_paint,
+    GpuEncodedPaint, encode_atlas_image_paint, encode_blurred_rounded_rect_paint,
+    encode_gradient_paint,
 };
 use super::{DeviceLimits, ScratchBuffers};
 use crate::{
@@ -132,6 +133,7 @@ impl ScenePreparer {
             TextureRegion,
         ) -> Result<GpuEncodedPaint, RenderError>,
     ) -> Result<(), RenderError> {
+        let atlas_size = image_cache.atlas_manager().config().atlas_size;
         self.encoded_paints
             .resize_with(encoded_paints.len(), || GpuEncodedPaint::PLACEHOLDER);
         self.paint_idxs.resize(encoded_paints.len() + 1, 0);
@@ -145,7 +147,7 @@ impl ScenePreparer {
                         let image_resource = image_cache
                             .get(*id)
                             .ok_or(RenderError::MissingAtlasEntry(*id))?;
-                        encode_image_paint(img, image_resource)
+                        encode_atlas_image_paint(img, image_resource, atlas_size)
                     }
                     ImageSource::ExternalTexture {
                         id, source_region, ..
@@ -155,7 +157,7 @@ impl ScenePreparer {
                             .and_then(|pixmap_images| pixmap_images.image_id(pixmap))
                             .and_then(|id| image_cache.get(id))
                             .expect("drawn pixmaps must be uploaded before the scene is prepared");
-                        encode_image_paint(img, image_resource)
+                        encode_atlas_image_paint(img, image_resource, atlas_size)
                     }
                 },
                 EncodedPaint::Gradient(gradient) => {

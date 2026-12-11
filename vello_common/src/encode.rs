@@ -3,12 +3,12 @@
 
 //! Paints for drawing shapes.
 
-use crate::blurred_rounded_rect::BlurredRoundedRectangle;
+use crate::blurred_rounded_rect::BlurredRoundedRect;
 use crate::color::palette::css::BLACK;
 use crate::color::{ColorSpaceTag, HueDirection, Srgb, gradient};
 use crate::kurbo::{Affine, Point, Vec2};
 use crate::math::{FloatExt, compute_erf7};
-use crate::paint::{Image, ImageSource, IndexedPaint, Paint, PremulColor, Tint, TintMode};
+use crate::paint::{Image, ImageSource, IndexedPaint, PaintHandle, PremulColor, Tint, TintMode};
 use crate::peniko::{ColorStop, ColorStops, Extend, Gradient, GradientKind, ImageQuality};
 use crate::util::f32_to_u8;
 use alloc::borrow::Cow;
@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 use bytemuck::Pod;
 #[cfg(not(feature = "multithreading"))]
 use core::cell::OnceCell;
+use core::f32::consts::SQRT_2;
 use core::hash::{Hash, Hasher};
 use fearless_simd::{Simd, SimdBase, SimdFloat, SimdFrom, f32x4, f32x16, mask32x16};
 use fearless_simd_macros::simd;
@@ -63,7 +64,7 @@ pub trait EncodeExt: private::Sealed {
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
         tint: Option<Tint>,
-    ) -> Option<Paint>;
+    ) -> Option<PaintHandle>;
 }
 
 impl EncodeExt for Gradient {
@@ -73,7 +74,7 @@ impl EncodeExt for Gradient {
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
         _tint: Option<Tint>,
-    ) -> Option<Paint> {
+    ) -> Option<PaintHandle> {
         let inverse_transform = invert_paint_transform(transform)?;
 
         // Make sure that the gradient is valid and not degenerate.
@@ -234,14 +235,14 @@ impl EncodeExt for Gradient {
         let idx = paints.len();
         paints.push(encoded.into());
 
-        Some(Paint::Indexed(IndexedPaint::new(idx)))
+        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
     }
 }
 
 /// Returns a fallback paint in case the gradient is invalid.
 ///
 /// The paint will be either black or contain the color of the first stop of the gradient.
-fn validate(gradient: &Gradient) -> Result<(), Paint> {
+fn validate(gradient: &Gradient) -> Result<(), PaintHandle> {
     let black = Err(BLACK.into());
 
     // Gradients need at least two stops.
@@ -482,7 +483,7 @@ impl EncodeExt for Image {
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
         mut tint: Option<Tint>,
-    ) -> Option<Paint> {
+    ) -> Option<PaintHandle> {
         let idx = paints.len();
 
         let mut sampler = self.sampler;
@@ -531,7 +532,7 @@ impl EncodeExt for Image {
 
         paints.push(EncodedPaint::Image(encoded));
 
-        Some(Paint::Indexed(IndexedPaint::new(idx)))
+        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
     }
 }
 
@@ -557,7 +558,7 @@ impl EncodedPaint {
     }
 }
 
-impl Paint {
+impl PaintHandle {
     /// Returns whether this paint may produce non-opaque pixels.
     pub fn may_have_transparency(&self, encoded_paints: &[EncodedPaint]) -> bool {
         match self {
@@ -895,8 +896,8 @@ pub struct EncodedBlurredRoundedRectangle {
     pub recip_exponent: f32,
     /// An component for computing the blur effect.
     pub scale: f32,
-    /// An component for computing the blur effect.
-    pub std_dev_inv: f32,
+    /// `1 / (std_dev * √2)`, the factor the blur's `erf` terms scale a distance by.
+    pub recip_erf_scale: f32,
     /// An component for computing the blur effect.
     pub min_edge: f32,
     /// An component for computing the blur effect.
@@ -924,15 +925,14 @@ pub struct EncodedBlurredRoundedRectangle {
     pub y_advance: Vec2,
 }
 
-impl private::Sealed for BlurredRoundedRectangle {}
-
-impl EncodeExt for BlurredRoundedRectangle {
-    fn encode_into(
+impl BlurredRoundedRect {
+    /// Encode the rectangle into `paints`.
+    pub fn encode_into(
         &self,
         paints: &mut Vec<EncodedPaint>,
         transform: Affine,
-        _tint: Option<Tint>,
-    ) -> Option<Paint> {
+        invert: bool,
+    ) -> Option<PaintHandle> {
         let rect = {
             // Ensure rectangle has positive width/height.
             let mut rect = self.rect;
@@ -957,28 +957,30 @@ impl EncodeExt for BlurredRoundedRectangle {
         let height = rect.height() as f32;
         let radius = self.radius.min(0.5 * width.min(height));
 
+        // The approximation's constants are fitted to `erf(x / s)`, a Gaussian with standard
+        // deviation `s / √2`, so every term takes `s = std_dev * √2`.
         // To avoid divide by 0; potentially should be a bigger number for antialiasing.
-        let std_dev = self.std_dev.max(1e-6);
+        let erf_scale = SQRT_2 * self.std_dev.max(1e-6);
 
         let min_edge = width.min(height);
         let rmax = 0.5 * min_edge;
-        let r0 = radius.hypot(std_dev * 1.15).min(rmax);
-        let r1 = radius.hypot(std_dev * 2.0).min(rmax);
+        let r0 = radius.hypot(erf_scale * 1.15).min(rmax);
+        let r1 = radius.hypot(erf_scale * 2.0).min(rmax);
 
         let exponent = 2.0 * r1 / r0;
 
-        let std_dev_inv = std_dev.recip();
+        let recip_erf_scale = erf_scale.recip();
 
         // Pull in long end (make less eccentric).
         let delta = 1.25
-            * std_dev
-            * (exp(-(0.5 * std_dev_inv * width).powi(2))
-                - exp(-(0.5 * std_dev_inv * height).powi(2)));
+            * erf_scale
+            * (exp(-(0.5 * recip_erf_scale * width).powi(2))
+                - exp(-(0.5 * recip_erf_scale * height).powi(2)));
         let w = width + delta.min(0.0);
         let h = height - delta.max(0.0);
 
         let recip_exponent = exponent.recip();
-        let scale = 0.5 * compute_erf7(std_dev_inv * 0.5 * (w.max(h) - 0.5 * radius));
+        let scale = 0.5 * compute_erf7(recip_erf_scale * 0.5 * (w.max(h) - 0.5 * radius));
 
         let encoded = EncodedBlurredRoundedRectangle {
             exponent,
@@ -987,9 +989,9 @@ impl EncodeExt for BlurredRoundedRectangle {
             height,
             scale,
             r1,
-            std_dev_inv,
+            recip_erf_scale,
             min_edge,
-            invert: self.invert,
+            invert,
             color: PremulColor::from_alpha_color(self.color),
             w,
             h,
@@ -1001,7 +1003,7 @@ impl EncodeExt for BlurredRoundedRectangle {
         let idx = paints.len();
         paints.push(encoded.into());
 
-        Some(Paint::Indexed(IndexedPaint::new(idx)))
+        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
     }
 }
 
@@ -1227,7 +1229,7 @@ mod private {
 mod tests {
     use super::{EncodeExt, EncodedPaint, Gradient};
     use crate::TextureId;
-    use crate::blurred_rounded_rect::BlurredRoundedRectangle;
+    use crate::blurred_rounded_rect::BlurredRoundedRect;
     use crate::color::DynamicColor;
     use crate::color::palette::css::{BLACK, BLUE, GREEN};
     use crate::kurbo::{Affine, Point, Rect};
@@ -1596,14 +1598,13 @@ mod tests {
                 "invalid gradient with {transform:?}"
             );
             assert_eq!(
-                BlurredRoundedRectangle {
+                BlurredRoundedRect {
                     rect: Rect::new(0.0, 0.0, 10.0, 10.0),
-                    color: GREEN,
                     radius: 2.0,
                     std_dev: 1.0,
-                    invert: false,
+                    color: GREEN,
                 }
-                .encode_into(&mut paints, transform, None),
+                .encode_into(&mut paints, transform, false),
                 None,
                 "blurred rect with {transform:?}"
             );

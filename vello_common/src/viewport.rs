@@ -55,6 +55,11 @@ impl ViewportState {
         self.strip_generator.height()
     }
 
+    /// The accumulated shift that the pushed root viewports apply to their contents.
+    pub fn root_transform(&self) -> Affine {
+        self.clip_state.active_shift()
+    }
+
     /// Return the current clip path and its known shape.
     pub fn clip(&self) -> Option<ClipRef<'_>> {
         self.clip_state.get()

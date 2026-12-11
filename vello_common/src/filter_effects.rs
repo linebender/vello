@@ -683,18 +683,11 @@ impl FilterPrimitive {
                 dx,
                 dy,
                 ..
-            } => {
-                let blur_radius = blur_radius(*std_deviation);
-                let dx = -f64::from(*dx);
-                let dy = -f64::from(*dy);
-
-                Rect::new(
-                    (dx - blur_radius).min(0.0),
-                    (dy - blur_radius).min(0.0),
-                    (dx + blur_radius).max(0.0),
-                    (dy + blur_radius).max(0.0),
-                )
-            }
+            } => compose_expansions(
+                // The renderers offset the source before blurring it.
+                Self::Offset { dx: *dx, dy: *dy }.source_expansion(),
+                Self::gaussian_blur(*std_deviation, EdgeMode::None).source_expansion(),
+            ),
             _ => self.filter_expansion(),
         }
     }
@@ -732,7 +725,7 @@ mod expansion_tests {
     }
 
     #[test]
-    fn drop_shadow_expansion_combines_blur_and_offset_tightly() {
+    fn drop_shadow_expansion_combines_blur_and_offset() {
         let p = FilterPrimitive::DropShadow {
             dx: 20.0,
             dy: -10.0,
@@ -742,7 +735,7 @@ mod expansion_tests {
         };
 
         assert_eq!(p.filter_expansion(), Rect::new(-4.0, -34.0, 44.0, 14.0));
-        assert_eq!(p.source_expansion(), Rect::new(-44.0, -14.0, 4.0, 34.0));
+        assert_eq!(p.source_expansion(), Rect::new(-44.0, -24.0, 24.0, 34.0));
     }
 
     #[test]

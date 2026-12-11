@@ -9,7 +9,7 @@
 //! - `RadialScene`:
 //!     - `two_point_radial` method from `https://github.com/linebender/vello/blob/0f3ef03a823eb10b0d7a60164e286cde77ffa222/examples/scenes/src/test_scenes.rs#L882`
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext, StrokeDraw};
 use smallvec::smallvec;
 use vello_common::color::palette::css::{BLACK, BLUE, LIME, RED, WHITE, YELLOW};
 use vello_common::kurbo::{Affine, Ellipse, Point, Rect, Shape, Stroke};
@@ -122,9 +122,10 @@ impl ExampleScene for GradientExtendScene {
                 }
             };
 
-            ctx.set_transform(transform);
-            ctx.set_paint(gradient);
-            ctx.fill_rect(&Rect::new(0.0, 0.0, width, height));
+            ctx.fill(
+                FillDraw::new(Rect::new(0.0, 0.0, width, height), &gradient)
+                    .with_transform(transform),
+            );
         }
 
         let extend_modes = [Extend::Pad, Extend::Repeat, Extend::Reflect];
@@ -193,9 +194,9 @@ impl ExampleScene for RadialScene {
             let width = 400.0;
             let height = 200.0;
 
-            ctx.set_transform(transform);
-            ctx.set_paint(WHITE);
-            ctx.fill_rect(&Rect::new(0.0, 0.0, width, height));
+            ctx.fill(
+                FillDraw::new(Rect::new(0.0, 0.0, width, height), WHITE).with_transform(transform),
+            );
 
             let gradient = Gradient {
                 kind: RadialGradientPosition {
@@ -210,16 +211,31 @@ impl ExampleScene for RadialScene {
                 ..Default::default()
             };
 
-            ctx.set_paint(gradient);
-            ctx.fill_rect(&Rect::new(0.0, 0.0, width, height));
+            ctx.fill(
+                FillDraw::new(Rect::new(0.0, 0.0, width, height), &gradient)
+                    .with_transform(transform),
+            );
 
             // Draw stroke circles showing the gradient extents
             let r0 = r0 as f64 - 1.0;
             let r1 = r1 as f64 - 1.0;
-            ctx.set_paint(BLACK);
-            ctx.set_stroke(Stroke::new(1.0));
-            ctx.stroke_path(&Ellipse::new((x0, y0), (r0, r0), 0.0).to_path(0.1));
-            ctx.stroke_path(&Ellipse::new((x1, y1), (r1, r1), 0.0).to_path(0.1));
+            let stroke = Stroke::new(1.0);
+            ctx.stroke(
+                StrokeDraw::new(
+                    &Ellipse::new((x0, y0), (r0, r0), 0.0).to_path(0.1),
+                    &stroke,
+                    BLACK,
+                )
+                .with_transform(transform),
+            );
+            ctx.stroke(
+                StrokeDraw::new(
+                    &Ellipse::new((x1, y1), (r1, r1), 0.0).to_path(0.1),
+                    &stroke,
+                    BLACK,
+                )
+                .with_transform(transform),
+            );
         }
 
         // These demonstrate radial gradient patterns similar to the examples shown

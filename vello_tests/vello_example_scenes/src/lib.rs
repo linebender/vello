@@ -25,12 +25,12 @@ pub mod svg;
 pub mod text;
 
 use glifo::GlyphRunBackend;
+pub use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, Layer, StrokeDraw};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
 pub use vello_common::kurbo::{BezPath, Rect, Shape, Stroke};
-pub use vello_common::mask::Mask;
 use vello_common::paint::ImageSource;
-pub use vello_common::paint::{Paint, PaintType};
+pub use vello_common::paint::{Paint, PaintRef};
 pub use vello_common::peniko::{BlendMode, Fill, FontData, ImageQuality};
 #[cfg(feature = "cpu")]
 use vello_cpu::{RenderContext, Resources as CpuResources};
@@ -60,52 +60,32 @@ pub trait RenderingContext: Sized {
     fn width(&self) -> u16;
     /// Height of the render target in pixels.
     fn height(&self) -> u16;
-
-    /// Set the current transform.
-    fn set_transform(&mut self, transform: Affine);
-    /// Set the current paint transform.
-    fn set_paint_transform(&mut self, transform: Affine);
-    /// Set the current fill rule.
-    fn set_fill_rule(&mut self, fill_rule: Fill);
-    /// Set the current paint.
-    fn set_paint(&mut self, paint: impl Into<PaintType>);
-    /// Set the current filter effect.
-    fn set_filter_effect(&mut self, filter: Filter);
-    /// Reset the current filter effect.
-    fn reset_filter_effect(&mut self);
-    /// Push a filter layer.
-    fn push_filter_layer(&mut self, filter: Filter);
-    /// Set the current stroke style.
-    fn set_stroke(&mut self, stroke: Stroke);
-    /// Fill a path with the current paint.
-    fn fill_path(&mut self, path: &BezPath);
-    /// Stroke a path with the current paint and stroke style.
-    fn stroke_path(&mut self, path: &BezPath);
-    /// Fill a rectangle with the current paint.
-    fn fill_rect(&mut self, rect: &Rect);
-    /// Fill a blurred rounded rectangle with the current solid paint.
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32);
+    /// Fill a shape.
+    fn fill(&mut self, draw: FillDraw<'_>);
+    /// Stroke a shape.
+    fn stroke(&mut self, draw: StrokeDraw<'_>);
+    /// Fill a blurred rounded rectangle.
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>);
     /// Create a glyph run builder for text rendering.
     fn glyph_run<'a>(
         &'a mut self,
         resources: &'a mut Self::Resources,
         font: &FontData,
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
     ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>>;
-    /// Push a clip layer.
-    fn push_clip_layer(&mut self, path: &BezPath);
-    /// Push a clip path.
-    fn push_clip_path(&mut self, path: &BezPath);
-    /// Push a rectangular clip path.
-    fn push_clip_rect(&mut self, rect: &Rect);
-    /// Push a layer with blend mode, alpha, etc.
-    fn push_layer(
-        &mut self,
-        clip: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        alpha: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    );
+    /// Push a layer.
+    fn push_layer(&mut self, layer: Layer<'_>, transform: Affine);
+    /// Push a layer that clips to `clip`.
+    fn push_clip_layer<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        self.push_layer(Layer::default().with_clip(clip), transform);
+    }
+    /// Push a layer that applies `filter`.
+    fn push_filter_layer(&mut self, filter: Filter, transform: Affine) {
+        self.push_layer(Layer::default().with_filter(filter), transform);
+    }
+    /// Push a clip shape.
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine);
     /// Pop the current layer.
     fn pop_layer(&mut self);
     /// Pop the most recently pushed clip path or clip rectangle.
@@ -125,87 +105,38 @@ impl RenderingContext for RenderContext {
         self.height()
     }
 
-    fn set_transform(&mut self, transform: Affine) {
-        self.set_transform(transform);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        Self::fill(self, draw);
     }
 
-    fn set_paint(&mut self, paint: impl Into<PaintType>) {
-        self.set_paint(paint);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        Self::stroke(self, draw);
     }
 
-    fn set_paint_transform(&mut self, transform: Affine) {
-        self.set_paint_transform(transform);
-    }
-
-    fn set_fill_rule(&mut self, fill_rule: Fill) {
-        self.set_fill_rule(fill_rule);
-    }
-
-    fn set_filter_effect(&mut self, filter: Filter) {
-        self.set_filter_effect(filter);
-    }
-
-    fn reset_filter_effect(&mut self) {
-        self.reset_filter_effect();
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        self.push_filter_layer(filter);
-    }
-
-    fn set_stroke(&mut self, stroke: Stroke) {
-        self.set_stroke(stroke);
-    }
-
-    fn fill_path(&mut self, path: &BezPath) {
-        self.fill_path(path);
-    }
-
-    fn stroke_path(&mut self, path: &BezPath) {
-        self.stroke_path(path);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.fill_rect(rect);
-    }
-
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        self.fill_blurred_rounded_rect(rect, radius, std_dev);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        Self::fill_blurred_rounded_rect(self, draw);
     }
 
     fn glyph_run<'a>(
         &'a mut self,
         resources: &'a mut Self::Resources,
         font: &FontData,
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
     ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
-        self.glyph_run(resources, font)
+        self.glyph_run(resources, font, paint, transform, None)
     }
 
-    fn push_clip_layer(&mut self, path: &BezPath) {
-        self.push_clip_layer(path);
-    }
-
-    fn push_layer(
-        &mut self,
-        clip: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        alpha: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    ) {
-        self.push_layer(clip, blend_mode, alpha, mask, filter);
+    fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        self.push_layer(layer, transform);
     }
 
     fn pop_layer(&mut self) {
         self.pop_layer();
     }
 
-    fn push_clip_path(&mut self, path: &BezPath) {
-        Self::push_clip_path(self, path);
-    }
-
-    fn push_clip_rect(&mut self, rect: &Rect) {
-        Self::push_clip_rect(self, rect);
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        Self::push_clip(self, clip, transform);
     }
 
     fn pop_clip(&mut self) {
@@ -225,87 +156,38 @@ impl RenderingContext for Scene {
         self.height()
     }
 
-    fn set_transform(&mut self, transform: Affine) {
-        self.set_transform(transform);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        Self::fill(self, draw);
     }
 
-    fn set_filter_effect(&mut self, filter: Filter) {
-        self.set_filter_effect(filter);
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        Self::stroke(self, draw);
     }
 
-    fn reset_filter_effect(&mut self) {
-        self.reset_filter_effect();
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        self.push_filter_layer(filter);
-    }
-
-    fn set_paint(&mut self, paint: impl Into<PaintType>) {
-        self.set_paint(paint);
-    }
-
-    fn set_paint_transform(&mut self, transform: Affine) {
-        self.set_paint_transform(transform);
-    }
-
-    fn set_fill_rule(&mut self, fill_rule: Fill) {
-        self.set_fill_rule(fill_rule);
-    }
-
-    fn set_stroke(&mut self, stroke: Stroke) {
-        self.set_stroke(stroke);
-    }
-
-    fn fill_path(&mut self, path: &BezPath) {
-        self.fill_path(path);
-    }
-
-    fn stroke_path(&mut self, path: &BezPath) {
-        self.stroke_path(path);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.fill_rect(rect);
-    }
-
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        self.fill_blurred_rounded_rect(rect, radius, std_dev);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        Self::fill_blurred_rounded_rect(self, draw);
     }
 
     fn glyph_run<'a>(
         &'a mut self,
         resources: &'a mut Self::Resources,
         font: &FontData,
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
     ) -> glifo::GlyphRunBuilder<'a, Self::GlyphRunBackend<'a>> {
-        self.glyph_run(resources, font)
+        self.glyph_run(resources, font, paint, transform)
     }
 
-    fn push_clip_layer(&mut self, path: &BezPath) {
-        self.push_clip_layer(path);
-    }
-
-    fn push_layer(
-        &mut self,
-        clip: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        alpha: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    ) {
-        self.push_layer(clip, blend_mode, alpha, mask, filter);
+    fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        self.push_layer(layer, transform);
     }
 
     fn pop_layer(&mut self) {
         self.pop_layer();
     }
 
-    fn push_clip_path(&mut self, path: &BezPath) {
-        Self::push_clip_path(self, path);
-    }
-
-    fn push_clip_rect(&mut self, rect: &Rect) {
-        Self::push_clip_rect(self, rect);
+    fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        Self::push_clip(self, clip, transform);
     }
 
     fn pop_clip(&mut self) {

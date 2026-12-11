@@ -15,14 +15,22 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images.
+- Pixmap images that use pad extend, nearest or bilinear sampling, and no tint other than opacity are sampled with the GPU's texture sampler, and no longer require the `full_image_support` feature. This includes bitmap glyphs drawn without glyph atlas caching.
 
 ### Changed
 
-- Non-isolated clips (`push_clip_path` and `push_clip_rect`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
+- Non-isolated clips (`push_clip`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
 - Breaking change: `pop_clip` panics for a clip pushed outside the current layer, and `pop_layer` panics while clips pushed inside the layer are still active. ([#2113][] by [@LaurenzV][])
+- Breaking change: `Scene` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, and `stroke` takes a `StrokeDraw` and replaces `stroke_path` and `stroke_rect`. Both hold the shape, the paint as a `PaintRef` and the transform. `glyph_run` takes the paint as a `PaintRef` and the transform. `push_clip` takes a `Clip` and a transform and replaces `push_clip_path` and `push_clip_rect`. Layers are pushed with `push_layer` and a `Layer`, and the state setters and getters, `set_filter_effect`, the `push_*_layer` shortcuts and `save_current_state`, `take_current_state` and `restore_state` have been removed. Unsupported paints and destructive blend modes now panic when drawing instead of when set, and draws and layers with a mask panic. ([#2121][] by [@LaurenzV][])
+- Breaking change: `Scene` no longer implements `glifo::DrawSink` and `glifo::GlyphRenderer`. Use `Scene::glyph_run` to draw glyphs. ([#2121][] by [@LaurenzV][])
+- Breaking change: Anti-aliasing is disabled per draw or clip with `aliasing_threshold` on `FillDraw`, `StrokeDraw` and `Clip` instead of `set_aliasing_threshold`. Glyphs and blurred rounded rectangles are always anti-aliased. ([#2121][] by [@LaurenzV][])
+- Breaking change: `Scene::fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, which holds the `BlurredRoundedRect` with its color, and replaces `Scene::fill_blurred_rounded_rect_in`. Set its path to fill a path with the blurred rounded rectangle. No paint transform is applied to it. ([#2121][] by [@LaurenzV][])
+- Breaking change: The stroke is passed in a `StrokeDraw` instead of being set with `set_stroke`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. ([#2121][] by [@LaurenzV][])
 
 ### Fixed
 
+- Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
+- Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
 - `ClearSettings::Rects` uses the unquantized premultiplied color, as `ClearSettings::Viewport` does, instead of an 8-bit approximation. ([#2154][] by [@AdrianEddy][])
 
 ## [0.5.0][] - 2026-12-07
@@ -350,6 +358,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [@upsuper]: https://github.com/upsuper
 [@waywardmonkeys]: https://github.com/waywardmonkeys
 [@xStrom]: https://github.com/xStrom
+[@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@zlstringham]: https://github.com/zlstringham
 
 [#1203]: https://github.com/linebender/vello/pull/1203
@@ -511,6 +520,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2051]: https://github.com/linebender/vello/pull/2051
 [#2058]: https://github.com/linebender/vello/pull/2058
 [#2061]: https://github.com/linebender/vello/pull/2061
+[#2062]: https://github.com/linebender/vello/pull/2062
 [#2070]: https://github.com/linebender/vello/pull/2070
 [#2078]: https://github.com/linebender/vello/pull/2078
 [#2082]: https://github.com/linebender/vello/pull/2082
@@ -520,6 +530,8 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2108]: https://github.com/linebender/vello/pull/2108
 [#2113]: https://github.com/linebender/vello/pull/2113
+[#2121]: https://github.com/linebender/vello/pull/2121
+[#2150]: https://github.com/linebender/vello/pull/2150
 [#2154]: https://github.com/linebender/vello/pull/2154
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD

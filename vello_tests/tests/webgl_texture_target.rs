@@ -6,6 +6,7 @@
 
 use vello_common::color::palette::css::{BLUE, RED};
 use vello_common::color::{AlphaColor, Srgb};
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::Rect;
 use vello_common::paint::{Image, ImageSource, TextureRegion};
 use vello_common::peniko::ImageSampler;
@@ -39,8 +40,7 @@ fn nested_rects(colors: &[AlphaColor<Srgb>]) -> Scene {
     for (inset, color) in colors.iter().enumerate() {
         let inset = inset as f64;
         let end = f64::from(SIZE) - inset;
-        scene.set_paint(*color);
-        scene.fill_rect(&Rect::new(inset, inset, end, end));
+        scene.fill(FillDraw::new(Rect::new(inset, inset, end, end), *color));
     }
     scene
 }
@@ -135,11 +135,14 @@ fn texture_target_rejects_sampling_from_itself() {
     bindings.insert(texture_id, texture, SIZE, SIZE);
 
     let mut scene = Scene::new(SIZE, SIZE);
-    scene.set_paint(Image {
+    let image = Image {
         image: ImageSource::external_texture(texture_id, TextureRegion::Full, false),
         sampler: ImageSampler::default(),
-    });
-    scene.fill_rect(&Rect::new(0.0, 0.0, f64::from(SIZE), f64::from(SIZE)));
+    };
+    scene.fill(FillDraw::new(
+        Rect::new(0.0, 0.0, f64::from(SIZE), f64::from(SIZE)),
+        &image,
+    ));
 
     let result = renderer.render(
         &scene,
@@ -166,10 +169,11 @@ fn flip_y_controls_row_order() {
 
     let (width, half) = (f64::from(SIZE), f64::from(SIZE / 2));
     let mut scene = Scene::new(SIZE, SIZE);
-    scene.set_paint(RED);
-    scene.fill_rect(&Rect::new(0.0, 0.0, width, half));
-    scene.set_paint(BLUE);
-    scene.fill_rect(&Rect::new(0.0, half, width, f64::from(SIZE)));
+    scene.fill(FillDraw::new(Rect::new(0.0, 0.0, width, half), RED));
+    scene.fill(FillDraw::new(
+        Rect::new(0.0, half, width, f64::from(SIZE)),
+        BLUE,
+    ));
 
     for flip_y in [true, false] {
         let mut options = WebGlRenderOptions::default();

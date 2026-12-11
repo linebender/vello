@@ -19,6 +19,9 @@ This release has an [MSRV][] of 1.89.
 ### Changed
 
 - Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing.
+- Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. ([#2121][] by [@LaurenzV][])
+- Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. `DrawSink::fill` takes a `FillDraw` and replaces `set_transform`, `set_paint`, `set_paint_transform`, `fill_path` and `fill_rect`. `push_clip_layer` and `push_clip` take a `Clip` and a transform, `push_clip` replaces `push_clip_path` and `push_clip_rect`, and `pop_clip_path` has been renamed to `pop_clip`. `GlyphRenderer::stroke` takes a `StrokeDraw` and replaces `stroke_path`, and the state methods of `GlyphRenderer` have been removed. ([#2121][] by [@LaurenzV][])
+- Breaking change: `GlyphRunBuilder::new` takes the paint of the run as a `PaintRef` instead of its paint transform. `AtlasPaint` has been removed, `AtlasCommand` records the paint and transform of each command, and `AtlasCommand::PopClipPath` has been renamed to `PopClip`. ([#2121][] by [@LaurenzV][])
 
 ### Fixed
 
@@ -134,6 +137,7 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#2049]: https://github.com/linebender/vello/pull/2049
 [#2050]: https://github.com/linebender/vello/pull/2050
 [#2102]: https://github.com/linebender/vello/pull/2102
+[#2121]: https://github.com/linebender/vello/pull/2121
 [#2127]: https://github.com/linebender/vello/pull/2127
 
 [Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.6.0...HEAD

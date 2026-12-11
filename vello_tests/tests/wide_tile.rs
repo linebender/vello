@@ -3,11 +3,12 @@
 
 //! Legacy tests for the former wide-tile-based Vello Hybrid architecture.
 
-use crate::renderer::Renderer;
+use crate::renderer::{Layer, Renderer};
 use crate::util::{stops_blue_green_red_yellow, stops_green_blue};
 use vello_common::color::palette::css::{BLUE, GREEN, LIME, RED};
+use vello_common::draw::FillDraw;
 use vello_common::filter_effects::{Filter, FilterPrimitive};
-use vello_common::kurbo::{BezPath, Point, Rect, Shape};
+use vello_common::kurbo::{Affine, BezPath, Point, Rect, Shape};
 use vello_common::peniko::{Color, Extend, Fill, Gradient};
 use vello_common::tile::Tile;
 use vello_cpu::peniko::LinearGradientPosition;
@@ -23,9 +24,8 @@ fn wide_tile_clip_single_wide_tile(ctx: &mut impl Renderer) {
 
     for (i, color) in colors.iter().enumerate() {
         let clip_rect = Rect::new((i as f64) * OFFSET, 0.0, WIDTH, HEIGHT);
-        ctx.push_clip_layer(&clip_rect.to_path(0.1));
-        ctx.set_paint(*color);
-        ctx.fill_rect(&Rect::new(0.0, 0.0, WIDTH, HEIGHT));
+        ctx.push_clip_layer(&clip_rect.to_path(0.1), Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, WIDTH, HEIGHT), *color));
     }
     for _ in colors.iter() {
         ctx.pop_layer();
@@ -35,7 +35,10 @@ fn wide_tile_clip_single_wide_tile(ctx: &mut impl Renderer) {
 // See <https://github.com/linebender/vello/pull/975#issuecomment-2858372366>
 #[vello_test(no_ref)]
 fn wide_tile_clip_completely_in_out_of_bounds_wide_tile(ctx: &mut impl Renderer) {
-    ctx.push_clip_layer(&Rect::new(300.0, 8.0, 350.0, 48.0).to_path(0.1));
+    ctx.push_clip_layer(
+        &Rect::new(300.0, 8.0, 350.0, 48.0).to_path(0.1),
+        Affine::IDENTITY,
+    );
     ctx.pop_layer();
 }
 
@@ -58,9 +61,8 @@ fn wide_tile_filter_with_complex_paint_and_wide_tile_shift(ctx: &mut impl Render
         ..Default::default()
     };
 
-    ctx.push_filter_layer(filter);
-    ctx.set_paint(gradient);
-    ctx.fill_rect(&Rect::new(256.0, 0.0, 612.0, 4.0));
+    ctx.push_filter_layer(filter, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(256.0, 0.0, 612.0, 4.0), &gradient));
     ctx.pop_layer();
 }
 
@@ -78,8 +80,7 @@ fn wide_tile_gradient_on_3_wide_tiles(ctx: &mut impl Renderer) {
         ..Default::default()
     };
 
-    ctx.set_paint(gradient);
-    ctx.fill_rect(&rect);
+    ctx.fill(FillDraw::new(rect, &gradient));
 }
 
 #[vello_test(width = 256, height = 4, no_ref)]
@@ -92,59 +93,71 @@ fn wide_tile_shape_at_wide_tile_boundary(ctx: &mut impl Renderer) {
     path.line_to((248.0, 2.0));
     path.close_path();
 
-    ctx.set_fill_rule(Fill::EvenOdd);
-    ctx.set_paint(LIME);
-    ctx.fill_path(&path);
+    ctx.fill(FillDraw::new(&path, LIME).with_fill_rule(Fill::EvenOdd));
 }
 
 #[vello_test]
 fn wide_tile_issue_fast_path_strips_in_later_round(ctx: &mut impl Renderer) {
-    ctx.push_layer(None, None, None, None, None);
-    ctx.push_layer(None, None, None, None, None);
-    ctx.push_layer(None, None, None, None, None);
-    ctx.set_paint(Color::from_rgba8(0, 0, 255, 255));
-    ctx.fill_rect(&Rect::new(10.0, 10.0, 70.0, 70.0));
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(
+        Rect::new(10.0, 10.0, 70.0, 70.0),
+        Color::from_rgba8(0, 0, 255, 255),
+    ));
     ctx.pop_layer();
     ctx.pop_layer();
     ctx.pop_layer();
 
-    ctx.set_paint(Color::from_rgba8(255, 0, 0, 255));
-    ctx.fill_rect(&Rect::new(30.0, 30.0, 90.0, 90.0));
+    ctx.fill(FillDraw::new(
+        Rect::new(30.0, 30.0, 90.0, 90.0),
+        Color::from_rgba8(255, 0, 0, 255),
+    ));
 }
 
 #[vello_test]
 fn wide_tile_issue_coarse_batch_in_later_round(ctx: &mut impl Renderer) {
-    ctx.push_layer(None, None, None, None, None);
-    ctx.push_layer(None, None, None, None, None);
-    ctx.push_layer(None, None, None, None, None);
-    ctx.set_paint(Color::from_rgba8(0, 0, 255, 255));
-    ctx.fill_rect(&Rect::new(10.0, 10.0, 70.0, 70.0));
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(
+        Rect::new(10.0, 10.0, 70.0, 70.0),
+        Color::from_rgba8(0, 0, 255, 255),
+    ));
     ctx.pop_layer();
     ctx.pop_layer();
     ctx.pop_layer();
 
-    ctx.push_layer(None, None, None, None, None);
-    ctx.set_paint(Color::from_rgba8(255, 0, 0, 255));
-    ctx.fill_rect(&Rect::new(30.0, 30.0, 90.0, 90.0));
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(
+        Rect::new(30.0, 30.0, 90.0, 90.0),
+        Color::from_rgba8(255, 0, 0, 255),
+    ));
     ctx.pop_layer();
 }
 
 #[vello_test]
 fn wide_tile_issue_fast_path_strips_and_coarse_batch_in_later_round(ctx: &mut impl Renderer) {
-    ctx.push_layer(None, None, None, None, None);
-    ctx.push_layer(None, None, None, None, None);
-    ctx.push_layer(None, None, None, None, None);
-    ctx.set_paint(Color::from_rgba8(0, 0, 255, 255));
-    ctx.fill_rect(&Rect::new(25.0, 10.0, 75.0, 60.0));
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(
+        Rect::new(25.0, 10.0, 75.0, 60.0),
+        Color::from_rgba8(0, 0, 255, 255),
+    ));
     ctx.pop_layer();
     ctx.pop_layer();
     ctx.pop_layer();
 
-    ctx.set_paint(Color::from_rgba8(0, 255, 0, 255));
-    ctx.fill_rect(&Rect::new(10.0, 40.0, 60.0, 90.0));
+    ctx.fill(FillDraw::new(
+        Rect::new(10.0, 40.0, 60.0, 90.0),
+        Color::from_rgba8(0, 255, 0, 255),
+    ));
 
-    ctx.push_layer(None, None, None, None, None);
-    ctx.set_paint(Color::from_rgba8(255, 0, 0, 255));
-    ctx.fill_rect(&Rect::new(40.0, 40.0, 90.0, 90.0));
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(
+        Rect::new(40.0, 40.0, 90.0, 90.0),
+        Color::from_rgba8(255, 0, 0, 255),
+    ));
     ctx.pop_layer();
 }

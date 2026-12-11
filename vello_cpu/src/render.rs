@@ -19,21 +19,18 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
-use vello_common::blurred_rounded_rect::BlurredRoundedRectangle;
+use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::color::{AlphaColor, Srgb};
-use vello_common::encode::{EncodeExt, EncodedPaint, invert_paint_transform};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
+use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
-use vello_common::filter_effects::Filter;
-use vello_common::kurbo::{Affine, BezPath, Rect, Stroke};
-use vello_common::mask::Mask;
-use vello_common::paint::{ImageId, ImageResolver, Paint, PaintType, Tint};
-use vello_common::peniko::color::palette::css::BLACK;
-use vello_common::peniko::{BlendMode, Fill};
+use vello_common::kurbo::{Affine, BezPath, Rect};
+use vello_common::mask::OwnedMask;
+use vello_common::paint::{BrushRef, ImageId, ImageResolver, PaintHandle, PaintRef};
+use vello_common::peniko::Fill;
 use vello_common::pixmap::{Pixmap, PixmapMut};
-use vello_common::render_state::RenderState;
 use vello_common::reset::ResetOptions;
-use vello_common::transforms::{RootTransforms, Transforms};
 use vello_common::util::into_fast_path_rect;
 
 /// Persistent resources required by Vello CPU for rendering.
@@ -155,30 +152,16 @@ impl Default for RasterizerSettings {
 
 /// A render context for CPU-based 2D graphics rendering.
 ///
-/// This is the main entry point for drawing operations. It maintains the current
-/// rendering state (transforms, paint, stroke, etc.) and dispatches drawing commands
-/// to the underlying rasterization engine.
+/// This is the main entry point for drawing operations.
 #[derive(Debug)]
 pub struct RenderContext {
     /// Width of the render target in pixels.
     pub(crate) width: u16,
     /// Height of the render target in pixels.
     pub(crate) height: u16,
-    /// The current rendering state.
-    pub(crate) state: RenderState,
-    root_transforms: RootTransforms,
-    /// The current mask in place.
-    pub(crate) mask: Option<Mask>,
     /// Temporary path buffer to avoid repeated allocations.
     pub(crate) temp_path: BezPath,
-    /// Optional threshold for aliasing.
-    pub(crate) aliasing_threshold: Option<u8>,
     pub(crate) encoded_paints: Vec<EncodedPaint>,
-    pub(crate) filter: Option<Filter>,
-    #[cfg_attr(
-        not(feature = "text"),
-        allow(dead_code, reason = "used when the `text` feature is enabled")
-    )]
     pub(crate) render_settings: RenderSettings,
     dispatcher: Box<dyn Dispatcher>,
 }
@@ -233,188 +216,103 @@ impl RenderContext {
         let dispatcher: Box<dyn Dispatcher> =
             { Box::new(SingleThreadedDispatcher::new(width, height, settings.level)) };
 
-        let encoded_paints = vec![];
-        let temp_path = BezPath::new();
-        let aliasing_threshold = None;
-
         Self {
             width,
             height,
             dispatcher,
-            state: RenderState::default(),
-            root_transforms: RootTransforms::default(),
-            aliasing_threshold,
             render_settings: settings,
-            mask: None,
-            temp_path,
-            encoded_paints,
-            filter: None,
+            temp_path: BezPath::new(),
+            encoded_paints: vec![],
         }
     }
 
-    fn transforms(&self) -> &Transforms {
-        &self.state.transforms
+    fn path_transform(&self, transform: Affine) -> Affine {
+        self.dispatcher.root_transform() * transform
     }
 
-    fn transforms_mut(&mut self) -> &mut Transforms {
-        &mut self.state.transforms
-    }
-
-    /// Returns `None` if the current paint cannot cover any pixels (see [`Self::paint_has_area`]).
-    fn encode_current_paint(&mut self) -> Option<Paint> {
-        match self.state.paint.clone() {
-            PaintType::Solid(s) => Some(s.into()),
-            PaintType::Gradient(g) => {
-                let transform = self
-                    .root_transforms
-                    .effective_paint_transform(self.transforms());
+    fn encode_paint(&mut self, paint: PaintRef<'_>, path_transform: Affine) -> Option<PaintHandle> {
+        let transform = path_transform * paint.transform;
+        match paint.brush {
+            BrushRef::Solid(s) => Some(s.into()),
+            BrushRef::Gradient(g) => {
                 // TODO: Add caching?
                 g.encode_into(&mut self.encoded_paints, transform, None)
             }
-            PaintType::Image(i) => {
-                let transform = self
-                    .root_transforms
-                    .effective_paint_transform(self.transforms());
-                i.encode_into(&mut self.encoded_paints, transform, self.state.tint)
+            BrushRef::Image(i) => i
+                .image
+                .encode_into(&mut self.encoded_paints, transform, i.tint),
+        }
+    }
+
+    /// Fill a shape.
+    pub fn fill(&mut self, draw: FillDraw<'_>) {
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = self.encode_paint(draw.paint, transform) else {
+            return;
+        };
+        let blend_mode = draw.paint.blend_mode;
+        let mask = draw.mask.map(OwnedMask::from);
+
+        match draw.shape {
+            DrawShape::Rect(rect) => {
+                // Fast path: Use optimized rect filling if we have no skew in the path transform
+                // and anti-aliasing is enabled.
+                // TODO: Maybe also support no anti-aliasing in the fast path
+                if let Some(transformed_rect) =
+                    into_fast_path_rect(rect, &transform, draw.aliasing_threshold)
+                {
+                    self.dispatcher
+                        .fill_rect_fast(&transformed_rect, encoded, blend_mode, mask);
+                } else {
+                    // Fall back to path-based rendering for rotated/skewed transforms.
+                    self.rect_to_temp_path(&rect);
+                    self.dispatcher.fill_path(
+                        &self.temp_path,
+                        draw.fill_rule,
+                        transform,
+                        encoded,
+                        blend_mode,
+                        draw.aliasing_threshold,
+                        mask,
+                    );
+                }
             }
-        }
-    }
-
-    /// Whether the effective paint transform maps paint space onto a non-zero area.
-    ///
-    /// A singular transform collapses images, gradients and blurred rectangles onto a line or a
-    /// point, so drawing with it must not touch any pixel. Checked before pushing a filter layer
-    /// so that a skipped draw does not leave an empty layer behind.
-    fn paint_transform_has_area(&self) -> bool {
-        let transform = self
-            .root_transforms
-            .effective_paint_transform(self.transforms());
-        invert_paint_transform(transform).is_some()
-    }
-
-    /// Whether drawing with the current paint can produce any pixels.
-    fn paint_has_area(&self) -> bool {
-        matches!(self.state.paint, PaintType::Solid(_)) || self.paint_transform_has_area()
-    }
-
-    /// Fill a path.
-    pub fn fill_path(&mut self, path: &BezPath) {
-        if !self.paint_has_area() {
-            return;
-        }
-
-        // TODO: Similarly to Vello GPU, make sure that inline blend + filter are applied
-        // to the same layer.
-        self.with_optional_filter(|ctx| {
-            let Some(paint) = ctx.encode_current_paint() else {
-                return;
-            };
-            let transform = ctx
-                .root_transforms
-                .effective_path_transform(ctx.transforms());
-            ctx.dispatcher.fill_path(
-                path,
-                ctx.state.fill_rule,
-                transform,
-                paint,
-                ctx.state.blend_mode,
-                ctx.aliasing_threshold,
-                ctx.mask.clone(),
-            );
-        });
-    }
-
-    /// Stroke a path.
-    pub fn stroke_path(&mut self, path: &BezPath) {
-        if !self.paint_has_area() {
-            return;
-        }
-
-        self.with_optional_filter(|ctx| {
-            let Some(paint) = ctx.encode_current_paint() else {
-                return;
-            };
-            let transform = ctx
-                .root_transforms
-                .effective_path_transform(ctx.transforms());
-            ctx.dispatcher.stroke_path(
-                path,
-                &ctx.state.stroke,
-                transform,
-                paint,
-                ctx.state.blend_mode,
-                ctx.aliasing_threshold,
-                ctx.mask.clone(),
-            );
-        });
-    }
-
-    /// Fill a rectangle.
-    pub fn fill_rect(&mut self, rect: &Rect) {
-        if !self.paint_has_area() {
-            return;
-        }
-
-        self.with_optional_filter(|ctx| {
-            let Some(paint) = ctx.encode_current_paint() else {
-                return;
-            };
-            let transform = ctx
-                .root_transforms
-                .effective_path_transform(ctx.transforms());
-
-            // Fast path: Use optimized rect filling if we have no skew in the path transform
-            // and anti-aliasing is enabled.
-            // TODO: Maybe also support no anti-aliasing in the fast path
-            if let Some(transformed_rect) =
-                into_fast_path_rect(*rect, &transform, ctx.aliasing_threshold)
-            {
-                ctx.dispatcher.fill_rect_fast(
-                    &transformed_rect,
-                    paint,
-                    ctx.state.blend_mode,
-                    ctx.mask.clone(),
-                );
-            } else {
-                // Fall back to path-based rendering for rotated/skewed transforms.
-                ctx.rect_to_temp_path(rect);
-                ctx.dispatcher.fill_path(
-                    &ctx.temp_path,
-                    ctx.state.fill_rule,
+            DrawShape::Path(path) => {
+                self.dispatcher.fill_path(
+                    path,
+                    draw.fill_rule,
                     transform,
-                    paint,
-                    ctx.state.blend_mode,
-                    ctx.aliasing_threshold,
-                    ctx.mask.clone(),
+                    encoded,
+                    blend_mode,
+                    draw.aliasing_threshold,
+                    mask,
                 );
             }
-        });
+        }
     }
 
-    /// Stroke a rectangle.
-    pub fn stroke_rect(&mut self, rect: &Rect) {
-        if !self.paint_has_area() {
+    /// Stroke a shape.
+    pub fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = self.encode_paint(draw.paint, transform) else {
             return;
-        }
-
-        self.with_optional_filter(|ctx| {
-            ctx.rect_to_temp_path(rect);
-            let Some(paint) = ctx.encode_current_paint() else {
-                return;
-            };
-            let transform = ctx
-                .root_transforms
-                .effective_path_transform(ctx.transforms());
-            ctx.dispatcher.stroke_path(
-                &ctx.temp_path,
-                &ctx.state.stroke,
-                transform,
-                paint,
-                ctx.state.blend_mode,
-                ctx.aliasing_threshold,
-                ctx.mask.clone(),
-            );
-        });
+        };
+        let path = match draw.shape {
+            DrawShape::Rect(rect) => {
+                self.rect_to_temp_path(&rect);
+                &self.temp_path
+            }
+            DrawShape::Path(path) => path,
+        };
+        self.dispatcher.stroke_path(
+            path,
+            draw.stroke,
+            transform,
+            encoded,
+            draw.paint.blend_mode,
+            draw.aliasing_threshold,
+            draw.mask.map(OwnedMask::from),
+        );
     }
 
     fn rect_to_temp_path(&mut self, rect: &Rect) {
@@ -430,121 +328,32 @@ impl RenderContext {
         self.temp_path.push(PathEl::ClosePath);
     }
 
-    /// Fill a blurred rectangle with the given corner radius and standard deviation.
-    ///
-    /// Note that this only works properly if the current paint is set to a solid color.
-    /// If not, it will fall back to using black as the fill color.
-    pub fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        let rect = rect.abs();
-        let Some(paint) = self.encode_blurred_rounded_rect(rect, radius, std_dev, false) else {
-            return;
-        };
-
-        // The actual rectangle we paint needs to be larger so that the blurring effect
-        // is not cut off.
-        // The impulse response of a gaussian filter is infinite.
-        // For performance reason we cut off the filter at some extent where the response is close to zero.
-        let kernel_size = 2.5 * std_dev;
-        let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
-        let transform = self
-            .root_transforms
-            .effective_path_transform(self.transforms());
-
-        self.rect_to_temp_path(&inflated_rect);
-
-        self.dispatcher.fill_path(
-            &self.temp_path,
-            Fill::NonZero,
-            transform,
-            paint,
-            self.state.blend_mode,
-            self.aliasing_threshold,
-            self.mask.clone(),
-        );
-    }
-
-    /// Fill `path` with a blurred rounded rectangle with the given corner radius and standard
-    /// deviation.
-    ///
-    /// This effectively draws the blurred rounded rectangle clipped to `path`. If just the blurred
-    /// rounded rectangle is desired without clipping, use the simpler
-    /// [`Self::fill_blurred_rounded_rect`], which will be easier to use for many users.
-    ///
-    /// `path` is filled using the current fill rule.
-    ///
-    /// The blurred rounded rectangle is `rect` with its corners rounded by `radius`, blurred by
-    /// a gaussian filter with a standard deviation of `std_dev`. Negative values of `std_dev`
-    /// are treated as zero.
-    ///
-    /// When `invert` is `false`, the paint is applied with the coverage (`alpha`) of the blurred
-    /// rounded rectangle. Points which are more than approximately 2.5 times `std_dev` outside
-    /// of the edges of `rect` will not be perceptibly painted to, but calculations will still
-    /// be performed for them. So for performance reasons, `path` should not extend further
-    /// than that.
-    ///
-    /// When `invert` is `true`, the inverse (`1 - alpha`) of that coverage is applied instead.
-    /// The coverage then falls off towards the inside of `rect`, and is effectively full at
-    /// all points of `path` which are more than approximately 2.5 times `std_dev` outside of
-    /// the edges of `rect`. This means that the extent of the painted area is determined only
-    /// by `path`, which can extend as far beyond `rect` as is needed.
-    /// This can be used to implement inset box shadows, by using the box as `path`, the box
-    /// shrunk by the spread of the shadow and translated by its offset as `rect`, and the
-    /// corner radius of the box reduced by the spread as `radius`.
-    ///
-    /// Note that this only works properly if the current paint is set to a solid color.
-    /// If not, it will fall back to using black as the fill color.
-    pub fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        rect: &Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    ) {
-        let Some(paint) = self.encode_blurred_rounded_rect(rect.abs(), radius, std_dev, invert)
+    /// Fill a blurred rounded rectangle.
+    pub fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        let shape = &draw.shape;
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, draw.inverted)
         else {
             return;
         };
-        let transform = self
-            .root_transforms
-            .effective_path_transform(self.transforms());
 
+        let path = match draw.path {
+            Some(path) => path,
+            None => {
+                let inflated_rect = painted_rect(shape.rect, shape.std_dev);
+                self.rect_to_temp_path(&inflated_rect);
+                &self.temp_path
+            }
+        };
         self.dispatcher.fill_path(
             path,
-            self.state.fill_rule,
+            draw.fill_rule,
             transform,
-            paint,
-            self.state.blend_mode,
-            self.aliasing_threshold,
-            self.mask.clone(),
+            encoded,
+            draw.blend_mode,
+            None,
+            draw.mask.map(OwnedMask::from),
         );
-    }
-
-    fn encode_blurred_rounded_rect(
-        &mut self,
-        rect: Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    ) -> Option<Paint> {
-        let color = match self.state.paint {
-            PaintType::Solid(s) => s,
-            // Fallback to black when attempting to blur a rectangle with an image/gradient paint
-            _ => BLACK,
-        };
-
-        let blurred_rect = BlurredRoundedRectangle {
-            rect,
-            color,
-            radius,
-            std_dev,
-            invert,
-        };
-
-        let paint_transform = self
-            .root_transforms
-            .effective_paint_transform(self.transforms());
-        blurred_rect.encode_into(&mut self.encoded_paints, paint_transform, None)
     }
 
     /// Creates a builder for drawing a run of glyphs that have the same attributes.
@@ -553,123 +362,57 @@ impl RenderContext {
         &'a mut self,
         resources: &'a mut Resources,
         font: &crate::peniko::FontData,
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
+        mask: Option<vello_common::draw::MaskRef<'_>>,
     ) -> GlyphRunBuilder<'a> {
         glifo::GlyphRunBuilder::new(
             font.clone(),
-            self.transforms().scene_transform(),
-            *self.transforms().paint_transform(),
+            transform,
+            paint.into(),
             crate::text::CpuGlyphRunBackend {
                 ctx: self,
                 resources,
                 atlas_cache_enabled: false,
+                mask: mask.map(OwnedMask::from),
             },
         )
     }
 
-    /// Push a new layer with the given properties.
+    /// Push a new layer with the given transform.
     ///
-    /// Note that the mask, if provided, needs to have the same size as the render context. Otherwise,
-    /// it will be ignored. In addition to that, the mask will not be affected by the current
-    /// transformation matrix in place.
+    /// The transform applies to both the clip and the filter of the layer, but not to its mask.
     ///
     /// # Panics
     ///
-    /// Panics if `filter` is provided when this context uses multi-threaded rendering.
-    pub fn push_layer(
-        &mut self,
-        clip_path: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        opacity: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    ) {
-        let mask = mask.filter(|m| !(m.width() != self.width || m.height() != self.height));
+    /// Panics if the layer has a filter and this context uses multi-threaded rendering.
+    pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        let mask = layer.mask.map(OwnedMask::from);
+        let opacity = layer.opacity.clamp(0.0, 1.0);
+        let layer_transform = self.path_transform(transform);
+        let filter_data = layer
+            .filter
+            .map(|filter| FilterData::new(filter, layer_transform));
 
-        let blend_mode = blend_mode.unwrap_or_default();
-        let opacity = opacity.unwrap_or(1.0).clamp(0.0, 1.0);
-        let layer_transform = self
-            .root_transforms
-            .effective_path_transform(self.transforms());
-        let filter_data = filter.map(|filter| FilterData::new(filter, layer_transform));
-
-        // The important part! Let's say we have an element placed in a way such that
-        // its drop shadow starts at (0, 0). In order for it to render correctly, we would
-        // have to render parts of the shape that at negative viewport coordinates, which is
-        // not supported. Therefore, we instead shift everything down such that we can assume
-        // everything left/above (0, 0) is not needed for correct rendering, and simply
-        // shift everything back when actually compositing the rendered filter layer.
-        let relative_transform = filter_data.as_ref().map_or(Affine::IDENTITY, |data| {
-            let (shift_x, shift_y) = data.source_shift();
-            Affine::translate((f64::from(shift_x), f64::from(shift_y)))
-        });
-        self.root_transforms.push_root(relative_transform);
-
+        let clip_path = match layer.clip.map(|clip| clip.shape) {
+            Some(DrawShape::Rect(rect)) => {
+                // TODO: Retain the rect directly.
+                self.rect_to_temp_path(&rect);
+                Some(&self.temp_path)
+            }
+            Some(DrawShape::Path(path)) => Some(path),
+            None => None,
+        };
         self.dispatcher.push_layer(
             clip_path,
-            self.state.fill_rule,
+            layer.clip.map_or(Fill::NonZero, |clip| clip.fill_rule),
             layer_transform,
-            blend_mode,
+            layer.blend_mode,
             opacity,
-            self.aliasing_threshold,
+            layer.clip.and_then(|clip| clip.aliasing_threshold),
             mask,
             filter_data,
         );
-    }
-
-    /// Push a new clip layer.
-    ///
-    /// See the explanation in the [clipping](https://github.com/linebender/vello/tree/main/vello_cpu/examples)
-    /// example for how this method differs from `push_clip_path`.
-    pub fn push_clip_layer(&mut self, path: &BezPath) {
-        self.push_layer(Some(path), None, None, None, None);
-    }
-
-    /// Push a new blend layer.
-    pub fn push_blend_layer(&mut self, blend_mode: BlendMode) {
-        self.push_layer(None, Some(blend_mode), None, None, None);
-    }
-
-    /// Push a new opacity layer.
-    pub fn push_opacity_layer(&mut self, opacity: f32) {
-        self.push_layer(None, None, Some(opacity), None, None);
-    }
-
-    /// Push a new mask layer. The mask needs to have the same dimensions as the
-    /// render context. The mask will not be affected by the current transform
-    /// in place.
-    ///
-    /// See the explanation in the [masking](https://github.com/linebender/vello/blob/main/vello_cpu/examples/masking.rs)
-    /// example for how this method differs from `set_mask`.
-    pub fn push_mask_layer(&mut self, mask: Mask) {
-        self.push_layer(None, None, None, Some(mask), None);
-    }
-
-    /// Push a filter layer that affects all subsequent drawing operations.
-    ///
-    /// WARNING: Note that filters are currently incomplete and experimental. In
-    /// particular, they will lead to a panic when used in combination with
-    /// multi-threaded rendering.
-    ///
-    /// # Panics
-    ///
-    /// Panics when this context uses multi-threaded rendering.
-    pub fn push_filter_layer(&mut self, filter: Filter) {
-        self.push_layer(None, None, None, None, Some(filter));
-    }
-
-    /// Set the aliasing threshold.
-    ///
-    /// If set to `None` (which is the recommended option in nearly all cases),
-    /// anti-aliasing will be applied.
-    ///
-    /// If instead set to some value, then a pixel will be fully painted if
-    /// the coverage is bigger than the threshold (between 0 and 255), otherwise
-    /// it will not be painted at all.
-    ///
-    /// Note that there is no performance benefit to disabling anti-aliasing and
-    /// this functionality is simply provided for compatibility.
-    pub fn set_aliasing_threshold(&mut self, aliasing_threshold: Option<u8>) {
-        self.aliasing_threshold = aliasing_threshold;
     }
 
     /// Pop the last-pushed layer.
@@ -679,139 +422,12 @@ impl RenderContext {
     /// Panics if clips pushed inside the layer have not been popped.
     pub fn pop_layer(&mut self) {
         self.dispatcher.pop_layer();
-        self.root_transforms.pop_root();
-    }
-
-    /// Set the current stroke.
-    pub fn set_stroke(&mut self, stroke: Stroke) {
-        self.state.stroke = stroke;
-    }
-
-    /// Get the current stroke.
-    pub fn stroke(&self) -> &Stroke {
-        &self.state.stroke
-    }
-
-    /// Get a mutable reference to the current stroke.
-    #[cfg(feature = "text")]
-    pub(crate) fn stroke_mut(&mut self) -> &mut Stroke {
-        &mut self.state.stroke
-    }
-
-    /// Set the current paint.
-    pub fn set_paint(&mut self, paint: impl Into<PaintType>) {
-        self.state.paint = paint.into();
-    }
-
-    /// Get the current paint.
-    pub fn paint(&self) -> &PaintType {
-        &self.state.paint
-    }
-
-    /// Set the tint for subsequent image paint operations.
-    pub fn set_tint(&mut self, tint: Option<Tint>) {
-        self.state.tint = tint;
-    }
-
-    /// Clear the tint, so subsequent image paints are drawn without tinting.
-    pub fn reset_tint(&mut self) {
-        self.state.tint = None;
-    }
-
-    /// Set the blend mode that should be used when drawing objects.
-    pub fn set_blend_mode(&mut self, blend_mode: BlendMode) {
-        self.state.blend_mode = blend_mode;
-    }
-
-    /// Get the currently active blend mode.
-    pub fn blend_mode(&self) -> BlendMode {
-        self.state.blend_mode
-    }
-
-    /// Set the current paint transform.
-    ///
-    /// The paint transform is applied to the paint after the transform of the geometry the paint
-    /// is drawn in, i.e., the paint transform is applied after the global transform. This allows
-    /// transforming the paint independently from the drawn geometry.
-    pub fn set_paint_transform(&mut self, paint_transform: Affine) {
-        self.transforms_mut().set_paint_transform(paint_transform);
-    }
-
-    /// Get the current paint transform.
-    pub fn paint_transform(&self) -> &Affine {
-        self.transforms().paint_transform()
-    }
-
-    /// Reset the current paint transform.
-    pub fn reset_paint_transform(&mut self) {
-        self.transforms_mut().reset_paint_transform();
-    }
-
-    /// Set the current fill rule.
-    pub fn set_fill_rule(&mut self, fill_rule: Fill) {
-        self.state.fill_rule = fill_rule;
-    }
-
-    /// Set the mask to use for path-painting operations. The mask needs to
-    /// have the same dimensions as the render context. The mask will not be
-    /// affected by the current transform in place.
-    ///
-    /// See the explanation in the [masking](https://github.com/linebender/vello/blob/main/vello_cpu/examples/masking.rs)
-    /// example for how this method differs from `push_mask_layer`.
-    pub fn set_mask(&mut self, mask: Mask) {
-        self.mask = Some(mask);
-    }
-
-    /// Reset the mask that is used for path-painting operations.
-    pub fn reset_mask(&mut self) {
-        self.mask = None;
-    }
-
-    /// Get the current fill rule.
-    pub fn fill_rule(&self) -> &Fill {
-        &self.state.fill_rule
-    }
-
-    /// Set the current transform.
-    pub fn set_transform(&mut self, transform: Affine) {
-        self.transforms_mut().set_transform(transform);
-    }
-
-    /// Get the current transform.
-    pub fn transform(&self) -> &Affine {
-        self.transforms().transform()
-    }
-
-    /// Reset the current transform.
-    pub fn reset_transform(&mut self) {
-        self.transforms_mut().reset_transform();
-    }
-
-    /// Apply filter to the current paint (affects next drawn elements).
-    ///
-    /// This sets a filter that will be applied to the next drawn element.
-    /// To apply a filter to multiple elements, use `push_filter_layer` instead.
-    /// # Panics
-    ///
-    /// When this context uses multi-threaded rendering.
-    pub fn set_filter_effect(&mut self, filter: Filter) {
-        self.filter = Some(filter);
-    }
-
-    /// Reset the current filter effect.
-    pub fn reset_filter_effect(&mut self) {
-        self.filter = None;
     }
 
     /// Reset the render context.
     pub fn reset(&mut self) {
         self.dispatcher.reset(self.width, self.height);
         self.encoded_paints.clear();
-        self.mask = None;
-        self.root_transforms.reset();
-        self.state.reset();
-        self.aliasing_threshold = None;
-        self.filter = None;
     }
 
     /// Reset the render context according to `options`.
@@ -826,41 +442,45 @@ impl RenderContext {
         }
     }
 
-    /// Push a new clip path to the clip stack.
+    /// Push a new clip shape to the clip stack.
     ///
     /// See the explanation in the [clipping](https://github.com/linebender/vello/tree/main/vello_cpu/examples)
-    /// example for how this method differs from `push_clip_layer`.
-    pub fn push_clip_path(&mut self, path: &BezPath) {
-        let transform = self.transforms().clip_path_transform();
-        self.dispatcher.push_clip_path(
-            path,
-            self.state.fill_rule,
-            transform,
-            self.aliasing_threshold,
-        );
-    }
-
-    /// Push a rectangular clip path.
-    pub fn push_clip_rect(&mut self, rect: &Rect) {
-        let transform = self.transforms().clip_path_transform();
-
-        if let Some(rect) = into_fast_path_rect(*rect, &transform, self.aliasing_threshold) {
-            self.dispatcher.push_clip_rect(&rect);
-        } else {
-            self.rect_to_temp_path(rect);
-            self.dispatcher.push_clip_path(
-                &self.temp_path,
-                self.state.fill_rule,
-                transform,
-                self.aliasing_threshold,
-            );
+    /// example for how this method differs from clip layers.
+    ///
+    /// A rectangle that stays axis-aligned under `transform` and has no aliasing threshold is
+    /// intersected exactly, so clipping twice at the same fractional edge keeps that edge's
+    /// coverage. Other clips multiply their coverage.
+    pub fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        let clip = clip.into();
+        match clip.shape {
+            DrawShape::Rect(rect) => {
+                if let Some(rect) = into_fast_path_rect(rect, &transform, clip.aliasing_threshold) {
+                    self.dispatcher.push_clip_rect(&rect);
+                } else {
+                    self.rect_to_temp_path(&rect);
+                    self.dispatcher.push_clip_path(
+                        &self.temp_path,
+                        clip.fill_rule,
+                        transform,
+                        clip.aliasing_threshold,
+                    );
+                }
+            }
+            DrawShape::Path(path) => {
+                self.dispatcher.push_clip_path(
+                    path,
+                    clip.fill_rule,
+                    transform,
+                    clip.aliasing_threshold,
+                );
+            }
         }
     }
 
     /// Pop the most recently pushed clip path or clip rectangle from the clip stack.
     ///
-    /// Note that unlike `push_clip_layer`, it is permissible to have pending
-    /// pushed clips before finishing the rendering operation.
+    /// Note that unlike layers, it is permissible to have pending pushed clips before
+    /// finishing the rendering operation.
     ///
     /// # Panics
     ///
@@ -997,35 +617,6 @@ impl RenderContext {
         &self.render_settings
     }
 
-    /// Execute a drawing operation, optionally wrapping it in a filter layer.
-    fn with_optional_filter<F>(&mut self, mut f: F)
-    where
-        F: FnMut(&mut Self),
-    {
-        if let Some(filter) = self.filter.clone() {
-            self.push_filter_layer(filter);
-            f(self);
-            self.pop_layer();
-        } else {
-            f(self);
-        }
-    }
-
-    /// Take current rendering state and reset the existing state to its default.
-    pub fn take_current_state(&mut self) -> RenderState {
-        core::mem::take(&mut self.state)
-    }
-
-    /// Save a copy of the current rendering state.
-    pub fn save_current_state(&mut self) -> RenderState {
-        self.state.clone()
-    }
-
-    /// Restore rendering state.
-    pub fn restore_state(&mut self, state: RenderState) {
-        self.state = state;
-    }
-
     /// Whether rendering is currently configured to run in multi-threaded mode.
     pub fn is_multi_threaded(&self) -> bool {
         self.dispatcher.is_multi_threaded()
@@ -1062,16 +653,17 @@ impl ImageResolver for ImageRegistry {
 mod tests {
     #[cfg(feature = "text")]
     use crate::peniko::{Blob, FontData};
-    use crate::{RasterizerSettings, RenderContext, ResetOptions, Resources, TargetInit};
+    use crate::{
+        FillDraw, Layer, RasterizerSettings, RenderContext, ResetOptions, Resources, TargetInit,
+    };
     #[cfg(feature = "text")]
     use alloc::sync::Arc;
     use alloc::vec;
     #[cfg(feature = "text")]
     use glifo::Glyph;
     use vello_common::color::PremulRgba8;
-    use vello_common::color::palette::css::{BLUE, RED};
-    use vello_common::filter_effects::{Filter, FilterPrimitive};
-    use vello_common::kurbo::{Rect, Shape};
+    use vello_common::color::palette::css::{BLACK, BLUE, RED};
+    use vello_common::kurbo::{Affine, Rect, Shape};
     use vello_common::peniko::ImageAlphaType;
     use vello_common::pixmap::{PixelMetadata, Pixmap, PixmapMut};
     use vello_common::tile::Tile;
@@ -1106,8 +698,7 @@ mod tests {
 
     fn red_rect_context(width: u16, height: u16, rect: Rect) -> RenderContext {
         let mut ctx = RenderContext::new(width, height);
-        ctx.set_paint(RED);
-        ctx.fill_rect(&rect);
+        ctx.fill(FillDraw::new(rect, RED));
         ctx.flush();
         ctx
     }
@@ -1117,10 +708,12 @@ mod tests {
         let mut ctx = RenderContext::new(100, 100);
 
         for _ in 0..(usize::from(u16::MAX) + 1).div_ceil(usize::from(Tile::HEIGHT * Tile::WIDTH)) {
-            ctx.fill_rect(&Rect::new(0.0, 0.0, 1.0, 1.0));
+            ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 1.0, 1.0), BLACK));
         }
 
-        ctx.push_clip_layer(&Rect::new(20.0, 20.0, 180.0, 180.0).to_path(0.1));
+        let clip = Rect::new(20.0, 20.0, 180.0, 180.0).to_path(0.1);
+        let layer = Layer::default().with_clip(&clip);
+        ctx.push_layer(layer, Affine::IDENTITY);
         ctx.pop_layer();
         ctx.flush();
     }
@@ -1134,8 +727,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        ctx.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
-        ctx.push_opacity_layer(0.5);
+        ctx.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
+        ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
         ctx.pop_clip();
     }
 
@@ -1148,8 +741,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        ctx.push_opacity_layer(0.5);
-        ctx.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
+        ctx.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
         ctx.pop_layer();
     }
 
@@ -1272,8 +865,7 @@ mod tests {
             assert_eq!(ctx.width(), 4);
             assert_eq!(ctx.height(), 8);
 
-            ctx.set_paint(BLUE);
-            ctx.fill_rect(&Rect::new(0.0, 0.0, 4.0, 8.0));
+            ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 4.0, 8.0), BLUE));
             ctx.flush();
             ctx.render(&mut pixmap, &mut resources);
 
@@ -1283,20 +875,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn reset_restores_default_state() {
-        let mut ctx = RenderContext::new(4, 4);
-        ctx.set_aliasing_threshold(Some(128));
-        ctx.set_filter_effect(Filter::from_primitive(FilterPrimitive::Flood {
-            color: RED,
-        }));
-
-        ctx.reset();
-
-        assert_eq!(ctx.aliasing_threshold, None);
-        assert!(ctx.filter.is_none());
     }
 
     #[test]
@@ -1364,8 +942,10 @@ mod tests {
     #[test]
     fn render_preserves_target_under_translucent_draw() {
         let mut ctx = RenderContext::new(1, 1);
-        ctx.set_paint(RED.with_alpha(0.5));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 1.0, 1.0));
+        ctx.fill(FillDraw::new(
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            RED.with_alpha(0.5),
+        ));
         ctx.flush();
 
         let mut resources = Resources::new();
@@ -1450,7 +1030,10 @@ mod tests {
         let mut resources = Resources::new();
         let mut ctx = RenderContext::new_with(200, 200, settings);
         ctx.reset();
-        ctx.fill_path(&Rect::new(0.0, 0.0, 100.0, 100.0).to_path(0.1));
+        ctx.fill(FillDraw::new(
+            &Rect::new(0.0, 0.0, 100.0, 100.0).to_path(0.1),
+            BLACK,
+        ));
         ctx.flush();
         ctx.render_with(&mut pixmap, &mut resources, rasterizer_settings);
         ctx.flush();
@@ -1473,7 +1056,7 @@ mod tests {
         let mut resources = Resources::new();
         let mut pixmap = Pixmap::new(100, 100);
 
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+        ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), BLACK));
         ctx.flush();
         ctx.render(&mut pixmap, &mut resources);
 
@@ -1484,7 +1067,7 @@ mod tests {
 
     #[cfg(feature = "multithreading")]
     #[test]
-    fn multithreaded_push_clip_path_before_draw() {
+    fn multithreaded_push_clip_before_draw() {
         use crate::RenderSettings;
 
         let mut ctx = RenderContext::new_with(
@@ -1498,7 +1081,7 @@ mod tests {
         let clip = Rect::new(0.0, 0.0, 50.0, 50.0).to_path(0.1);
 
         // Just make sure we don't panic.
-        ctx.push_clip_path(&clip);
+        ctx.push_clip(&clip, Affine::IDENTITY);
         ctx.flush();
         ctx.pop_clip();
         ctx.flush();
@@ -1521,7 +1104,7 @@ mod tests {
         // Note: This test only works if we draw enough rectangles
         // to trigger a batch send.
         for _ in 0..300 {
-            ctx.fill_rect(&Rect::new(0.0, 0.0, 100., 100.0));
+            ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100., 100.0), BLACK));
         }
 
         ctx.reset();
@@ -1545,7 +1128,7 @@ mod tests {
             // Note: This test only works if we draw enough rectangles
             // to trigger a batch send.
             for _ in 0..300 {
-                ctx.fill_rect(&Rect::new(0.0, 0.0, 100., 100.0));
+                ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100., 100.0), BLACK));
             }
 
             drop(ctx);
@@ -1567,15 +1150,18 @@ mod tests {
         let mut resources = Resources::new();
         let mut ctx = RenderContext::new(100, 100);
 
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 10.0, 10.0));
-        ctx.fill_path(&Rect::new(10.0, 10.0, 20.0, 20.0).to_path(0.1));
-        ctx.glyph_run(&mut resources, &font)
+        ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 10.0, 10.0), BLACK));
+        ctx.fill(FillDraw::new(
+            &Rect::new(10.0, 10.0, 20.0, 20.0).to_path(0.1),
+            BLACK,
+        ));
+        ctx.glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY, None)
             .fill_glyphs(glyphs.into_iter())
             .unwrap();
 
         assert!(resources.glyph_resources.is_none());
 
-        ctx.glyph_run(&mut resources, &font)
+        ctx.glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY, None)
             .atlas_cache(true)
             .fill_glyphs(glyphs.into_iter())
             .unwrap();
@@ -1597,7 +1183,7 @@ mod tests {
 
         let mut resources = Resources::new();
         let mut ctx = RenderContext::new(100, 100);
-        ctx.glyph_run(&mut resources, &font)
+        ctx.glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY, None)
             .font_size(40.0)
             .atlas_cache(true)
             .fill_glyphs(glyphs.into_iter())
@@ -1635,7 +1221,7 @@ mod tests {
         let mut resources = Resources::with_hint_cache_config(HintCacheConfig::default())
             .with_memory_settings(MemorySettings { glyph_atlas_config });
         let mut ctx = RenderContext::new(100, 100);
-        ctx.glyph_run(&mut resources, &font)
+        ctx.glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY, None)
             .font_size(40.0)
             .atlas_cache(true)
             .fill_glyphs(glyphs.into_iter())
@@ -1700,7 +1286,7 @@ mod tests {
             y: 80.0,
         }];
         let mut ctx = RenderContext::new(100, 100);
-        ctx.glyph_run(resources, font)
+        ctx.glyph_run(resources, font, BLACK, Affine::IDENTITY, None)
             .font_size(64.0)
             .hint(false)
             .atlas_cache(atlas_cache)

@@ -9,7 +9,7 @@
 only break in edge cases, and some of them are also only related to conversions from f64 to f32."
 )]
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext, StrokeDraw};
 use vello_common::color::palette::css::{
     BLACK, BLUE, DARK_BLUE, DARK_GREEN, GREEN, REBECCA_PURPLE, RED,
 };
@@ -76,11 +76,8 @@ impl Default for ClipScene {
     }
 }
 
-fn draw_clipping_outline(ctx: &mut impl RenderingContext, path: &BezPath) {
-    let stroke = Stroke::new(1.0);
-    ctx.set_paint(DARK_BLUE);
-    ctx.set_stroke(stroke);
-    ctx.stroke_path(path);
+fn draw_clipping_outline(ctx: &mut impl RenderingContext, path: &BezPath, transform: Affine) {
+    ctx.stroke(StrokeDraw::new(path, &Stroke::new(1.0), DARK_BLUE).with_transform(transform));
 }
 
 /// Draws a deeply nested clip of circles.
@@ -113,8 +110,6 @@ pub fn render(
     const BASE_X: f64 = 50.0;
     const BASE_Y: f64 = 50.0;
 
-    ctx.set_transform(root_transform);
-
     // Draw multiple circles in a checkerboard pattern
     for circle_idx in 0..num_circles {
         // Calculate checkerboard position
@@ -138,15 +133,14 @@ pub fn render(
         for _ in 0..outer_count {
             for color in COLORS.iter() {
                 let clip_circle = Circle::new(center, radius).to_path(0.1);
-                draw_clipping_outline(ctx, &clip_circle);
+                draw_clipping_outline(ctx, &clip_circle, root_transform);
                 if use_clip_path {
-                    ctx.push_clip_path(&clip_circle);
+                    ctx.push_clip(&clip_circle, root_transform);
                 } else {
-                    ctx.push_clip_layer(&clip_circle);
+                    ctx.push_clip_layer(&clip_circle, root_transform);
                 }
 
-                ctx.set_paint(*color);
-                ctx.fill_rect(&cover_rect);
+                ctx.fill(FillDraw::new(cover_rect, *color).with_transform(root_transform));
 
                 radius -= RADIUS_DECREMENT;
             }

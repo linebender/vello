@@ -16,6 +16,7 @@ use vello_common::encode::{
 };
 use vello_common::geometry::RectU16;
 use vello_common::image_cache::ImageResource;
+use vello_common::kurbo::Affine;
 use vello_common::paint::{TextureRegion, TintMode};
 use vello_common::peniko;
 
@@ -26,6 +27,8 @@ pub(crate) enum GpuEncodedPaint {
     Image(GpuEncodedImage),
     /// A full external image sampled by the GPU sampler.
     NativeImage(GpuNativeImage),
+    /// An image in an atlas page sampled by the GPU sampler with pad extend.
+    NativeAtlasImage(GpuNativeAtlasImage),
     /// A full `wgpu::ExternalTexture` sampled by the GPU sampler with pad extend.
     #[cfg(all(feature = "wgpu", feature = "wgpu_external_texture"))]
     WgpuExternalTexture(GpuNativeImage),
@@ -58,6 +61,7 @@ impl GpuEncodedPaint {
 
     const IMAGE_TEXELS: u32 = texels::<GpuEncodedImage>();
     const NATIVE_IMAGE_TEXELS: u32 = texels::<GpuNativeImage>();
+    const NATIVE_ATLAS_IMAGE_TEXELS: u32 = texels::<GpuNativeAtlasImage>();
     const LINEAR_TEXELS: u32 = texels::<GpuLinearGradient>();
     const RADIAL_TEXELS: u32 = texels::<GpuRadialGradient>();
     const SWEEP_TEXELS: u32 = texels::<GpuSweepGradient>();
@@ -69,6 +73,7 @@ impl GpuEncodedPaint {
         match self {
             Self::Image(paint) => bytemuck::bytes_of(paint),
             Self::NativeImage(paint) => bytemuck::bytes_of(paint),
+            Self::NativeAtlasImage(paint) => bytemuck::bytes_of(paint),
             #[cfg(all(feature = "wgpu", feature = "wgpu_external_texture"))]
             Self::WgpuExternalTexture(paint) => bytemuck::bytes_of(paint),
             Self::LinearGradient(paint) => bytemuck::bytes_of(paint),
@@ -83,6 +88,7 @@ impl GpuEncodedPaint {
         match self {
             Self::Image(_) => Self::IMAGE_TEXELS,
             Self::NativeImage(_) => Self::NATIVE_IMAGE_TEXELS,
+            Self::NativeAtlasImage(_) => Self::NATIVE_ATLAS_IMAGE_TEXELS,
             #[cfg(all(feature = "wgpu", feature = "wgpu_external_texture"))]
             Self::WgpuExternalTexture(_) => Self::NATIVE_IMAGE_TEXELS,
             Self::LinearGradient(_) => Self::LINEAR_TEXELS,
@@ -99,9 +105,29 @@ impl GpuEncodedPaint {
 pub(crate) struct GpuNativeImage {
     /// Affine transform [a, b, c, d, tx, ty] from view pixels to normalized UVs.
     pub transform: [f32; 6],
-    /// Opacity as an 8-bit unorm value in the low byte.
+    /// Opacity as an 8-bit unorm value in the low byte, and `NATIVE_IMAGE_*` flags above it.
     pub opacity: u32,
     pub _padding: u32,
+}
+
+/// The sample position is clamped to the bounds that follow the native image.
+const NATIVE_IMAGE_CLAMP_FLAG: u32 = 1 << 8;
+/// The sample position is snapped to the center of its texel, for nearest-neighbor sampling
+/// with a bilinear sampler.
+const NATIVE_IMAGE_NEAREST_FLAG: u32 = 1 << 9;
+
+/// GPU data for an image in an atlas page using native texture sampling.
+///
+/// The atlas texture is bound with a bilinear sampler for every image in it, so pad extend and
+/// nearest-neighbor sampling are applied to the sample position instead.
+#[repr(C, align(16))]
+#[derive(Debug, Clone, Copy, Zeroable, Pod)]
+pub(crate) struct GpuNativeAtlasImage {
+    /// The transform and opacity, with `NATIVE_IMAGE_CLAMP_FLAG` set.
+    pub image: GpuNativeImage,
+    /// Normalized UVs `[u0, v0, u1, v1]` of the centers of the image's corner texels, which the
+    /// sample position is clamped to.
+    pub uv_bounds: [f32; 4],
 }
 
 pub(crate) fn encode_native_image_paint(
@@ -109,11 +135,26 @@ pub(crate) fn encode_native_image_paint(
     texture_width: u16,
     texture_height: u16,
 ) -> Option<GpuEncodedPaint> {
-    if !crate::paint::supports_native_image(&image.source, image.sampler.quality, image.tint) {
+    if !crate::paint::supports_native_image(&image.source, &image.sampler, image.tint) {
         return None;
     }
 
-    let mut transform = image.transform.as_coeffs();
+    Some(GpuEncodedPaint::NativeImage(native_image(
+        image.transform,
+        image.tint,
+        texture_width,
+        texture_height,
+    )))
+}
+
+/// `transform` maps view pixels to texels of a texture of the given size.
+fn native_image(
+    transform: Affine,
+    tint: Option<vello_common::paint::Tint>,
+    texture_width: u16,
+    texture_height: u16,
+) -> GpuNativeImage {
+    let mut transform = transform.as_coeffs();
 
     for index in [0, 2, 4] {
         transform[index] /= f64::from(texture_width);
@@ -123,11 +164,48 @@ pub(crate) fn encode_native_image_paint(
         transform[index] /= f64::from(texture_height);
     }
 
-    Some(GpuEncodedPaint::NativeImage(GpuNativeImage {
+    GpuNativeImage {
         transform: transform.map(|x| x as f32),
-        opacity: pack_tint(image.tint).0 >> 24,
+        opacity: pack_tint(tint).0 >> 24,
         _padding: 0,
-    }))
+    }
+}
+
+/// Encode an image paint that samples `image_resource` in an atlas page of `atlas_size`.
+pub(crate) fn encode_atlas_image_paint(
+    image: &EncodedImage,
+    image_resource: &ImageResource,
+    atlas_size: (u16, u16),
+) -> GpuEncodedPaint {
+    if !crate::paint::supports_native_image(&image.source, &image.sampler, image.tint) {
+        return encode_image_paint(image, image_resource);
+    }
+
+    let [x, y] = image_resource.offset.map(f64::from);
+    let (atlas_width, atlas_height) = atlas_size;
+    let mut native = native_image(
+        Affine::translate((x, y)) * image.transform,
+        image.tint,
+        atlas_width,
+        atlas_height,
+    );
+    native.opacity |= NATIVE_IMAGE_CLAMP_FLAG;
+    if image.sampler.quality == peniko::ImageQuality::Low {
+        native.opacity |= NATIVE_IMAGE_NEAREST_FLAG;
+    }
+    // An empty image must not produce bounds that are out of order.
+    let last = |size: u16| (f64::from(size) - 0.5).max(0.5);
+    let uv_bounds = [
+        (x + 0.5) / f64::from(atlas_width),
+        (y + 0.5) / f64::from(atlas_height),
+        (x + last(image_resource.width)) / f64::from(atlas_width),
+        (y + last(image_resource.height)) / f64::from(atlas_height),
+    ];
+
+    GpuEncodedPaint::NativeAtlasImage(GpuNativeAtlasImage {
+        image: native,
+        uv_bounds: uv_bounds.map(|x| x as f32),
+    })
 }
 
 /// Encode an image paint that samples a `wgpu::ExternalTexture`.
@@ -191,7 +269,7 @@ pub(crate) struct GpuBlurredRoundedRect {
     pub color: u32,
     /// Whether to paint the inverse (`1 - alpha`) of the blur coverage
     pub invert: u32,
-    /// Blur parameters: exponent, reciprocal exponent, scale, and inverse standard deviation.
+    /// Blur parameters: exponent, reciprocal exponent, scale, and reciprocal erf scale.
     pub params0: [f32; 4],
     /// Blur parameters: minimum edge length, adjusted width, adjusted height, and outer radius.
     pub params1: [f32; 4],
@@ -476,7 +554,7 @@ pub(crate) fn encode_blurred_rounded_rect_paint(
             rect.exponent,
             rect.recip_exponent,
             rect.scale,
-            rect.std_dev_inv,
+            rect.recip_erf_scale,
         ],
         params1: [rect.min_edge, rect.w, rect.h, rect.r1],
         size: [rect.width, rect.height],
@@ -524,6 +602,101 @@ mod tests {
         image.tint = None;
         image.sampler.quality = ImageQuality::High;
         assert!(encode_native_image_paint(&image, 2, 2).is_none());
+    }
+
+    #[test]
+    fn pad_extended_atlas_images_use_native_sampling_within_their_region() {
+        use super::{
+            GpuEncodedPaint, NATIVE_IMAGE_CLAMP_FLAG, NATIVE_IMAGE_NEAREST_FLAG,
+            encode_atlas_image_paint,
+        };
+        use alloc::sync::Arc;
+        use vello_common::image_cache::ImageCache;
+        use vello_common::multi_atlas::AtlasConfig;
+        use vello_common::peniko::Extend;
+        use vello_common::pixmap::Pixmap;
+
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig {
+            atlas_size: (64, 32),
+            ..AtlasConfig::default()
+        });
+        // Moves the image under test away from the origin of the atlas page.
+        image_cache.allocate(7, 3, 1).unwrap();
+        let image_id = image_cache.allocate(4, 6, 1).unwrap();
+        let image_resource = image_cache.get(image_id).unwrap();
+        let [x, y] = image_resource.offset.map(f32::from);
+        assert_ne!([x, y], [0.0, 0.0]);
+        let image = || EncodedImage {
+            source: ImageSource::Pixmap(Arc::new(Pixmap::new(4, 6))),
+            sampler: ImageSampler {
+                x_extend: Extend::Pad,
+                y_extend: Extend::Pad,
+                quality: ImageQuality::Medium,
+                alpha: 1.0,
+            },
+            may_have_transparency: true,
+            transform: Affine::new([0.5, 0.0, 0.0, 2.0, -3.0, -4.0]),
+            x_advance: Vec2::new(0.5, 0.0),
+            y_advance: Vec2::new(0.0, 2.0),
+            tint: None,
+        };
+        let encode =
+            |image: &EncodedImage| encode_atlas_image_paint(image, image_resource, (64, 32));
+
+        let GpuEncodedPaint::NativeAtlasImage(bilinear) = encode(&image()) else {
+            panic!("a pad-extended image should use native sampling");
+        };
+        assert_eq!(
+            bilinear.image.transform,
+            [
+                0.5 / 64.0,
+                0.0,
+                0.0,
+                2.0 / 32.0,
+                (x - 3.0) / 64.0,
+                (y - 4.0) / 32.0
+            ]
+        );
+        assert_eq!(bilinear.image.opacity, NATIVE_IMAGE_CLAMP_FLAG | 0xff);
+        assert_eq!(
+            bilinear.uv_bounds,
+            [
+                (x + 0.5) / 64.0,
+                (y + 0.5) / 32.0,
+                (x + 3.5) / 64.0,
+                (y + 5.5) / 32.0
+            ]
+        );
+
+        let mut nearest_with_opacity = image();
+        nearest_with_opacity.sampler.quality = ImageQuality::Low;
+        nearest_with_opacity.tint = Some(Tint {
+            color: Color::new([1.0, 1.0, 1.0, 0.2]),
+            mode: TintMode::Multiply,
+        });
+        let GpuEncodedPaint::NativeAtlasImage(nearest) = encode(&nearest_with_opacity) else {
+            panic!("an image with opacity should use native sampling");
+        };
+        assert_eq!(
+            nearest.image.opacity,
+            NATIVE_IMAGE_CLAMP_FLAG | NATIVE_IMAGE_NEAREST_FLAG | 51
+        );
+        assert_eq!(nearest.uv_bounds, bilinear.uv_bounds);
+
+        let manual = |modify: fn(&mut EncodedImage)| {
+            let mut image = image();
+            modify(&mut image);
+            matches!(encode(&image), GpuEncodedPaint::Image(_))
+        };
+        assert!(manual(|image| image.sampler.x_extend = Extend::Repeat));
+        assert!(manual(|image| image.sampler.y_extend = Extend::Reflect));
+        assert!(manual(|image| image.sampler.quality = ImageQuality::High));
+        assert!(manual(|image| {
+            image.tint = Some(Tint {
+                color: Color::BLACK,
+                mode: TintMode::AlphaMask,
+            });
+        }));
     }
 
     #[cfg(all(feature = "wgpu", feature = "wgpu_external_texture"))]

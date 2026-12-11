@@ -33,6 +33,7 @@ use proc_macro::TokenStream;
 /// ## Example
 /// ```ignore
 /// use vello_dev_macros::vello_test;
+/// use vello_common::draw::FillDraw;
 /// use vello_common::kurbo::Rect;
 /// use vello_common::color::palette::css::REBECCA_PURPLE;
 ///
@@ -40,8 +41,7 @@ use proc_macro::TokenStream;
 /// fn rectangle_above_viewport(ctx: &mut impl Renderer) {
 ///     let rect = Rect::new(2.0, -5.0, 8.0, 8.0);
 ///
-///     ctx.set_paint(REBECCA_PURPLE.with_alpha(0.5));
-///     ctx.fill_rect(&rect);
+///     ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 /// }
 /// ```
 #[proc_macro_attribute]
@@ -57,7 +57,7 @@ pub fn vello_test(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```ignore
 /// #[vello_bench]
 /// pub fn transparent_short<F: FineType>(b: &mut Bencher<'_>, fine: &mut Fine<F>) {
-///     let paint = Paint::Solid(PremulColor::from_alpha_color(ROYAL_BLUE.with_alpha(0.3)));
+///     let paint = PaintHandle::Solid(PremulColor::from_alpha_color(ROYAL_BLUE.with_alpha(0.3)));
 ///     let width = 32;
 ///
 ///     fill_single(&paint, &[], width, b, default_blend(), fine);

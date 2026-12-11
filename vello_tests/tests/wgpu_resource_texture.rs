@@ -6,6 +6,7 @@
 use smallvec::smallvec;
 use vello_common::color::palette::css::{BLUE, WHITE};
 use vello_common::color::{AlphaColor, DynamicColor};
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::Rect;
 use vello_common::peniko::{ColorStop, ColorStops, Gradient, LinearGradientPosition};
 use vello_gpu::{
@@ -77,7 +78,7 @@ fn renderer_recovers_after_gradient_overflow() {
     for i in 0..32_u8 {
         let start = DynamicColor::from_alpha_color(AlphaColor::from_rgba8(i * 8, 0, 0, 255));
         let end = DynamicColor::from_alpha_color(WHITE);
-        gradients.set_paint(Gradient {
+        let gradient = Gradient {
             kind: LinearGradientPosition::new((0.0, 0.0), (32.0, 0.0)).into(),
             stops: ColorStops(smallvec![
                 ColorStop {
@@ -90,8 +91,8 @@ fn renderer_recovers_after_gradient_overflow() {
                 },
             ]),
             ..Default::default()
-        });
-        gradients.fill_rect(&rect);
+        };
+        gradients.fill(FillDraw::new(rect, &gradient));
     }
     assert!(matches!(
         render(&gradients),
@@ -102,7 +103,6 @@ fn renderer_recovers_after_gradient_overflow() {
     ));
 
     let mut solid = Scene::new(32, 32);
-    solid.set_paint(BLUE);
-    solid.fill_rect(&rect);
+    solid.fill(FillDraw::new(rect, BLUE));
     render(&solid).expect("a scene without gradients should render after a gradient overflow");
 }

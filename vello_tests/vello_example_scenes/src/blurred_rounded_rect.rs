@@ -3,11 +3,12 @@
 
 //! Scene demonstrating blurred rounded rectangle rendering.
 
+use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::peniko::color::palette;
 use vello_common::peniko::color::{AlphaColor, Srgb};
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{BlurredRoundedRectDraw, ExampleScene, FillDraw, RenderingContext};
 
 /// Scene state for blurred rounded rectangle examples.
 #[derive(Debug)]
@@ -40,9 +41,7 @@ impl ExampleScene for BlurredRoundedRectScene {
 /// Draw blurred rounded rectangles adapted from Vello Classic's test scene.
 pub fn render(ctx: &mut impl RenderingContext, root_transform: Affine) {
     let bounds = Rect::new(0.0, 0.0, f64::from(ctx.width()), f64::from(ctx.height()));
-    ctx.set_transform(Affine::IDENTITY);
-    ctx.set_paint(palette::css::WHITE);
-    ctx.fill_rect(&bounds);
+    ctx.fill(FillDraw::new(bounds, palette::css::WHITE));
 
     let scene_transform = root_transform
         * Affine::scale_non_uniform(ctx.width() as f64 / 1200.0, ctx.height() as f64 / 1200.0);
@@ -104,7 +103,13 @@ fn draw_blurred_rect(
     radius: f32,
     std_dev: f32,
 ) {
-    ctx.set_transform(transform);
-    ctx.set_paint(color);
-    ctx.fill_blurred_rounded_rect(&rect, radius, std_dev);
+    ctx.fill_blurred_rounded_rect(
+        BlurredRoundedRectDraw::new(BlurredRoundedRect {
+            rect,
+            radius,
+            std_dev,
+            color,
+        })
+        .with_transform(transform),
+    );
 }

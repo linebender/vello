@@ -18,11 +18,21 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 #[cfg(not(feature = "std"))]
 use core_maths::CoreFloat as _;
-use kurbo::{Affine, BezPath, Rect, Shape};
+use kurbo::{Affine, BezPath, Rect, Stroke};
 use peniko::color::palette::css::BLACK;
 use peniko::color::{AlphaColor, Srgb};
-use peniko::{Extend, ImageQuality, ImageSampler};
-use vello_common::paint::{Image, ImageSource, Tint, TintMode};
+use peniko::{BlendMode, Extend, ImageQuality, ImageSampler};
+use vello_common::draw::{Clip, FillDraw, StrokeDraw};
+use vello_common::paint::{
+    BrushRef, Image, ImageBrush, ImageSource, Paint, PaintRef, Tint, TintMode,
+};
+
+pub(crate) fn context_color(paint: PaintRef<'_>) -> AlphaColor<Srgb> {
+    match paint.brush {
+        BrushRef::Solid(color) => color,
+        _ => BLACK,
+    }
+}
 
 /// Outcome of a cache-first render attempt.
 ///
@@ -42,6 +52,7 @@ enum CacheResult {
 /// back to direct rendering otherwise.
 pub(crate) fn fill_glyph(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     prepared_glyph: PreparedGlyph<'_>,
     atlas_cacher: &mut AtlasCacher<'_>,
     outline_cache: &mut OutlineCacheSession<'_>,
@@ -54,22 +65,18 @@ pub(crate) fn fill_glyph(
             GlyphType::Outline(glyph) => {
                 fill_uncached_outline_glyph(
                     renderer,
+                    paint,
                     &glyph.path,
                     glyph.scale,
                     transform,
                     paint_transform,
                 );
             }
-            GlyphType::Bitmap(glyph) => render_uncached_bitmap_glyph(renderer, glyph, transform),
+            GlyphType::Bitmap(glyph) => {
+                render_uncached_bitmap_glyph(renderer, paint, glyph, transform);
+            }
             GlyphType::Colr(glyph) => {
-                let context_color = renderer.get_context_color();
-                render_uncached_colr_glyph(
-                    renderer,
-                    &glyph,
-                    transform,
-                    context_color,
-                    outline_cache,
-                );
+                render_uncached_colr_glyph(renderer, paint, &glyph, transform, outline_cache);
             }
         };
     };
@@ -80,16 +87,15 @@ pub(crate) fn fill_glyph(
 
     match prepared_glyph.glyph_type {
         GlyphType::Outline(glyph) => {
-            let tint_color = renderer.get_context_color();
             if let Some(key) = cache_key.take()
                 && let CacheResult::CachedAndRendered = insert_and_render_outline(
                     renderer,
+                    paint,
                     &glyph,
                     transform,
                     key,
                     glyph_atlas,
                     image_cache,
-                    tint_color,
                 )
             {
                 return;
@@ -97,6 +103,7 @@ pub(crate) fn fill_glyph(
 
             fill_uncached_outline_glyph(
                 renderer,
+                paint,
                 &glyph.path,
                 glyph.scale,
                 transform,
@@ -107,6 +114,7 @@ pub(crate) fn fill_glyph(
             if let Some(key) = cache_key.take()
                 && let CacheResult::CachedAndRendered = insert_and_render_bitmap(
                     renderer,
+                    paint,
                     &glyph,
                     transform,
                     key,
@@ -117,12 +125,13 @@ pub(crate) fn fill_glyph(
                 return;
             }
 
-            render_uncached_bitmap_glyph(renderer, glyph, transform);
+            render_uncached_bitmap_glyph(renderer, paint, glyph, transform);
         }
         GlyphType::Colr(glyph) => {
             if let Some(key) = cache_key.take()
                 && let CacheResult::CachedAndRendered = insert_and_render_colr(
                     renderer,
+                    paint,
                     &glyph,
                     transform,
                     key,
@@ -134,8 +143,7 @@ pub(crate) fn fill_glyph(
                 return;
             }
 
-            let context_color = renderer.get_context_color();
-            render_uncached_colr_glyph(renderer, &glyph, transform, context_color, outline_cache);
+            render_uncached_colr_glyph(renderer, paint, &glyph, transform, outline_cache);
         }
     }
 }
@@ -144,6 +152,8 @@ pub(crate) fn fill_glyph(
 /// back to direct rendering otherwise.
 pub(crate) fn stroke_glyph(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
+    stroke: &Stroke,
     prepared_glyph: PreparedGlyph<'_>,
     atlas_cacher: &mut AtlasCacher<'_>,
     outline_cache: &mut OutlineCacheSession<'_>,
@@ -155,6 +165,8 @@ pub(crate) fn stroke_glyph(
             GlyphType::Outline(glyph) => {
                 stroke_uncached_outline_glyph(
                     renderer,
+                    paint,
+                    stroke,
                     &glyph.path,
                     glyph.scale,
                     outline_transform,
@@ -162,7 +174,7 @@ pub(crate) fn stroke_glyph(
                 );
             }
             GlyphType::Bitmap(_) | GlyphType::Colr(_) => {
-                fill_glyph(renderer, prepared_glyph, atlas_cacher, outline_cache);
+                fill_glyph(renderer, paint, prepared_glyph, atlas_cacher, outline_cache);
             }
         };
     };
@@ -172,17 +184,16 @@ pub(crate) fn stroke_glyph(
             let mut cache_key = prepared_glyph.cache_key;
             let outline_transform = prepared_glyph.outline_transform;
             let paint_transform = prepared_glyph.relative_paint_transform;
-            let tint_color = renderer.get_context_color();
 
             if let Some(key) = cache_key.take()
                 && let CacheResult::CachedAndRendered = insert_and_render_outline(
                     renderer,
+                    paint,
                     &glyph,
                     outline_transform,
                     key,
                     glyph_atlas,
                     image_cache,
-                    tint_color,
                 )
             {
                 return;
@@ -190,6 +201,8 @@ pub(crate) fn stroke_glyph(
 
             stroke_uncached_outline_glyph(
                 renderer,
+                paint,
+                stroke,
                 &glyph.path,
                 glyph.scale,
                 outline_transform,
@@ -197,41 +210,43 @@ pub(crate) fn stroke_glyph(
             );
         }
         GlyphType::Bitmap(_) | GlyphType::Colr(_) => {
-            fill_glyph(renderer, prepared_glyph, atlas_cacher, outline_cache);
+            fill_glyph(renderer, paint, prepared_glyph, atlas_cacher, outline_cache);
         }
     }
 }
 
 fn fill_uncached_outline_glyph(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     path: &BezPath,
     scale: f64,
     outline_transform: Affine,
     paint_transform: Affine,
 ) {
-    let state = renderer.save_state();
-    renderer.set_transform(outline_transform.pre_scale(scale));
-    renderer.set_paint_transform(paint_transform);
-    renderer.fill_path(path);
-    renderer.restore_state(state);
+    renderer.fill(
+        FillDraw::new(path, paint.with_transform(paint_transform))
+            .with_transform(outline_transform.pre_scale(scale)),
+    );
 }
 
 fn stroke_uncached_outline_glyph(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
+    stroke: &Stroke,
     path: &BezPath,
     scale: f64,
     outline_transform: Affine,
     paint_transform: Affine,
 ) {
-    let state = renderer.save_state();
-    renderer.set_transform(outline_transform.pre_scale(scale));
-    renderer.set_paint_transform(paint_transform);
-    renderer.stroke_path(path);
-    renderer.restore_state(state);
+    renderer.stroke(
+        StrokeDraw::new(path, stroke, paint.with_transform(paint_transform))
+            .with_transform(outline_transform.pre_scale(scale)),
+    );
 }
 
 fn render_uncached_bitmap_glyph(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     glyph: GlyphBitmap,
     outline_transform: Affine,
 ) {
@@ -245,22 +260,22 @@ fn render_uncached_bitmap_glyph(
         },
     };
 
-    let state = renderer.save_state();
-    renderer.set_transform(outline_transform);
-    renderer.set_paint_image(image);
-    renderer.fill_rect(&glyph.area);
-    renderer.restore_state(state);
+    renderer.fill(
+        FillDraw::new(
+            glyph.area,
+            &Paint::new_image(image).with_blend_mode(paint.blend_mode),
+        )
+        .with_transform(outline_transform),
+    );
 }
 
 fn render_uncached_colr_glyph(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     glyph: &GlyphColr<'_>,
     outline_transform: Affine,
-    context_color: AlphaColor<Srgb>,
     outline_cache: &mut OutlineCacheSession<'_>,
 ) {
-    let state = renderer.save_state();
-    renderer.set_transform(outline_transform);
     // Two reasons why we wrap COLR glyphs in a clip layer:
     // 1) We need a layer to make sure they are isolated and don't blend into the main surface (unless
     // the glyph is guaranteed to only use default blending, in which case we don't need this).
@@ -268,41 +283,54 @@ fn render_uncached_colr_glyph(
     // 2) We do the clipping as a temporary measure to allow the Vello renderers to get a bounding box
     // of the glyph, necessary to keep the cost of blending operations with
     // destructive blend modes to a minimum.
-    if glyph.has_non_default_blend {
-        renderer.push_clip_layer(&glyph.area.to_path(0.1));
+
+    let blend_layer = paint.blend_mode != BlendMode::default();
+    let clip_layer = glyph.has_non_default_blend && !blend_layer;
+    if clip_layer {
+        renderer.push_clip_layer(Clip::new(glyph.area), outline_transform);
     } else {
-        renderer.push_clip_rect(&glyph.area);
+        renderer.push_clip(Clip::new(glyph.area), outline_transform);
+    }
+    if blend_layer {
+        renderer.push_blend_layer(paint.blend_mode);
     }
 
     // TODO: Maybe ColrPainter can be reused across glyphs?
-    let mut colr_painter = ColrPainter::new(glyph, context_color, renderer, outline_cache);
+    let mut colr_painter = ColrPainter::new(
+        glyph,
+        context_color(paint),
+        outline_transform,
+        renderer,
+        outline_cache,
+    );
     colr_painter.paint();
-    if glyph.has_non_default_blend {
+    if blend_layer {
+        renderer.pop_layer();
+    }
+    if clip_layer {
         renderer.pop_layer();
     } else {
-        renderer.pop_clip_path();
+        renderer.pop_clip();
     }
-
-    renderer.restore_state(state);
 }
 
 /// Render a cached glyph from the atlas.
 pub(crate) fn render_cached_glyph(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     cached_slot: AtlasSlot,
     transform: Affine,
     glyph_type: CachedGlyphType,
 ) {
     match glyph_type {
         CachedGlyphType::Outline => {
-            let tint = renderer.get_context_color();
-            render_outline_glyph_from_atlas(renderer, cached_slot, transform, tint);
+            render_outline_glyph_from_atlas(renderer, paint, cached_slot, transform);
         }
         CachedGlyphType::Bitmap => {
-            render_bitmap_glyph_from_atlas(renderer, cached_slot, transform);
+            render_bitmap_glyph_from_atlas(renderer, paint, cached_slot, transform);
         }
         CachedGlyphType::Colr(area) => {
-            render_colr_glyph_from_atlas(renderer, cached_slot, transform, area);
+            render_colr_glyph_from_atlas(renderer, paint, cached_slot, transform, area);
         }
     }
 }
@@ -310,6 +338,7 @@ pub(crate) fn render_cached_glyph(
 /// Render from the atlas, constructing the appropriate image from the slot.
 fn render_from_atlas(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     atlas_slot: AtlasSlot,
     rect_transform: Affine,
     area: Rect,
@@ -328,14 +357,15 @@ fn render_from_atlas(
         },
     };
 
-    let state = renderer.save_state();
-    renderer.set_tint(tint);
-    renderer.set_transform(rect_transform);
-    renderer.set_paint_image(image);
-    renderer.set_paint_transform(paint_transform);
-    renderer.fill_rect(&area);
-    renderer.set_tint(None);
-    renderer.restore_state(state);
+    renderer.fill(
+        FillDraw::new(
+            area,
+            &Paint::new_image(ImageBrush { image, tint })
+                .with_transform(paint_transform)
+                .with_blend_mode(paint.blend_mode),
+        )
+        .with_transform(rect_transform),
+    );
 }
 
 /// Record outline glyph draw commands into the atlas command recorder.
@@ -352,9 +382,7 @@ fn render_outline_to_atlas(
             atlas_slot.x as f64 - raster_metrics.bearing_x as f64 + subpixel_offset as f64,
             atlas_slot.y as f64 - raster_metrics.bearing_y as f64,
         ));
-    recorder.set_transform(outline_transform);
-    recorder.set_paint(BLACK.into());
-    recorder.fill_path(path);
+    recorder.fill(FillDraw::new(&**path, BLACK).with_transform(outline_transform));
 }
 
 /// Record COLR glyph draw commands into the atlas command recorder.
@@ -365,26 +393,24 @@ fn render_colr_to_atlas(
     atlas_slot: AtlasSlot,
     outline_cache: &mut OutlineCacheSession<'_>,
 ) {
-    recorder.set_transform(Affine::translate((
-        atlas_slot.x as f64,
-        atlas_slot.y as f64,
-    )));
+    let transform = Affine::translate((atlas_slot.x as f64, atlas_slot.y as f64));
     // See the comment in `render_uncached_colr_glyph` for why we wrap COLR glyphs
     // in a clip layer.
     if glyph.has_non_default_blend {
-        recorder.push_clip_layer(&glyph.area.to_path(0.1));
+        recorder.push_clip_layer(Clip::new(glyph.area), transform);
     } else {
-        recorder.push_clip_rect(&glyph.area);
+        recorder.push_clip(Clip::new(glyph.area), transform);
     }
 
     // TODO: Maybe ColrPainter can be reused across glyphs?
-    let mut colr_painter = ColrPainter::new(glyph, context_color, recorder, outline_cache);
+    let mut colr_painter =
+        ColrPainter::new(glyph, context_color, transform, recorder, outline_cache);
     colr_painter.paint();
 
     if glyph.has_non_default_blend {
         recorder.pop_layer();
     } else {
-        recorder.pop_clip_path();
+        recorder.pop_clip();
     }
 }
 
@@ -395,12 +421,12 @@ fn render_colr_to_atlas(
 /// checking the cache first and only calling this on a miss.
 fn insert_and_render_outline(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     glyph: &GlyphOutline,
     outline_transform: Affine,
     cache_key: GlyphCacheKey,
     glyph_atlas: &mut GlyphAtlas,
     image_cache: &mut ImageCache,
-    tint_color: AlphaColor<Srgb>,
 ) -> CacheResult {
     if !supports_atlas_caching(&outline_transform, CachedGlyphType::Outline) {
         return CacheResult::UnsupportedTransform;
@@ -425,12 +451,13 @@ fn insert_and_render_outline(
         raster_metrics,
     );
 
-    render_outline_glyph_from_atlas(renderer, atlas_slot, outline_transform, tint_color);
+    render_outline_glyph_from_atlas(renderer, paint, atlas_slot, outline_transform);
     CacheResult::CachedAndRendered
 }
 
 fn insert_and_render_bitmap(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     glyph: &GlyphBitmap,
     transform: Affine,
     cache_key: GlyphCacheKey,
@@ -463,6 +490,7 @@ fn insert_and_render_bitmap(
 
     render_from_atlas(
         renderer,
+        paint,
         atlas_slot,
         transform,
         glyph.area,
@@ -474,6 +502,7 @@ fn insert_and_render_bitmap(
 
 fn insert_and_render_colr(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     glyph: &GlyphColr<'_>,
     outline_transform: Affine,
     cache_key: GlyphCacheKey,
@@ -507,6 +536,7 @@ fn insert_and_render_colr(
 
     render_from_atlas(
         renderer,
+        paint,
         atlas_slot,
         outline_transform,
         area,
@@ -520,9 +550,9 @@ fn insert_and_render_colr(
 #[inline]
 fn render_outline_glyph_from_atlas(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     atlas_slot: AtlasSlot,
     outline_transform: Affine,
-    tint_color: AlphaColor<Srgb>,
 ) {
     let [_, _, _, _, tx, ty] = outline_transform.as_coeffs();
     let rect_transform = Affine::translate((
@@ -532,12 +562,13 @@ fn render_outline_glyph_from_atlas(
     let area = Rect::new(0.0, 0.0, atlas_slot.width as f64, atlas_slot.height as f64);
     render_from_atlas(
         renderer,
+        paint,
         atlas_slot,
         rect_transform,
         area,
         ImageQuality::Low,
         Some(Tint {
-            color: tint_color,
+            color: context_color(paint),
             mode: TintMode::AlphaMask,
         }),
     );
@@ -547,12 +578,14 @@ fn render_outline_glyph_from_atlas(
 #[inline]
 fn render_bitmap_glyph_from_atlas(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     atlas_slot: AtlasSlot,
     transform: Affine,
 ) {
     let area = Rect::new(0.0, 0.0, atlas_slot.width as f64, atlas_slot.height as f64);
     render_from_atlas(
         renderer,
+        paint,
         atlas_slot,
         transform,
         area,
@@ -568,12 +601,14 @@ fn render_bitmap_glyph_from_atlas(
 #[inline]
 fn render_colr_glyph_from_atlas(
     renderer: &mut impl GlyphRenderer,
+    paint: PaintRef<'_>,
     atlas_slot: AtlasSlot,
     transform: Affine,
     area: Rect,
 ) {
     render_from_atlas(
         renderer,
+        paint,
         atlas_slot,
         transform,
         area,
@@ -633,17 +668,18 @@ pub(crate) fn quality_for_skew(transform: &Affine) -> ImageQuality {
 pub fn replay_atlas_commands(commands: &mut Vec<AtlasCommand>, target: &mut impl DrawSink) {
     for cmd in commands.drain(..) {
         match cmd {
-            AtlasCommand::SetTransform(t) => target.set_transform(t),
-            AtlasCommand::SetPaint(p) => target.set_paint(p),
-            AtlasCommand::SetPaintTransform(t) => target.set_paint_transform(t),
-            AtlasCommand::FillPath(p) => target.fill_path(&p),
-            AtlasCommand::FillRect(r) => target.fill_rect(&r),
-            AtlasCommand::PushClipLayer(c) => target.push_clip_layer(&c),
-            AtlasCommand::PushClipPath(c) => target.push_clip_path(&c),
-            AtlasCommand::PushClipRect(r) => target.push_clip_rect(&r),
+            AtlasCommand::FillPath(p, paint, t) => {
+                target.fill(FillDraw::new(&*p, &paint).with_transform(t));
+            }
+            AtlasCommand::FillRect(r, paint, t) => {
+                target.fill(FillDraw::new(r, &paint).with_transform(t));
+            }
+            AtlasCommand::PushClipLayer(c, t) => target.push_clip_layer(Clip::new(&*c), t),
+            AtlasCommand::PushClipPath(c, t) => target.push_clip(Clip::new(&*c), t),
+            AtlasCommand::PushClipRect(r, t) => target.push_clip(Clip::new(r), t),
             AtlasCommand::PushBlendLayer(m) => target.push_blend_layer(m),
             AtlasCommand::PopLayer => target.pop_layer(),
-            AtlasCommand::PopClipPath => target.pop_clip_path(),
+            AtlasCommand::PopClip => target.pop_clip(),
         }
     }
 }

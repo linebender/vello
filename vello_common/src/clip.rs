@@ -359,7 +359,7 @@ impl ClipState {
         }
     }
 
-    fn active_shift(&self) -> Affine {
+    pub(crate) fn active_shift(&self) -> Affine {
         self.frames
             .last()
             .map_or(Affine::IDENTITY, |frame| frame.source_shift)
@@ -1343,5 +1343,18 @@ mod tests {
 
             self.add_row_end(strip_y, x, true).finish()
         }
+    }
+
+    #[test]
+    fn active_shift_accumulates_nested_shifts() {
+        let mut generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut clips = ClipState::new();
+
+        clips.push_root_viewport(PaddingU16::new(10, 20, 10, 20), &mut generator);
+        clips.push_root_viewport(PaddingU16::new(3, 4, 3, 4), &mut generator);
+        assert_eq!(clips.active_shift(), Affine::translate((13.0, 24.0)));
+
+        clips.pop_root_viewport();
+        assert_eq!(clips.active_shift(), Affine::translate((10.0, 20.0)));
     }
 }

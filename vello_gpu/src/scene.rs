@@ -13,27 +13,23 @@ use core::cell::RefCell;
 use core::ops::Range;
 #[cfg(feature = "text")]
 use glifo::HintCacheConfig;
-use vello_common::blurred_rounded_rect::BlurredRoundedRectangle;
+use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::clip::{ClipRef, ClipShape};
-use vello_common::encode::{EncodeExt, EncodedPaint, invert_paint_transform};
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
+use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
-use vello_common::filter_effects::Filter;
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Stroke};
-use vello_common::mask::Mask;
 use vello_common::multi_atlas::AtlasConfig;
-use vello_common::paint::{Paint, PaintType, PremulColor, Tint};
+use vello_common::paint::{BrushRef, PaintHandle, PaintRef, PremulColor};
 #[cfg(feature = "text")]
 use vello_common::peniko::FontData;
-use vello_common::peniko::color::palette::css::BLACK;
 use vello_common::peniko::{BlendMode, Fill, GradientKind};
 use vello_common::record::{CommandRecorder, Drawable, LayerProps};
-use vello_common::render_state::RenderState;
 use vello_common::reset::ResetOptions;
 use vello_common::strip::Strip;
 use vello_common::strip_generator::{GenerationMode, StripGenerator, StripStorage};
-use vello_common::transforms::{RootTransforms, Transforms};
 use vello_common::util::{RectExt, into_fast_path_rect, strip_bbox};
 use vello_common::viewport::ViewportState;
 
@@ -55,7 +51,7 @@ pub(crate) struct RecordedPath {
     /// Range selecting the path's strips from scene strip storage.
     pub(crate) strips: Range<usize>,
     /// Paint applied to the path.
-    pub(crate) paint: Paint,
+    pub(crate) paint: PaintHandle,
 }
 
 /// Recorded rectangle and its paint.
@@ -64,15 +60,15 @@ pub(crate) struct RecordedRect {
     /// Rectangle in scene coordinates.
     pub(crate) rect: Rect,
     /// Paint applied to the rectangle.
-    pub(crate) paint: Paint,
+    pub(crate) paint: PaintHandle,
 }
 
 impl RecordedDraw {
-    fn new_path(strips: Range<usize>, paint: Paint) -> Self {
+    fn new_path(strips: Range<usize>, paint: PaintHandle) -> Self {
         Self::Path(RecordedPath { strips, paint })
     }
 
-    fn new_rect(rect: Rect, paint: Paint) -> Self {
+    fn new_rect(rect: Rect, paint: PaintHandle) -> Self {
         Self::Rect(RecordedRect { rect, paint })
     }
 }
@@ -257,8 +253,7 @@ impl Default for RenderSettings {
 
 /// A render context for GPU rendering.
 ///
-/// This context maintains the state for path rendering and manages the rendering
-/// pipeline from paths to strips that can be rendered by the GPU.
+/// This context records drawing commands and prepares them for rendering on the GPU.
 #[derive(Debug)]
 pub struct Scene {
     /// Width of the rendering surface in pixels.
@@ -267,16 +262,10 @@ pub struct Scene {
     pub(crate) height: u16,
     /// Viewport-dependent path and clip generation state.
     viewport_state: ViewportState,
-    pub(crate) render_state: RenderState,
-    /// Root transform stack.
-    root_transforms: RootTransforms,
-    pub(crate) aliasing_threshold: Option<u8>,
     /// Storage for encoded non-solid paint data.
     pub(crate) encoded_paints: Vec<EncodedPaint>,
     /// Storage for generated strips and alpha values.
     pub(crate) strip_storage: RefCell<StripStorage>,
-    /// Current filter effect applied to individual draw operations.
-    filter: Option<Filter>,
     /// The command recorder.
     pub(crate) recorder: CommandRecorder<RecordedDraw>,
     /// SIMD level used for strip generation.
@@ -299,12 +288,8 @@ impl Scene {
             width,
             height,
             viewport_state: ViewportState::new(width, height, level),
-            render_state: RenderState::default(),
-            root_transforms: RootTransforms::default(),
-            aliasing_threshold: None,
             encoded_paints: vec![],
             strip_storage: RefCell::new(StripStorage::new(GenerationMode::Append)),
-            filter: None,
             recorder: CommandRecorder::new(width, height),
             level,
         }
@@ -319,78 +304,98 @@ impl Scene {
         )
     }
 
-    fn transforms(&self) -> &Transforms {
-        &self.render_state.transforms
+    fn path_transform(&self, transform: Affine) -> Affine {
+        self.viewport_state.root_transform() * transform
     }
 
-    fn transforms_mut(&mut self) -> &mut Transforms {
-        &mut self.render_state.transforms
-    }
-
-    fn effective_path_transform(&self) -> Affine {
-        self.root_transforms
-            .effective_path_transform(self.transforms())
-    }
-
-    fn effective_paint_transform(&self) -> Affine {
-        self.root_transforms
-            .effective_paint_transform(self.transforms())
-    }
-
-    /// Encode the current paint into a `Paint` that can be used for rendering.
+    /// Encode `paint` into an `PaintHandle` that can be used for rendering.
     ///
     /// For solid colors, this is a simple conversion. For gradients and images,
     /// this encodes the paint data into the `encoded_paints` buffer and returns
-    /// a `Paint` that references that data. The combined transform (geometry + paint)
+    /// an `PaintHandle` that references that data. The combined transform (geometry + paint)
     /// is applied during encoding.
-    ///
-    /// Returns `None` if the current paint cannot cover any pixels (see [`Self::paint_has_area`]).
-    fn encode_current_paint(&mut self) -> Option<Paint> {
+    fn encode_paint(&mut self, paint: PaintRef<'_>, path_transform: Affine) -> Option<PaintHandle> {
         // Note: In vello_cpu, during fine rasterization we apply a 0.5 offset to the location
         // to account for the fact that we want to sample the pixel center instead of the top-left
         // corner. For vello_gpu, we don't need this, because the GPU itself already applies
         // this shift automatically.
-        let transform = self.effective_paint_transform();
-        match &self.render_state.paint {
-            PaintType::Solid(s) => Some(Paint::Solid(PremulColor::from_alpha_color(*s))),
-            PaintType::Gradient(g) => g.encode_into(&mut self.encoded_paints, transform, None),
-            PaintType::Image(i) => {
-                i.encode_into(&mut self.encoded_paints, transform, self.render_state.tint)
-            }
+        let transform = path_transform * paint.transform;
+        match paint.brush {
+            BrushRef::Solid(s) => Some(PaintHandle::Solid(PremulColor::from_alpha_color(s))),
+            BrushRef::Gradient(g) => g.encode_into(&mut self.encoded_paints, transform, None),
+            BrushRef::Image(i) => i
+                .image
+                .encode_into(&mut self.encoded_paints, transform, i.tint),
         }
     }
 
-    /// Whether the effective paint transform maps paint space onto a non-zero area.
+    /// Fill a shape.
     ///
-    /// A singular transform collapses images, gradients and blurred rectangles onto a line or a
-    /// point, so drawing with it must not touch any pixel. Checked before pushing a blend or
-    /// filter layer so that a skipped draw does not leave an empty layer behind.
-    fn paint_transform_has_area(&self) -> bool {
-        invert_paint_transform(self.effective_paint_transform()).is_some()
-    }
-
-    /// Whether drawing with the current paint can produce any pixels.
-    fn paint_has_area(&self) -> bool {
-        matches!(self.render_state.paint, PaintType::Solid(_)) || self.paint_transform_has_area()
-    }
-
-    /// Fill a path with the current paint and fill rule.
-    pub fn fill_path(&mut self, path: &BezPath) {
-        if !self.paint_has_area() {
-            return;
-        }
-
-        self.with_optional_filter_or_blend_layer(|ctx| {
-            let Some(paint) = ctx.encode_current_paint() else {
-                return;
-            };
-            ctx.fill_path_with(
+    /// # Panics
+    ///
+    /// Panics if the draw has a mask, or if the paint uses a destructive blend mode or requires a
+    /// disabled feature.
+    #[track_caller]
+    pub fn fill(&mut self, draw: FillDraw<'_>) {
+        assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
+        match draw.shape {
+            DrawShape::Rect(rect) => {
+                self.fill_rect(&rect, draw.paint, draw.transform, draw.aliasing_threshold);
+            }
+            DrawShape::Path(path) => self.fill_path(
                 path,
-                ctx.effective_path_transform(),
-                ctx.render_state.fill_rule,
-                paint,
-                ctx.aliasing_threshold,
-            );
+                draw.fill_rule,
+                draw.paint,
+                draw.transform,
+                draw.aliasing_threshold,
+            ),
+        }
+    }
+
+    /// Stroke a shape.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the draw has a mask, or if the paint uses a destructive blend mode or requires a
+    /// disabled feature.
+    #[track_caller]
+    pub fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
+        match draw.shape {
+            DrawShape::Rect(rect) => self.stroke_path(
+                &rect.to_path(DEFAULT_TOLERANCE),
+                draw.stroke,
+                draw.paint,
+                draw.transform,
+                draw.aliasing_threshold,
+            ),
+            DrawShape::Path(path) => self.stroke_path(
+                path,
+                draw.stroke,
+                draw.paint,
+                draw.transform,
+                draw.aliasing_threshold,
+            ),
+        }
+    }
+
+    #[track_caller]
+    fn fill_path(
+        &mut self,
+        path: &BezPath,
+        fill: Fill,
+        paint: PaintRef<'_>,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+    ) {
+        assert_paint_supported(paint.brush);
+        let transform = self.path_transform(transform);
+        let Some(encoded) = self.encode_paint(paint, transform) else {
+            return;
+        };
+
+        self.with_optional_blend_layer(paint.blend_mode, |ctx| {
+            ctx.fill_path_with(path, transform, fill, encoded, aliasing_threshold);
         });
     }
 
@@ -400,7 +405,7 @@ impl Scene {
         path: &BezPath,
         transform: Affine,
         fill_rule: Fill,
-        paint: Paint,
+        paint: PaintHandle,
         aliasing_threshold: Option<u8>,
     ) {
         self.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
@@ -415,35 +420,45 @@ impl Scene {
         });
     }
 
-    /// Push a new clip path to the clip stack.
+    /// Push a new clip shape to the clip stack.
     ///
     /// See the explanation in the [clipping](https://github.com/linebender/vello/tree/main/vello_cpu/examples)
-    /// example for how this method differs from `push_clip_layer`.
-    pub fn push_clip_path(&mut self, path: &BezPath) {
-        let transform = self.transforms().clip_path_transform();
-        self.viewport_state.push_clip_path(
-            path,
-            self.render_state.fill_rule,
-            transform,
-            self.aliasing_threshold,
-        );
-    }
-
-    /// Push a rectangular clip path.
-    pub fn push_clip_rect(&mut self, rect: &Rect) {
-        let transform = self.transforms().clip_path_transform();
-
-        if let Some(rect) = into_fast_path_rect(*rect, &transform, self.aliasing_threshold) {
-            self.viewport_state.push_clip_rect(&rect);
-        } else {
-            self.push_clip_path(&rect.to_path(DEFAULT_TOLERANCE));
+    /// example for how this method differs from clip layers.
+    ///
+    /// A rectangle that stays axis-aligned under `transform` and has no aliasing threshold is
+    /// intersected exactly, so clipping twice at the same fractional edge keeps that edge's
+    /// coverage. Other clips multiply their coverage.
+    pub fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
+        let clip = clip.into();
+        match clip.shape {
+            DrawShape::Rect(rect) => {
+                if let Some(rect) = into_fast_path_rect(rect, &transform, clip.aliasing_threshold) {
+                    self.viewport_state.push_clip_rect(&rect);
+                } else {
+                    let path = rect.to_path(DEFAULT_TOLERANCE);
+                    self.viewport_state.push_clip_path(
+                        &path,
+                        clip.fill_rule,
+                        transform,
+                        clip.aliasing_threshold,
+                    );
+                }
+            }
+            DrawShape::Path(path) => {
+                self.viewport_state.push_clip_path(
+                    path,
+                    clip.fill_rule,
+                    transform,
+                    clip.aliasing_threshold,
+                );
+            }
         }
     }
 
     /// Pop the most recently pushed clip path or clip rectangle from the clip stack.
     ///
-    /// Note that unlike `push_clip_layer`, it is permissible to have pending
-    /// pushed clips before finishing the rendering operation.
+    /// Note that unlike layers, it is permissible to have pending pushed clips before
+    /// finishing the rendering operation.
     ///
     /// # Panics
     ///
@@ -452,84 +467,65 @@ impl Scene {
         self.viewport_state.pop_clip();
     }
 
-    /// Stroke a path with the current paint and stroke settings.
-    pub fn stroke_path(&mut self, path: &BezPath) {
-        if !self.paint_has_area() {
-            return;
-        }
-
-        self.with_optional_filter_or_blend_layer(|ctx| {
-            let Some(paint) = ctx.encode_current_paint() else {
-                return;
-            };
-            ctx.stroke_path_with(
-                path,
-                ctx.effective_path_transform(),
-                paint,
-                ctx.aliasing_threshold,
-            );
-        });
-    }
-
-    /// Build strips for a stroked path with the given properties and record the draw.
-    fn stroke_path_with(
+    #[track_caller]
+    fn stroke_path(
         &mut self,
         path: &BezPath,
+        stroke: &Stroke,
+        paint: PaintRef<'_>,
         transform: Affine,
-        paint: Paint,
         aliasing_threshold: Option<u8>,
     ) {
-        let stroke = self.render_state.stroke.clone();
-        self.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
-            strip_generator.generate_stroked_path(
-                path,
-                &stroke,
-                transform,
-                aliasing_threshold,
-                strip_storage,
-                clip_path.map(|clip| clip.path),
-            );
+        assert_paint_supported(paint.brush);
+        let transform = self.path_transform(transform);
+        let Some(encoded) = self.encode_paint(paint, transform) else {
+            return;
+        };
+
+        self.with_optional_blend_layer(paint.blend_mode, |ctx| {
+            ctx.record_generated_path(encoded, |strip_generator, strip_storage, clip_path| {
+                strip_generator.generate_stroked_path(
+                    path,
+                    stroke,
+                    transform,
+                    aliasing_threshold,
+                    strip_storage,
+                    clip_path.map(|clip| clip.path),
+                );
+            });
         });
     }
 
-    /// Set the aliasing threshold.
-    ///
-    /// If set to `None` (which is the recommended option in nearly all cases),
-    /// anti-aliasing will be applied.
-    ///
-    /// If instead set to some value, then a pixel will be fully painted if
-    /// the coverage is bigger than the threshold (between 0 and 255), otherwise
-    /// it will not be painted at all.
-    ///
-    /// Note that there is no performance benefit to disabling anti-aliasing and
-    /// this functionality is simply provided for compatibility.
-    pub fn set_aliasing_threshold(&mut self, aliasing_threshold: Option<u8>) {
-        self.aliasing_threshold = aliasing_threshold;
-    }
-
-    /// Fill a rectangle with the current paint and fill rule.
-    pub fn fill_rect(&mut self, rect: &Rect) {
-        if !self.paint_has_area() || rect.is_zero_area() {
+    #[track_caller]
+    fn fill_rect(
+        &mut self,
+        rect: &Rect,
+        paint: PaintRef<'_>,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+    ) {
+        assert_paint_supported(paint.brush);
+        let transform = self.path_transform(transform);
+        if rect.is_zero_area() {
             return;
         }
 
-        self.with_optional_filter_or_blend_layer(|ctx| {
-            let Some(paint) = ctx.encode_current_paint() else {
-                return;
-            };
+        let Some(encoded) = self.encode_paint(paint, transform) else {
+            return;
+        };
 
-            if let Some(bounds) = ctx.fast_rect_bounds(rect) {
+        self.with_optional_blend_layer(paint.blend_mode, |ctx| {
+            if let Some(bounds) = ctx.fast_rect_bounds(rect, transform, aliasing_threshold) {
                 ctx.recorder
-                    .push_draw(RecordedDraw::new_rect(bounds, paint), &[]);
+                    .push_draw(RecordedDraw::new_rect(bounds, encoded), &[]);
 
                 return;
             }
 
-            let transform = ctx.effective_path_transform();
             if let Some(transformed_rect) =
-                into_fast_path_rect(*rect, &transform, ctx.aliasing_threshold)
+                into_fast_path_rect(*rect, &transform, aliasing_threshold)
             {
-                ctx.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
+                ctx.record_generated_path(encoded, |strip_generator, strip_storage, clip_path| {
                     strip_generator.generate_filled_rect_fast(
                         &transformed_rect,
                         strip_storage,
@@ -541,15 +537,15 @@ impl Scene {
                 ctx.fill_path_with(
                     &rect.to_path(DEFAULT_TOLERANCE),
                     transform,
-                    ctx.render_state.fill_rule,
-                    paint,
-                    ctx.aliasing_threshold,
+                    Fill::NonZero,
+                    encoded,
+                    aliasing_threshold,
                 );
             }
         });
     }
 
-    fn record_generated_path<F>(&mut self, paint: Paint, generate: F)
+    fn record_generated_path<F>(&mut self, paint: PaintHandle, generate: F)
     where
         F: FnOnce(&mut StripGenerator, &mut StripStorage, Option<ClipRef<'_>>),
     {
@@ -572,12 +568,16 @@ impl Scene {
         self.recorder.push_draw(draw, &strip_storage.strips[strips]);
     }
 
-    fn fast_rect_bounds(&self, rect: &Rect) -> Option<Rect> {
+    fn fast_rect_bounds(
+        &self,
+        rect: &Rect,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+    ) -> Option<Rect> {
         // We can't handle skewed rectangles.
         // TODO: Maybe support rotated rectangles (https://github.com/linebender/vello/pull/1482#discussion_r2881223621)
 
-        let transform = self.effective_path_transform();
-        let mut transformed_rect = into_fast_path_rect(*rect, &transform, self.aliasing_threshold)?
+        let mut transformed_rect = into_fast_path_rect(*rect, &transform, aliasing_threshold)?
             .intersect(self.active_rect());
 
         if let Some(clip) = self.viewport_state.clip() {
@@ -595,45 +595,42 @@ impl Scene {
         Some(transformed_rect)
     }
 
-    /// Stroke a rectangle with the current paint and stroke settings.
-    pub fn stroke_rect(&mut self, rect: &Rect) {
-        self.stroke_path(&rect.to_path(DEFAULT_TOLERANCE));
-    }
-
-    /// Fill a blurred rectangle with the given corner radius and standard deviation.
+    /// Fill a blurred rounded rectangle.
     ///
-    /// This operation uses the current transform and paint transform. Like Vello CPU, it only
-    /// uses solid paints; non-solid paints fall back to black.
+    /// # Panics
+    ///
+    /// Panics if the `blurred_rounded_rect` feature is disabled, the blend mode is destructive or
+    /// a mask is set.
     #[track_caller]
-    pub fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
+    pub fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
         if !cfg!(feature = "blurred_rounded_rect") {
             panic!("blurred rounded rectangles require the `blurred_rounded_rect` feature");
         }
+        assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
 
-        if !self.paint_transform_has_area() {
+        let shape = &draw.shape;
+        let transform = self.path_transform(draw.transform);
+        let Some(encoded) = shape.encode_into(&mut self.encoded_paints, transform, draw.inverted)
+        else {
             return;
-        }
+        };
 
-        self.with_optional_filter_or_blend_layer(|ctx| {
-            let rect = rect.abs();
-            let Some(paint) = ctx.encode_blurred_rounded_rect(rect, radius, std_dev, false) else {
-                return;
-            };
-
-            let kernel_size = 2.5 * std_dev;
-            let inflated_rect = rect.inflate(f64::from(kernel_size), f64::from(kernel_size));
-
-            if let Some(bounds) = ctx.fast_rect_bounds(&inflated_rect) {
-                ctx.recorder
-                    .push_draw(RecordedDraw::new_rect(bounds, paint), &[]);
+        self.with_optional_blend_layer(draw.blend_mode, |ctx| {
+            if let Some(path) = draw.path {
+                ctx.fill_path_with(path, transform, draw.fill_rule, encoded, None);
                 return;
             }
 
-            let path_transform = ctx.effective_path_transform();
-            if let Some(transformed_rect) =
-                into_fast_path_rect(inflated_rect, &path_transform, ctx.aliasing_threshold)
-            {
-                ctx.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
+            let inflated_rect = painted_rect(shape.rect, shape.std_dev);
+
+            if let Some(bounds) = ctx.fast_rect_bounds(&inflated_rect, transform, None) {
+                ctx.recorder
+                    .push_draw(RecordedDraw::new_rect(bounds, encoded), &[]);
+                return;
+            }
+
+            if let Some(transformed_rect) = into_fast_path_rect(inflated_rect, &transform, None) {
+                ctx.record_generated_path(encoded, |strip_generator, strip_storage, clip_path| {
                     strip_generator.generate_filled_rect_fast(
                         &transformed_rect,
                         strip_storage,
@@ -643,111 +640,35 @@ impl Scene {
             } else {
                 ctx.fill_path_with(
                     &inflated_rect.to_path(DEFAULT_TOLERANCE),
-                    path_transform,
+                    transform,
                     Fill::NonZero,
-                    paint,
-                    ctx.aliasing_threshold,
+                    encoded,
+                    None,
                 );
             }
         });
     }
 
-    /// Fill `path` with a blurred rounded rectangle with the given corner radius and standard
-    /// deviation.
-    ///
-    /// This effectively draws the blurred rounded rectangle clipped to `path`. If just the blurred
-    /// rounded rectangle is desired without clipping, use the simpler
-    /// [`Self::fill_blurred_rounded_rect`], which will be easier to use for many users.
-    ///
-    /// `path` is filled using the current fill rule.
-    ///
-    /// The blurred rounded rectangle is `rect` with its corners rounded by `radius`, blurred by
-    /// a gaussian filter with a standard deviation of `std_dev`. Negative values of `std_dev`
-    /// are treated as zero.
-    ///
-    /// When `invert` is `false`, the paint is applied with the coverage (`alpha`) of the blurred
-    /// rounded rectangle. Points which are more than approximately 2.5 times `std_dev` outside
-    /// of the edges of `rect` will not be perceptibly painted to, but calculations will still
-    /// be performed for them. So for performance reasons, `path` should not extend further
-    /// than that.
-    ///
-    /// When `invert` is `true`, the inverse (`1 - alpha`) of that coverage is applied instead.
-    /// The coverage then falls off towards the inside of `rect`, and is effectively full at
-    /// all points of `path` which are more than approximately 2.5 times `std_dev` outside of
-    /// the edges of `rect`. This means that the extent of the painted area is determined only
-    /// by `path`, which can extend as far beyond `rect` as is needed.
-    /// This can be used to implement inset box shadows, by using the box as `path`, the box
-    /// shrunk by the spread of the shadow and translated by its offset as `rect`, and the
-    /// corner radius of the box reduced by the spread as `radius`.
-    ///
-    /// This operation uses the current transform and paint transform. Like Vello CPU, it only
-    /// uses solid paints; non-solid paints fall back to black.
-    #[track_caller]
-    pub fn fill_blurred_rounded_rect_in(
-        &mut self,
-        path: &BezPath,
-        rect: &Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    ) {
-        if !cfg!(feature = "blurred_rounded_rect") {
-            panic!("blurred rounded rectangles require the `blurred_rounded_rect` feature");
-        }
-
-        if !self.paint_transform_has_area() {
-            return;
-        }
-
-        self.with_optional_filter_or_blend_layer(|ctx| {
-            let Some(paint) = ctx.encode_blurred_rounded_rect(rect.abs(), radius, std_dev, invert)
-            else {
-                return;
-            };
-            ctx.fill_path_with(
-                path,
-                ctx.effective_path_transform(),
-                ctx.render_state.fill_rule,
-                paint,
-                ctx.aliasing_threshold,
-            );
-        });
-    }
-
-    fn encode_blurred_rounded_rect(
-        &mut self,
-        rect: Rect,
-        radius: f32,
-        std_dev: f32,
-        invert: bool,
-    ) -> Option<Paint> {
-        let color = match self.render_state.paint {
-            PaintType::Solid(s) => s,
-            _ => BLACK,
-        };
-        let blurred_rect = BlurredRoundedRectangle {
-            rect,
-            color,
-            radius,
-            std_dev,
-            invert,
-        };
-
-        let transform = self.effective_paint_transform();
-        blurred_rect.encode_into(&mut self.encoded_paints, transform, None)
-    }
-
     /// Creates a builder for drawing a run of glyphs that have the same attributes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the paint uses a destructive blend mode or requires a disabled feature.
     #[cfg(feature = "text")]
+    #[track_caller]
     pub fn glyph_run<'a>(
         &'a mut self,
         resources: &'a mut Resources,
         font: &FontData,
+        paint: impl Into<PaintRef<'a>>,
+        transform: Affine,
     ) -> GlyphRunBuilder<'a> {
+        let paint = paint.into();
+        assert_paint_supported(paint.brush);
         glifo::GlyphRunBuilder::new(
             font.clone(),
-            self.transforms().scene_transform(),
-            *self.transforms().paint_transform(),
+            transform,
+            paint,
             crate::text::GpuGlyphRunBackend {
                 scene: self,
                 resources,
@@ -756,89 +677,53 @@ impl Scene {
         )
     }
 
-    /// Push a new layer with the given properties.
+    /// Push a new layer with the given transform.
+    ///
+    /// The transform applies to both the clip and the filter of the layer.
     ///
     /// # Panics
     ///
-    /// Panics if `mask` is provided because mask layers are not yet supported.
-    pub fn push_layer(
-        &mut self,
-        clip_path: Option<&BezPath>,
-        blend_mode: Option<BlendMode>,
-        opacity: Option<f32>,
-        mask: Option<Mask>,
-        filter: Option<Filter>,
-    ) {
-        if mask.is_some() {
-            unimplemented!("mask layers are currently not supported");
-        }
-
-        let blend_mode = blend_mode.unwrap_or_default();
-        let layer_transform = self.effective_path_transform();
-        let filter_data = filter.map(|filter| FilterData::new(filter, layer_transform));
-        let relative_root_transform =
-            filter_data
-                .as_ref()
-                .map_or(Affine::IDENTITY, |filter_data| {
-                    let (shift_x, shift_y) = filter_data.source_shift();
-                    Affine::translate((f64::from(shift_x), f64::from(shift_y)))
-                });
-        self.root_transforms.push_root(relative_root_transform);
+    /// Panics if the layer has a mask.
+    pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
+        assert!(layer.mask.is_none(), "Vello GPU doesn't support masks");
+        let layer_transform = self.path_transform(transform);
+        let filter_data = layer
+            .filter
+            .map(|filter| FilterData::new(filter, layer_transform));
+        let rect_path;
+        let clip = match layer.clip {
+            Some(Clip {
+                shape: DrawShape::Rect(rect),
+                fill_rule,
+                aliasing_threshold,
+            }) => {
+                // TODO: Retain the rect directly.
+                rect_path = rect.to_path(DEFAULT_TOLERANCE);
+                Some((&rect_path, fill_rule, layer_transform, aliasing_threshold))
+            }
+            Some(Clip {
+                shape: DrawShape::Path(path),
+                fill_rule,
+                aliasing_threshold,
+            }) => Some((path, fill_rule, layer_transform, aliasing_threshold)),
+            None => None,
+        };
         let clip_path = self.viewport_state.push_layer(
-            clip_path.map(|path| {
-                (
-                    path,
-                    self.render_state.fill_rule,
-                    layer_transform,
-                    self.aliasing_threshold,
-                )
-            }),
-            blend_mode,
+            clip,
+            layer.blend_mode,
             filter_data.as_ref(),
             &mut self.strip_storage.borrow_mut(),
         );
 
         self.recorder.push_layer(
             LayerProps {
-                blend_mode,
-                opacity: opacity.unwrap_or(1.0),
+                blend_mode: layer.blend_mode,
+                opacity: layer.opacity,
                 mask: None,
                 clip_path,
             },
             filter_data,
         );
-    }
-
-    /// Push a new clip layer.
-    ///
-    /// See the explanation in the [clipping](https://github.com/linebender/vello/tree/main/vello_cpu/examples)
-    /// example for how this method differs from `push_clip_path`.
-    pub fn push_clip_layer(&mut self, path: &BezPath) {
-        self.push_layer(Some(path), None, None, None, None);
-    }
-
-    /// Push a new blend layer.
-    pub fn push_blend_layer(&mut self, blend_mode: BlendMode) {
-        self.push_layer(None, Some(blend_mode), None, None, None);
-    }
-
-    /// Push a new opacity layer.
-    pub fn push_opacity_layer(&mut self, opacity: f32) {
-        self.push_layer(None, None, Some(opacity), None, None);
-    }
-
-    /// Push a new mask layer.
-    ///
-    /// # Panics
-    ///
-    /// This method currently always panics since masks are not supported yet.
-    pub fn push_mask_layer(&mut self, mask: Mask) {
-        self.push_layer(None, None, None, Some(mask), None);
-    }
-
-    /// Push a new filter layer.
-    pub fn push_filter_layer(&mut self, filter: Filter) {
-        self.push_layer(None, None, None, None, Some(filter));
     }
 
     /// Pop the last pushed layer.
@@ -848,124 +733,26 @@ impl Scene {
     /// Panics if clips pushed inside the layer have not been popped.
     pub fn pop_layer(&mut self) {
         self.viewport_state.pop_layer(self.recorder.pop_layer());
-        self.root_transforms.pop_root();
     }
 
-    /// Set the blend mode for subsequent rendering operations.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `blend_mode` is destructive, which is currently not supported for
-    /// non-isolated blends. You need to use clip layers instead if you need that behavior.
-    pub fn set_blend_mode(&mut self, blend_mode: BlendMode) {
+    #[track_caller]
+    fn with_optional_blend_layer<F, T>(&mut self, blend_mode: BlendMode, f: F) -> T
+    where
+        F: FnOnce(&mut Self) -> T,
+    {
+        if blend_mode == BlendMode::default() {
+            return f(self);
+        }
+
         assert!(
             !blend_mode.is_destructive(),
             "destructive blend modes are currently not supported"
         );
-
-        self.render_state.blend_mode = blend_mode;
-    }
-
-    /// Set the stroke settings for subsequent stroke operations.
-    pub fn set_stroke(&mut self, stroke: Stroke) {
-        self.render_state.stroke = stroke;
-    }
-
-    /// Get the current stroke.
-    pub fn stroke(&self) -> &Stroke {
-        &self.render_state.stroke
-    }
-
-    /// Get a mutable reference to the current stroke.
-    #[cfg(feature = "text")]
-    pub(crate) fn stroke_mut(&mut self) -> &mut Stroke {
-        &mut self.render_state.stroke
-    }
-
-    /// Set the paint for subsequent rendering operations.
-    // TODO: This API is not final. Supporting images from a pixmap is explicitly out of scope.
-    //       Instead images should be passed via a backend-agnostic opaque id, and be hydrated at
-    //       render time into a texture usable by the renderer backend.
-    #[track_caller]
-    pub fn set_paint(&mut self, paint: impl Into<PaintType>) {
-        let paint = paint.into();
-        assert_paint_supported(&paint, self.render_state.tint);
-
-        self.render_state.paint = paint;
-    }
-
-    /// Set the tint for subsequent image paint operations.
-    #[track_caller]
-    pub fn set_tint(&mut self, tint: Option<Tint>) {
-        assert_paint_supported(&self.render_state.paint, tint);
-
-        self.render_state.tint = tint;
-    }
-
-    /// Clear the tint, so subsequent image paints are drawn without tinting.
-    pub fn reset_tint(&mut self) {
-        self.render_state.tint = None;
-    }
-
-    /// Get the current paint.
-    pub fn paint(&self) -> &PaintType {
-        &self.render_state.paint
-    }
-    /// Set the current paint transform.
-    ///
-    /// The paint transform is applied to the paint after the transform of the geometry the paint
-    /// is drawn in, i.e., the paint transform is applied after the global transform. This allows
-    /// transforming the paint independently from the drawn geometry.
-    pub fn set_paint_transform(&mut self, paint_transform: Affine) {
-        self.transforms_mut().set_paint_transform(paint_transform);
-    }
-
-    /// Reset the current paint transform.
-    pub fn reset_paint_transform(&mut self) {
-        self.transforms_mut().reset_paint_transform();
-    }
-
-    /// Set the fill rule for subsequent fill operations.
-    pub fn set_fill_rule(&mut self, fill_rule: Fill) {
-        self.render_state.fill_rule = fill_rule;
-    }
-
-    /// Set the transform for subsequent rendering operations.
-    pub fn set_transform(&mut self, transform: Affine) {
-        self.transforms_mut().set_transform(transform);
-    }
-
-    /// Reset the transform to identity.
-    pub fn reset_transform(&mut self) {
-        self.transforms_mut().reset_transform();
-    }
-
-    /// Apply filter to the current paint (affects next drawn element).
-    pub fn set_filter_effect(&mut self, filter: Filter) {
-        self.filter = Some(filter);
-    }
-
-    /// Reset the current filter effect.
-    pub fn reset_filter_effect(&mut self) {
-        self.filter = None;
-    }
-
-    fn with_optional_filter_or_blend_layer<F, T>(&mut self, f: F) -> T
-    where
-        F: FnOnce(&mut Self) -> T,
-    {
-        let blend_mode = self.render_state.blend_mode;
-        let blend_mode = (blend_mode != BlendMode::default()).then_some(blend_mode);
-        let filter = self.filter.clone();
-
-        if blend_mode.is_some() || filter.is_some() {
-            self.push_layer(None, blend_mode, None, None, filter);
-            let result = f(self);
-            self.pop_layer();
-            result
-        } else {
-            f(self)
-        }
+        let layer = Layer::default().with_blend_mode(blend_mode);
+        self.push_layer(layer, Affine::IDENTITY);
+        let result = f(self);
+        self.pop_layer();
+        result
     }
 
     /// Reset scene to default values.
@@ -977,11 +764,7 @@ impl Scene {
         }
         self.encoded_paints.clear();
 
-        self.root_transforms.reset();
-        self.render_state.reset();
-        self.aliasing_threshold = None;
         self.recorder.reset(self.width, self.height);
-        self.filter = None;
     }
 
     /// Reset the scene according to `options`.
@@ -1005,83 +788,42 @@ impl Scene {
     pub fn height(&self) -> u16 {
         self.height
     }
-
-    /// Take current rendering state and reset the existing state to its default.
-    pub fn take_current_state(&mut self) -> RenderState {
-        core::mem::take(&mut self.render_state)
-    }
-
-    /// Save a copy of the current rendering state.
-    pub fn save_current_state(&mut self) -> RenderState {
-        self.render_state.clone()
-    }
-
-    /// Restore rendering state.
-    #[track_caller]
-    pub fn restore_state(&mut self, state: RenderState) {
-        assert_paint_supported(&state.paint, state.tint);
-
-        self.render_state = state;
-    }
 }
 
 #[cfg(feature = "probe")]
 impl vello_common::probe::ProbeRenderer for Scene {
-    fn set_transform(&mut self, transform: Affine) {
-        Self::set_transform(self, transform);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        Self::fill(self, draw);
     }
 
-    fn set_paint(&mut self, paint: PaintType) {
-        Self::set_paint(self, paint);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        Self::fill_blurred_rounded_rect(self, draw);
     }
 
-    fn fill_path(&mut self, path: &BezPath) {
-        Self::fill_path(self, path);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        Self::fill_rect(self, rect);
-    }
-
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        Self::fill_blurred_rounded_rect(self, rect, radius, std_dev);
-    }
-
-    fn push_layer(&mut self, blend_mode: Option<BlendMode>, opacity: Option<f32>) {
-        Self::push_layer(self, None, blend_mode, opacity, None, None);
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        Self::push_filter_layer(self, filter);
+    fn push_layer(&mut self, layer: Layer<'_>) {
+        Self::push_layer(self, layer, Affine::IDENTITY);
     }
 
     fn pop_layer(&mut self) {
         Self::pop_layer(self);
     }
-
-    fn set_paint_transform(&mut self, paint_transform: Affine) {
-        Self::set_paint_transform(self, paint_transform);
-    }
-
-    fn reset_paint_transform(&mut self) {
-        Self::reset_paint_transform(self);
-    }
 }
 
-// TODO: Consider validating paint/tint support at draw time so otherwise valid state updates
-// do not depend on setter order. See:
-// https://github.com/linebender/vello/pull/1994#discussion_r4278390451
 #[track_caller]
-fn assert_paint_supported(paint: &PaintType, tint: Option<Tint>) {
+fn assert_paint_supported(paint: BrushRef<'_>) {
     match paint {
-        PaintType::Solid(_) => {}
-        PaintType::Gradient(gradient) => assert!(
+        BrushRef::Solid(_) => {}
+        BrushRef::Gradient(gradient) => assert!(
             cfg!(feature = "gradient_sweep") || !matches!(gradient.kind, GradientKind::Sweep(_)),
             "sweep gradients require the `gradient_sweep` feature"
         ),
-        PaintType::Image(image) => assert!(
+        BrushRef::Image(image) => assert!(
             cfg!(feature = "full_image_support")
-                || crate::paint::supports_native_image(&image.image, image.sampler.quality, tint),
+                || crate::paint::supports_native_image(
+                    &image.image.image,
+                    &image.image.sampler,
+                    image.tint,
+                ),
             "extended image sampling requires the `full_image_support` feature"
         ),
     }
@@ -1089,7 +831,7 @@ fn assert_paint_supported(paint: &PaintType, tint: Option<Tint>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{RecordedDraw, ResetOptions, Scene};
+    use super::{FillDraw, Layer, RecordedDraw, ResetOptions, Scene};
     #[cfg(all(feature = "text", feature = "full_image_support"))]
     use crate::resources::Resources;
     #[cfg(all(feature = "text", feature = "full_image_support"))]
@@ -1098,10 +840,10 @@ mod tests {
     use glifo::Glyph;
     use vello_common::TextureId;
     use vello_common::geometry::RectU16;
-    use vello_common::kurbo::{BezPath, Rect};
-    use vello_common::paint::{Image, ImageSource, Paint, PremulColor, TextureRegion};
+    use vello_common::kurbo::{Affine, BezPath, Rect};
+    use vello_common::paint::{Image, ImageSource, PaintHandle, PremulColor, TextureRegion};
     use vello_common::peniko::ImageSampler;
-    use vello_common::peniko::color::palette::css::BLUE;
+    use vello_common::peniko::color::palette::css::{BLACK, BLUE};
     #[cfg(all(feature = "text", feature = "full_image_support"))]
     use vello_common::peniko::{Blob, FontData};
     use vello_common::record::Drawable;
@@ -1112,8 +854,8 @@ mod tests {
     )]
     fn pop_clip_pushed_outside_layer_panics() {
         let mut scene = Scene::new(10, 10);
-        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
-        scene.push_opacity_layer(0.5);
+        scene.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
+        scene.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
         scene.pop_clip();
     }
 
@@ -1121,8 +863,8 @@ mod tests {
     #[should_panic(expected = "clips pushed inside a layer must be popped before the layer")]
     fn pop_layer_with_active_inner_clip_panics() {
         let mut scene = Scene::new(10, 10);
-        scene.push_opacity_layer(0.5);
-        scene.push_clip_rect(&Rect::new(0.0, 0.0, 5.0, 5.0));
+        scene.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
+        scene.push_clip(Rect::new(0.0, 0.0, 5.0, 5.0), Affine::IDENTITY);
         scene.pop_layer();
     }
 
@@ -1130,7 +872,7 @@ mod tests {
     fn recorded_rect_bbox_rounds_fractional_outward() {
         let draw = RecordedDraw::new_rect(
             Rect::new(0.0, 0.0, 4.5, 4.5),
-            Paint::Solid(PremulColor::from_alpha_color(BLUE)),
+            PaintHandle::Solid(PremulColor::from_alpha_color(BLUE)),
         );
 
         assert_eq!(draw.bbox(&[]), Some(RectU16::new(0, 0, 8, 8)));
@@ -1139,26 +881,16 @@ mod tests {
     #[test]
     fn rectangular_clip_keeps_direct_rect_draw_path() {
         let mut scene = Scene::new(100, 100);
-        scene.push_clip_rect(&Rect::new(10.25, 5.5, 80.75, 90.0));
-        scene.push_clip_rect(&Rect::new(20.5, 0.0, 70.25, 60.75));
+        scene.push_clip(Rect::new(10.25, 5.5, 80.75, 90.0), Affine::IDENTITY);
+        scene.push_clip(Rect::new(20.5, 0.0, 70.25, 60.75), Affine::IDENTITY);
 
-        scene.fill_rect(&Rect::new(0.0, 20.25, 50.5, 80.0));
+        scene.fill(FillDraw::new(Rect::new(0.0, 20.25, 50.5, 80.0), BLACK));
 
         let RecordedDraw::Rect(rect) = &scene.recorder.draws[0] else {
             panic!("expected a directly recorded rectangle");
         };
         assert_eq!(rect.rect, Rect::new(20.5, 20.25, 50.5, 60.75));
         assert!(scene.strip_storage.borrow().strips.is_empty());
-    }
-
-    #[test]
-    fn reset_restores_default_aliasing_threshold() {
-        let mut scene = Scene::new(4, 4);
-        scene.set_aliasing_threshold(Some(128));
-
-        scene.reset();
-
-        assert_eq!(scene.aliasing_threshold, None);
     }
 
     #[test]
@@ -1175,8 +907,7 @@ mod tests {
             assert_eq!(scene.recorder.scene_size.width(), 4);
             assert_eq!(scene.recorder.scene_size.height(), 8);
 
-            scene.set_paint(BLUE);
-            scene.fill_rect(&Rect::new(0.0, 0.0, 8.0, 8.0));
+            scene.fill(FillDraw::new(Rect::new(0.0, 0.0, 8.0, 8.0), BLUE));
 
             let RecordedDraw::Rect(rect) = &scene.recorder.draws[0] else {
                 panic!("expected a recorded rectangle");
@@ -1189,7 +920,7 @@ mod tests {
     fn empty_generated_path_is_not_recorded() {
         let mut scene = Scene::new(100, 100);
 
-        scene.fill_path(&BezPath::new());
+        scene.fill(FillDraw::new(&BezPath::new(), BLACK));
 
         assert!(scene.strip_storage.borrow().strips.is_empty());
         assert!(scene.recorder.draws.is_empty());
@@ -1199,12 +930,12 @@ mod tests {
     #[test]
     fn zero_area_external_texture_rect_is_a_noop() {
         let mut scene = Scene::new(100, 100);
-        scene.set_paint(Image {
+        let image = Image {
             image: ImageSource::external_texture(TextureId(7), TextureRegion::Full, false),
             sampler: ImageSampler::default(),
-        });
+        };
 
-        scene.fill_rect(&Rect::new(10.0, 10.0, 10.0, 20.0));
+        scene.fill(FillDraw::new(Rect::new(10.0, 10.0, 10.0, 20.0), &image));
 
         assert!(scene.encoded_paints.is_empty());
         assert!(scene.strip_storage.borrow().strips.is_empty());
@@ -1235,21 +966,88 @@ mod tests {
         triangle.line_to((10.0, 90.0));
         triangle.close_path();
 
-        scene.fill_rect(&Rect::new(10.0, 10.0, 50.0, 50.0));
-        scene.fill_path(&triangle);
+        scene.fill(FillDraw::new(Rect::new(10.0, 10.0, 50.0, 50.0), BLACK));
+        scene.fill(FillDraw::new(&triangle, BLACK));
         scene
-            .glyph_run(&mut resources, &font)
+            .glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY)
             .fill_glyphs(glyphs.into_iter())
             .unwrap();
 
         assert!(resources.glyph_resources.is_none());
 
         scene
-            .glyph_run(&mut resources, &font)
+            .glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY)
             .atlas_cache(true)
             .fill_glyphs(glyphs.into_iter())
             .unwrap();
 
         assert!(resources.glyph_resources.is_some());
+    }
+
+    #[cfg(not(feature = "full_image_support"))]
+    mod without_full_image_support {
+        use crate::Scene;
+        use alloc::sync::Arc;
+        use vello_common::draw::FillDraw;
+        use vello_common::kurbo::Rect;
+        use vello_common::paint::{Image, ImageBrush, ImageSource, Paint, Tint, TintMode};
+        use vello_common::peniko::{Color, Extend, ImageQuality, ImageSampler};
+        use vello_common::pixmap::Pixmap;
+
+        fn pixmap_paint(extend: Extend, tint: Option<Tint>) -> Paint {
+            Paint::new_image(ImageBrush {
+                image: Image {
+                    image: ImageSource::Pixmap(Arc::new(Pixmap::new(4, 4))),
+                    sampler: ImageSampler {
+                        x_extend: extend,
+                        y_extend: extend,
+                        quality: ImageQuality::Medium,
+                        alpha: 0.5,
+                    },
+                },
+                tint,
+            })
+        }
+
+        fn fill(paint: Paint) -> Scene {
+            let mut scene = Scene::new(10, 10);
+            scene.fill(FillDraw::new(Rect::new(0.0, 0.0, 8.0, 8.0), &paint));
+            scene
+        }
+
+        #[test]
+        fn pad_extended_pixmaps_with_opacity_are_supported() {
+            let scene = fill(pixmap_paint(
+                Extend::Pad,
+                Some(Tint {
+                    color: Color::WHITE.with_alpha(0.5),
+                    mode: TintMode::Multiply,
+                }),
+            ));
+
+            assert_eq!(scene.encoded_paints.len(), 1);
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "extended image sampling requires the `full_image_support` feature"
+        )]
+        fn repeated_pixmaps_require_full_image_support() {
+            fill(pixmap_paint(Extend::Repeat, None));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "extended image sampling requires the `full_image_support` feature"
+        )]
+        fn alpha_mask_tinted_pixmaps_require_full_image_support() {
+            fill(pixmap_paint(
+                Extend::Pad,
+                Some(Tint {
+                    color: Color::BLACK,
+                    mode: TintMode::AlphaMask,
+                }),
+            ));
+        }
     }
 }

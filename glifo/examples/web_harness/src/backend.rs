@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 
 use vello_common::ResetOptions;
 use vello_common::color::{AlphaColor, Srgb};
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::multi_atlas::AtlasConfig;
 use vello_common::pixmap::Pixmap;
@@ -184,22 +185,28 @@ struct CpuSink<'a> {
 }
 
 impl TextSink for CpuSink<'_> {
-    fn set_transform(&mut self, transform: Affine) {
-        self.ctx.set_transform(transform);
+    fn fill_rect(&mut self, rect: &Rect, color: AlphaColor<Srgb>, transform: Affine) {
+        self.ctx
+            .fill(FillDraw::new(rect, color).with_transform(transform));
     }
 
-    fn set_color(&mut self, color: AlphaColor<Srgb>) {
-        self.ctx.set_paint(color);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.ctx.fill_rect(rect);
-    }
-
-    fn fill_glyphs(&mut self, fonts: &Fonts, run: &Run, hint: bool, atlas_cache: bool) {
+    fn fill_glyphs(
+        &mut self,
+        fonts: &Fonts,
+        run: &Run,
+        transform: Affine,
+        hint: bool,
+        atlas_cache: bool,
+    ) {
         let _ = self
             .ctx
-            .glyph_run(self.resources, &fonts.face(run.face).data)
+            .glyph_run(
+                self.resources,
+                &fonts.face(run.face).data,
+                run.color,
+                transform,
+                None,
+            )
             .font_size(run.size)
             .hint(hint)
             .atlas_cache(atlas_cache)
@@ -348,22 +355,27 @@ struct GpuSink<'a> {
 }
 
 impl TextSink for GpuSink<'_> {
-    fn set_transform(&mut self, transform: Affine) {
-        self.scene.set_transform(transform);
+    fn fill_rect(&mut self, rect: &Rect, color: AlphaColor<Srgb>, transform: Affine) {
+        self.scene
+            .fill(FillDraw::new(rect, color).with_transform(transform));
     }
 
-    fn set_color(&mut self, color: AlphaColor<Srgb>) {
-        self.scene.set_paint(color);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.scene.fill_rect(rect);
-    }
-
-    fn fill_glyphs(&mut self, fonts: &Fonts, run: &Run, hint: bool, atlas_cache: bool) {
+    fn fill_glyphs(
+        &mut self,
+        fonts: &Fonts,
+        run: &Run,
+        transform: Affine,
+        hint: bool,
+        atlas_cache: bool,
+    ) {
         let _ = self
             .scene
-            .glyph_run(self.resources, &fonts.face(run.face).data)
+            .glyph_run(
+                self.resources,
+                &fonts.face(run.face).data,
+                run.color,
+                transform,
+            )
             .font_size(run.size)
             .hint(hint)
             .atlas_cache(atlas_cache)

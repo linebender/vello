@@ -34,7 +34,7 @@
 
 use crate::filter::{FilterData, FilterLayerPlacement};
 use crate::geometry::{RectU16, SizeU16};
-use crate::mask::Mask;
+use crate::mask::OwnedMask;
 use crate::peniko::BlendMode;
 use crate::strip::Strip;
 use crate::util::RectExt;
@@ -107,7 +107,7 @@ pub struct LayerProps {
     /// Opacity applied when compositing the layer.
     pub opacity: f32,
     /// Optional mask applied when compositing the layer.
-    pub mask: Option<Mask>,
+    pub mask: Option<OwnedMask>,
     /// Optional clip path applied when compositing the layer.
     pub clip_path: Option<LayerClip>,
 }

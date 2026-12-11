@@ -10,14 +10,16 @@ use oxipng::Options;
 use vello_common::{
     TargetInit,
     color::palette::css,
-    filter_effects::Filter,
-    kurbo::{Affine, BezPath, Rect},
-    paint::{ImageSource, PaintType},
-    peniko::{BlendMode, ImageAlphaType},
+    draw::{BlurredRoundedRectDraw, FillDraw},
+    kurbo::Affine,
+    paint::ImageSource,
+    peniko::ImageAlphaType,
     pixmap::Pixmap,
     probe::{self, ProbeRenderer},
 };
-use vello_cpu::{Level, RasterizerSettings, RenderContext, RenderMode, RenderSettings, Resources};
+use vello_cpu::{
+    Layer, Level, RasterizerSettings, RenderContext, RenderMode, RenderSettings, Resources,
+};
 
 fn reference_path(element: probe::ProbeFeature, extension: &str) -> PathBuf {
     let name = match element {
@@ -45,44 +47,20 @@ fn reference_path(element: probe::ProbeFeature, extension: &str) -> PathBuf {
 struct CpuProbeContext<'a>(&'a mut RenderContext);
 
 impl ProbeRenderer for CpuProbeContext<'_> {
-    fn set_transform(&mut self, transform: Affine) {
-        self.0.set_transform(transform);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        self.0.fill(draw);
     }
 
-    fn set_paint(&mut self, paint: PaintType) {
-        self.0.set_paint(paint);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.0.fill_blurred_rounded_rect(draw);
     }
 
-    fn fill_path(&mut self, path: &BezPath) {
-        self.0.fill_path(path);
-    }
-
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.0.fill_rect(rect);
-    }
-
-    fn fill_blurred_rounded_rect(&mut self, rect: &Rect, radius: f32, std_dev: f32) {
-        self.0.fill_blurred_rounded_rect(rect, radius, std_dev);
-    }
-
-    fn push_layer(&mut self, blend_mode: Option<BlendMode>, opacity: Option<f32>) {
-        self.0.push_layer(None, blend_mode, opacity, None, None);
-    }
-
-    fn push_filter_layer(&mut self, filter: Filter) {
-        self.0.push_filter_layer(filter);
+    fn push_layer(&mut self, layer: Layer<'_>) {
+        self.0.push_layer(layer, Affine::IDENTITY);
     }
 
     fn pop_layer(&mut self) {
         self.0.pop_layer();
-    }
-
-    fn set_paint_transform(&mut self, paint_transform: Affine) {
-        self.0.set_paint_transform(paint_transform);
-    }
-
-    fn reset_paint_transform(&mut self) {
-        self.0.reset_paint_transform();
     }
 }
 

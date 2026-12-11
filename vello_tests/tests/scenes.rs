@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::renderer::Renderer;
+use vello_common::draw::StrokeDraw;
 use vello_common::kurbo::{Affine, BezPath, Cap, CubicBez, Join, Rect, Shape, Stroke};
 use vello_cpu::color::AlphaColor;
 use vello_dev_macros::vello_test;
@@ -149,16 +150,14 @@ fn tricky_strokes(ctx: &mut impl Renderer) {
         path.move_to(cubic[0]);
         path.curve_to(cubic[1], cubic[2], cubic[3]);
 
-        ctx.set_transform(t);
-        ctx.set_paint(colors[color_idx]);
-        ctx.set_stroke(Stroke {
+        let stroke = Stroke {
             width: STROKE_WIDTH / s,
             join: Join::Miter,
             start_cap: Cap::Butt,
             end_cap: Cap::Butt,
             ..Default::default()
-        });
-        ctx.stroke_path(&path);
+        };
+        ctx.stroke(StrokeDraw::new(&path, &stroke, colors[color_idx]).with_transform(t));
 
         color_idx = (color_idx + 1) % colors.len();
     }
@@ -182,16 +181,14 @@ fn tricky_strokes(ctx: &mut impl Renderer) {
         let bounds = path.bounding_box().inflate(STROKE_WIDTH, STROKE_WIDTH);
         let (t, s) = map_rect_to_rect(&bounds, &cell);
 
-        ctx.set_transform(t);
-        ctx.set_paint(colors[color_idx]);
-        ctx.set_stroke(Stroke {
+        let stroke = Stroke {
             width: STROKE_WIDTH / s,
             join: Join::Miter,
             start_cap: Cap::Butt,
             end_cap: Cap::Butt,
             ..Default::default()
-        });
-        ctx.stroke_path(&path);
+        };
+        ctx.stroke(StrokeDraw::new(&path, &stroke, colors[color_idx]).with_transform(t));
 
         color_idx = (color_idx + 1) % colors.len();
         idx += 1;

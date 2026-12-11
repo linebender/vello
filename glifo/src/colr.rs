@@ -3,7 +3,6 @@
 
 //! Drawing COLR glyphs.
 
-use crate::atlas::commands::AtlasPaint;
 use crate::color::Srgb;
 use crate::color::{AlphaColor, DynamicColor};
 use crate::glyph::{
@@ -26,23 +25,8 @@ use skrifa::raw::TableProvider;
 use skrifa::raw::types::BoundingBox;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use smallvec::SmallVec;
-
-trait ColrDrawSinkExt: DrawSink {
-    fn fill_with_paint(&mut self, rect: &Rect, paint: AtlasPaint) {
-        self.set_paint(paint);
-        self.fill_rect(rect);
-    }
-
-    fn fill_solid(&mut self, rect: &Rect, color: AlphaColor<Srgb>) {
-        self.fill_with_paint(rect, AtlasPaint::Solid(color));
-    }
-
-    fn fill_gradient(&mut self, rect: &Rect, gradient: Gradient) {
-        self.fill_with_paint(rect, AtlasPaint::Gradient(gradient));
-    }
-}
-
-impl<T: DrawSink + ?Sized> ColrDrawSinkExt for T {}
+use vello_common::draw::{Clip, FillDraw};
+use vello_common::paint::Paint;
 
 /// An abstraction for painting COLR glyphs.
 pub(crate) struct ColrPainter<'a, 'b> {
@@ -52,6 +36,7 @@ pub(crate) struct ColrPainter<'a, 'b> {
     outline_cache: &'a mut OutlineCacheSession<'b>,
     clip_outline: OutlinePath,
     context_color: AlphaColor<Srgb>,
+    transform: Affine,
     painter: &'a mut dyn DrawSink,
     stack: Vec<ColrStackEntry>,
     skip_blend_layers: bool,
@@ -74,6 +59,7 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
     pub(crate) fn new(
         colr_glyph: &'a GlyphColr<'a>,
         context_color: AlphaColor<Srgb>,
+        transform: Affine,
         painter: &'a mut dyn DrawSink,
         outline_cache: &'a mut OutlineCacheSession<'b>,
     ) -> Self {
@@ -84,6 +70,7 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
             outline_cache,
             clip_outline: OutlinePath::new(),
             context_color,
+            transform,
             painter,
             stack: Vec::new(),
             // In case the emoji doesn't use non-default blending, we can ignore layers
@@ -103,7 +90,7 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
         // ensure that the push/pop count is the same, so we pop the remaining ones here.
         while let Some(entry) = self.stack.pop() {
             match entry {
-                ColrStackEntry::ClipPath => self.painter.pop_clip_path(),
+                ColrStackEntry::ClipPath => self.painter.pop_clip(),
                 ColrStackEntry::BlendLayer => self.painter.pop_layer(),
             }
         }
@@ -192,8 +179,28 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
         ColorStops(stops)
     }
 
+    fn fill_solid(&mut self, rect: &Rect, color: AlphaColor<Srgb>) {
+        self.fill_with_paint(rect, color.into(), Affine::IDENTITY);
+    }
+
+    fn fill_gradient(&mut self, rect: &Rect, gradient: Gradient, paint_transform: Affine) {
+        self.fill_with_paint(rect, gradient.into(), paint_transform);
+    }
+
+    fn fill_with_paint(
+        &mut self,
+        rect: &Rect,
+        brush: vello_common::paint::Brush,
+        paint_transform: Affine,
+    ) {
+        let paint = Paint::new(brush).with_transform(paint_transform);
+        self.painter
+            .fill(FillDraw::new(rect, &paint).with_transform(self.transform));
+    }
+
     fn push_clip(&mut self) {
-        self.painter.push_clip_path(&self.clip_outline.path);
+        self.painter
+            .push_clip(Clip::new(&self.clip_outline.path), self.transform);
         self.stack.push(ColrStackEntry::ClipPath);
     }
 
@@ -330,8 +337,8 @@ impl ColorPainter for ColrPainter<'_, '_> {
         };
 
         self.clip_outline.reuse();
-        // TODO: We can make use of `DrawSink::set_transform` to let the client
-        // take care of applying it, so we can avoid copying the path.
+        // TODO: Pass the transform to `push_clip` instead, so we can avoid
+        // copying the path.
         self.clip_outline.path.extend(outline.iter());
         self.clip_outline.path.apply_affine(self.cur_transform());
         self.push_clip();
@@ -355,7 +362,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
 
     fn pop_clip(&mut self) {
         if self.pop_stack_entry(ColrStackEntry::ClipPath) {
-            self.painter.pop_clip_path();
+            self.painter.pop_clip();
         }
     }
 
@@ -373,7 +380,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
                     .palette_index_to_color(palette_index, alpha)
                     .unwrap_or(AlphaColor::BLACK);
 
-                self.painter.fill_solid(fill_rect, color);
+                self.fill_solid(fill_rect, color);
             }
             Brush::LinearGradient {
                 p0,
@@ -387,8 +394,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
                 let stops = self.convert_stops(color_stops);
 
                 if stops.len() == 1 {
-                    self.painter
-                        .fill_solid(fill_rect, stops[0].color.to_alpha_color());
+                    self.fill_solid(fill_rect, stops[0].color.to_alpha_color());
                 } else {
                     let grad = Gradient {
                         kind: LinearGradientPosition { start: p0, end: p1 }.into(),
@@ -396,8 +402,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
                         extend,
                         ..Default::default()
                     };
-                    self.painter.set_paint_transform(self.cur_transform());
-                    self.painter.fill_gradient(fill_rect, grad);
+                    self.fill_gradient(fill_rect, grad, self.cur_transform());
                 }
             }
             Brush::RadialGradient {
@@ -416,8 +421,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
                 let stops = self.convert_stops(color_stops);
 
                 if r1 <= 0.0 || stops.len() == 1 {
-                    self.painter
-                        .fill_solid(fill_rect, stops[0].color.to_alpha_color());
+                    self.fill_solid(fill_rect, stops[0].color.to_alpha_color());
 
                     return;
                 }
@@ -435,8 +439,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
                     ..Default::default()
                 };
 
-                self.painter.set_paint_transform(self.cur_transform());
-                self.painter.fill_gradient(fill_rect, grad);
+                self.fill_gradient(fill_rect, grad, self.cur_transform());
             }
             Brush::SweepGradient {
                 c0,
@@ -450,8 +453,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
                 let stops = self.convert_stops(color_stops);
 
                 if stops.len() == 1 {
-                    self.painter
-                        .fill_solid(fill_rect, stops[0].color.to_alpha_color());
+                    self.fill_solid(fill_rect, stops[0].color.to_alpha_color());
 
                     return;
                 }
@@ -487,8 +489,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
 
                 let paint_transform = self.cur_transform() * Affine::scale_non_uniform(1.0, -1.0);
 
-                self.painter.set_paint_transform(paint_transform);
-                self.painter.fill_gradient(fill_rect, grad);
+                self.fill_gradient(fill_rect, grad, paint_transform);
             }
         };
     }

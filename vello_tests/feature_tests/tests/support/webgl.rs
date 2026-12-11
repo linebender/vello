@@ -10,7 +10,7 @@ use vello_common::{
     pixmap::PixelMetadata,
 };
 use vello_gpu::{
-    RenderSettings, Scene, WebGlRenderOptions, WebGlRenderTarget, WebGlRenderer,
+    RenderSettings, Resources, Scene, WebGlRenderOptions, WebGlRenderTarget, WebGlRenderer,
     WebGlTextureBindings,
 };
 use wasm_bindgen::JsCast;
@@ -18,6 +18,31 @@ use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
 
 pub(crate) fn render(elements: &[ProbeFeature]) -> Pixmap {
     let (width, height) = probe::canvas_size(elements);
+    render_with(width, height, |scene, _, image| {
+        probe::draw_scene(scene, image, elements);
+    })
+}
+
+pub(crate) fn render_atlas_images() -> Pixmap {
+    let (width, height) = super::ATLAS_IMAGES_CANVAS_SIZE;
+    let font = super::bitmap_glyph_font();
+    render_with(width, height, |scene, resources, _| {
+        super::draw_pixmap_images(scene);
+        for (transform, glyphs) in super::bitmap_glyph_runs() {
+            super::fill_bitmap_glyphs(
+                scene.glyph_run(resources, &font, css::BLACK, transform),
+                glyphs,
+            );
+        }
+    })
+}
+
+/// Render the scene that `draw` builds, which may use the probe image.
+fn render_with(
+    width: u16,
+    height: u16,
+    draw: impl FnOnce(&mut Scene, &mut Resources, ImageSource),
+) -> Pixmap {
     let canvas = web_sys::window()
         .unwrap()
         .document()
@@ -67,14 +92,14 @@ pub(crate) fn render(elements: &[ProbeFeature]) -> Pixmap {
     );
     let mut scene = Scene::new(width, height);
 
-    probe::draw_scene(
+    draw(
         &mut scene,
+        &mut resources,
         ImageSource::external_texture(
             texture_id,
             TextureRegion::Full,
             image.may_have_transparency(),
         ),
-        elements,
     );
 
     let mut options = WebGlRenderOptions::default();

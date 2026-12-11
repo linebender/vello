@@ -29,8 +29,8 @@ use vello_common::encode::EncodedPaint;
 use vello_common::fearless_simd::{Level, Simd, dispatch};
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
-use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, Paint, PremulColor};
+use vello_common::mask::OwnedMask;
+use vello_common::paint::{ImageResolver, PaintHandle, PremulColor};
 use vello_common::pixmap::PixmapMut;
 use vello_common::record::{CommandRecorder, LayerClip, LayerProps, PoppedLayer};
 use vello_common::strip::Strip;
@@ -468,10 +468,10 @@ impl Dispatcher for MultiThreadedDispatcher {
         path: &BezPath,
         fill_rule: Fill,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let start = self.allocation_group.path.len() as u32;
         self.allocation_group.path.extend(path);
@@ -492,10 +492,10 @@ impl Dispatcher for MultiThreadedDispatcher {
         path: &BezPath,
         stroke: &Stroke,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         let start = self.allocation_group.path.len() as u32;
         self.allocation_group.path.extend(path);
@@ -514,9 +514,9 @@ impl Dispatcher for MultiThreadedDispatcher {
     fn fill_rect_fast(
         &mut self,
         rect: &Rect,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     ) {
         self.register_task(RenderTaskType::FillRect {
             rect: *rect,
@@ -534,7 +534,7 @@ impl Dispatcher for MultiThreadedDispatcher {
         blend_mode: BlendMode,
         opacity: f32,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         filter_data: Option<FilterData>,
     ) {
         // TODO: Implement filter support in multi-threaded dispatcher.
@@ -714,6 +714,10 @@ impl Dispatcher for MultiThreadedDispatcher {
     fn is_multi_threaded(&self) -> bool {
         true
     }
+
+    fn root_transform(&self) -> Affine {
+        Affine::IDENTITY
+    }
 }
 
 impl Debug for MultiThreadedDispatcher {
@@ -837,33 +841,33 @@ pub(crate) struct RenderTask {
 pub(crate) enum RenderTaskType {
     FillRect {
         rect: Rect,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     },
     FillPath {
         path_range: Range<u32>,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         fill_rule: Fill,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     },
     StrokePath {
         path_range: Range<u32>,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         stroke: Stroke,
         blend_mode: BlendMode,
         aliasing_threshold: Option<u8>,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
     },
     PushLayer {
         clip_path: Option<(Range<u32>, Affine)>,
         blend_mode: BlendMode,
         opacity: f32,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         fill_rule: Fill,
         aliasing_threshold: Option<u8>,
     },
@@ -880,15 +884,15 @@ pub(crate) enum RecordedCommand {
         thread_id: u8,
         strips: Range<u32>,
         blend_mode: BlendMode,
-        paint: Paint,
-        mask: Option<Mask>,
+        paint: PaintHandle,
+        mask: Option<OwnedMask>,
     },
     PushLayer {
         thread_id: u8,
         clip_path: Option<Range<u32>>,
         clip_bbox: Option<RectU16>,
         blend_mode: BlendMode,
-        mask: Option<Mask>,
+        mask: Option<OwnedMask>,
         opacity: f32,
     },
     PopLayer,
@@ -946,7 +950,7 @@ mod tests {
     use crate::dispatch::multi_threaded::{MultiThreadedDispatcher, RenderTaskType};
     use crate::kurbo::{Affine, Rect, Shape};
     use crate::peniko::{BlendMode, Fill};
-    use vello_common::paint::{Paint, PremulColor};
+    use vello_common::paint::{PaintHandle, PremulColor};
 
     /// Ensure we don't cause a memory leak.
     #[test]
@@ -957,7 +961,7 @@ mod tests {
                 &Rect::new(0.0, 0.0, 50.0, 50.0).to_path(0.1),
                 Fill::NonZero,
                 Affine::IDENTITY,
-                Paint::Solid(PremulColor::from_alpha_color(BLUE)),
+                PaintHandle::Solid(PremulColor::from_alpha_color(BLUE)),
                 BlendMode::default(),
                 None,
                 None,
@@ -978,7 +982,7 @@ mod tests {
 
         dispatcher.fill_rect_fast(
             &rect,
-            Paint::Solid(PremulColor::from_alpha_color(BLUE)),
+            PaintHandle::Solid(PremulColor::from_alpha_color(BLUE)),
             BlendMode::default(),
             None,
         );

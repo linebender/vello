@@ -21,24 +21,20 @@
 //!
 //! - Create a [`RenderContext`][], a 2D drawing context for a fixed-size scene
 //!   area.
-//! - For each object in your scene:
-//!   - Set how the object will be painted, using
-//!     [`set_paint`][RenderContext::set_paint].
-//!   - Set the shape to be drawn for that object, using methods like
-//!     [`fill_path`][RenderContext::fill_path],
-//!     [`stroke_path`][RenderContext::stroke_path], or
-//!     [`glyph_run`][RenderContext::glyph_run].
+//! - Draw each object in your scene using methods like
+//!   [`fill`][RenderContext::fill],
+//!   [`stroke`][RenderContext::stroke], or
+//!   [`glyph_run`][RenderContext::glyph_run].
 //! - Render it to an image using [`RenderContext::render`][].
 //!
 //! ```rust
-//! use vello_cpu::{RenderContext, Resources, Pixmap};
+//! use vello_cpu::{FillDraw, RenderContext, Resources, Pixmap};
 //! use vello_cpu::{color::{palette::css, PremulRgba8}, kurbo::Rect};
 //! let width = 10;
 //! let height = 5;
 //! let mut context = RenderContext::new(width, height);
 //! let mut resources = Resources::new();
-//! context.set_paint(css::MAGENTA);
-//! context.fill_rect(&Rect::from_points((3., 1.), (7., 4.)));
+//! context.fill(FillDraw::new(Rect::from_points((3., 1.), (7., 4.)), css::MAGENTA));
 //!
 //! let mut target = Pixmap::new(width, height);
 //! // While calling `flush` is only strictly necessary if you are rendering using

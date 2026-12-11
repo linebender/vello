@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::load_image;
-use crate::renderer::Renderer;
+use crate::renderer::{Layer, Renderer};
 use smallvec::smallvec;
 use vello_common::color::palette::css::{BLUE, LIME, MAGENTA, ORANGE, RED, WHITE, YELLOW};
 use vello_common::color::{AlphaColor, DynamicColor, Srgb};
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Point, Rect};
-use vello_common::paint::{Image, ImageSource};
+use vello_common::paint::{Image, ImageSource, Paint};
 use vello_common::peniko::{
     BlendMode, Color, ColorStop, ColorStops, Compose, Extend, Gradient, ImageQuality, Mix,
 };
@@ -23,8 +24,7 @@ fn cowboy_img(ctx: &mut impl Renderer) -> ImageSource {
 fn mix(ctx: &mut impl Renderer, blend_mode: BlendMode) {
     // Draw the white background as part of the scene, so that the blend layer blends against it.
     // A cleared target background is isolated from blending.
-    ctx.set_paint(WHITE);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0));
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), WHITE));
 
     let rect = Rect::new(0.0, 0.0, 80.0, 80.0);
 
@@ -69,12 +69,10 @@ fn mix(ctx: &mut impl Renderer, blend_mode: BlendMode) {
         },
     };
 
-    ctx.set_transform(Affine::translate((10.0, 10.0)));
-    ctx.set_paint(image);
-    ctx.fill_rect(&rect);
+    let transform = Affine::translate((10.0, 10.0));
+    ctx.fill(FillDraw::new(rect, &image).with_transform(transform));
     ctx.push_blend_layer(blend_mode);
-    ctx.set_paint(gradient);
-    ctx.fill_rect(&rect);
+    ctx.fill(FillDraw::new(rect, &gradient).with_transform(transform));
     ctx.pop_layer();
 }
 
@@ -182,12 +180,13 @@ fn gray_ramp_cells() -> impl Iterator<Item = (u8, Rect)> {
 #[vello_test]
 fn mix_luminosity_gray_ramp(ctx: &mut impl Renderer) {
     for (level, rect) in gray_ramp_cells() {
-        ctx.set_paint(AlphaColor::<Srgb>::from_rgba8(level, level, level, 255));
-        ctx.fill_rect(&rect);
+        ctx.fill(FillDraw::new(
+            rect,
+            AlphaColor::<Srgb>::from_rgba8(level, level, level, 255),
+        ));
 
         ctx.push_blend_layer(BlendMode::new(Mix::Luminosity, Compose::SrcOver));
-        ctx.set_paint(Color::BLACK.with_alpha(0.5));
-        ctx.fill_rect(&rect);
+        ctx.fill(FillDraw::new(rect, Color::BLACK.with_alpha(0.5)));
         ctx.pop_layer();
     }
 }
@@ -197,8 +196,10 @@ fn mix_luminosity_gray_ramp(ctx: &mut impl Renderer) {
 fn mix_color_gray_ramp(ctx: &mut impl Renderer) {
     for (level, rect) in gray_ramp_cells() {
         ctx.push_blend_layer(BlendMode::new(Mix::Color, Compose::SrcOver));
-        ctx.set_paint(AlphaColor::<Srgb>::from_rgba8(level, level, level, 128));
-        ctx.fill_rect(&rect);
+        ctx.fill(FillDraw::new(
+            rect,
+            AlphaColor::<Srgb>::from_rgba8(level, level, level, 128),
+        ));
         ctx.pop_layer();
     }
 }
@@ -206,22 +207,27 @@ fn mix_color_gray_ramp(ctx: &mut impl Renderer) {
 #[vello_test(transparent, gpu_no_depth)]
 fn mix_with_transparent_bg(ctx: &mut impl Renderer) {
     let rect = Rect::new(10.0, 10.0, 90.0, 90.0);
-    ctx.set_paint(AlphaColor::<Srgb>::from_rgba8(0, 0, 128, 128));
-    ctx.fill_rect(&rect);
+    ctx.fill(FillDraw::new(
+        rect,
+        AlphaColor::<Srgb>::from_rgba8(0, 0, 128, 128),
+    ));
     ctx.push_blend_layer(BlendMode::new(Mix::ColorDodge, Compose::SrcOver));
-    ctx.set_paint(YELLOW);
-    ctx.fill_rect(&rect);
+    ctx.fill(FillDraw::new(rect, YELLOW));
     ctx.pop_layer();
 }
 
 fn mix_solid(ctx: &mut impl Renderer, mix: Mix) {
     let rect = Rect::new(10.0, 10.0, 90.0, 90.0);
-    ctx.set_paint(AlphaColor::<Srgb>::from_rgba8(122, 85, 73, 255));
-    ctx.fill_rect(&rect);
+    ctx.fill(FillDraw::new(
+        rect,
+        AlphaColor::<Srgb>::from_rgba8(122, 85, 73, 255),
+    ));
 
     ctx.push_blend_layer(BlendMode::new(mix, Compose::SrcOver));
-    ctx.set_paint(AlphaColor::<Srgb>::from_rgba8(255, 255, 0, 255));
-    ctx.fill_rect(&rect);
+    ctx.fill(FillDraw::new(
+        rect,
+        AlphaColor::<Srgb>::from_rgba8(255, 255, 0, 255),
+    ));
     ctx.pop_layer();
 }
 
@@ -276,33 +282,42 @@ fn mix_modes_non_gradient_test_matrix(ctx: &mut impl Renderer) {
 
     let cell_size = 10.0;
 
-    ctx.set_paint(Color::from_rgb8(30, 30, 30));
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 80.0, 160.0));
+    ctx.fill(FillDraw::new(
+        Rect::new(0.0, 0.0, 80.0, 160.0),
+        Color::from_rgb8(30, 30, 30),
+    ));
 
     for (row, mix_mode) in mix_modes.iter().enumerate() {
         for (col, base_color) in base_colors.iter().enumerate() {
             let x = (col as f64) * (cell_size);
             let y = (row as f64) * (cell_size);
 
-            ctx.set_transform(Affine::translate((x, y)));
+            let transform = Affine::translate((x, y));
 
             // Draw base rectangle (destination)
-            ctx.set_paint(*base_color);
-            ctx.fill_rect(&Rect::new(0.0, 0.0, cell_size, cell_size));
+            ctx.fill(
+                FillDraw::new(Rect::new(0.0, 0.0, cell_size, cell_size), *base_color)
+                    .with_transform(transform),
+            );
 
             // Apply blend mode and draw overlay (source)
             ctx.push_blend_layer(BlendMode::new(*mix_mode, Compose::SrcOver));
 
-            ctx.set_paint(ORANGE.with_alpha(0.7));
-            ctx.fill_rect(&Rect::new(0.0, 0.0, cell_size * 0.7, cell_size * 0.7));
+            ctx.fill(
+                FillDraw::new(
+                    Rect::new(0.0, 0.0, cell_size * 0.7, cell_size * 0.7),
+                    ORANGE.with_alpha(0.7),
+                )
+                .with_transform(transform),
+            );
 
-            ctx.set_paint(Color::WHITE.with_alpha(0.5));
-            ctx.fill_rect(&Rect::new(
-                cell_size * 0.3,
-                cell_size * 0.3,
-                cell_size,
-                cell_size,
-            ));
+            ctx.fill(
+                FillDraw::new(
+                    Rect::new(cell_size * 0.3, cell_size * 0.3, cell_size, cell_size),
+                    Color::WHITE.with_alpha(0.5),
+                )
+                .with_transform(transform),
+            );
 
             ctx.pop_layer();
         }
@@ -314,12 +329,11 @@ fn mix_non_isolated(ctx: &mut impl Renderer, mix: Mix) {
     ctx.push_blend_layer(BlendMode::new(Mix::Normal, Compose::SrcOver));
 
     let rect1 = Rect::new(10.5, 10.5, 70.5, 70.5);
-    ctx.set_paint(BLUE.with_alpha(0.5));
-    ctx.fill_rect(&rect1);
-    ctx.set_blend_mode(BlendMode::new(mix, Compose::SrcOver));
+    ctx.fill(FillDraw::new(rect1, BLUE.with_alpha(0.5)));
     let rect2 = Rect::new(30.5, 30.5, 90.5, 90.5);
-    ctx.set_paint(LIME.with_alpha(0.5));
-    ctx.fill_rect(&rect2);
+    let paint =
+        Paint::from(LIME.with_alpha(0.5)).with_blend_mode(BlendMode::new(mix, Compose::SrcOver));
+    ctx.fill(FillDraw::new(rect2, &paint));
 
     ctx.pop_layer();
 }
@@ -341,14 +355,18 @@ fn mix_non_isolated_color_dodge(ctx: &mut impl Renderer) {
 
 #[vello_test]
 fn mix_in_inner_layer(ctx: &mut impl Renderer) {
-    ctx.push_layer(None, None, None, None, None);
+    ctx.push_layer(Layer::default(), Affine::IDENTITY);
 
-    ctx.set_paint(BLUE.with_alpha(0.5));
-    ctx.fill_rect(&Rect::new(10.5, 10.5, 70.5, 70.5));
+    ctx.fill(FillDraw::new(
+        Rect::new(10.5, 10.5, 70.5, 70.5),
+        BLUE.with_alpha(0.5),
+    ));
 
     ctx.push_blend_layer(BlendMode::new(Mix::Multiply, Compose::SrcOver));
-    ctx.set_paint(LIME.with_alpha(0.5));
-    ctx.fill_rect(&Rect::new(30.5, 30.5, 90.5, 90.5));
+    ctx.fill(FillDraw::new(
+        Rect::new(30.5, 30.5, 90.5, 90.5),
+        LIME.with_alpha(0.5),
+    ));
     ctx.pop_layer();
 
     ctx.pop_layer();

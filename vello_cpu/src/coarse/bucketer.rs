@@ -15,8 +15,8 @@ use alloc::vec::Vec;
 use vello_common::encode::{EncodedImage, EncodedPaint};
 use vello_common::filter::FilterLayerPlacement;
 use vello_common::geometry::RectU16;
-use vello_common::mask::Mask;
-use vello_common::paint::{ImageSource, IndexedPaint, Paint};
+use vello_common::mask::OwnedMask;
+use vello_common::paint::{ImageSource, IndexedPaint, PaintHandle};
 use vello_common::pixmap::Pixmap;
 use vello_common::record::{LayerClip, LayerProps, Node, RecordedLayer, RecordedLayerKind};
 use vello_common::strip::{Strip, visit_strip_fill_segments};
@@ -232,7 +232,7 @@ impl CommandBucketer {
         self.clip_bboxes[0].width()
     }
 
-    fn viewport_origin(&self) -> (u16, u16) {
+    pub(crate) fn viewport_origin(&self) -> (u16, u16) {
         (self.viewport.x0, self.viewport.y0)
     }
 
@@ -385,9 +385,6 @@ impl CommandBucketer {
         }
 
         self.active_layers.push(ActiveLayer {
-            // TODO: Masks are currently probably broken if they are used inside of a filter layer,
-            // since they aren't shifted and also only work if the mask has the same dimensions as
-            // our allocated filter layer.
             mask: props.mask.clone(),
             blend_mode: props.blend_mode,
             opacity: props.opacity,
@@ -568,7 +565,7 @@ impl CommandBucketer {
         }));
         let attrs_idx = self.paint_fill_attrs.len() as u32;
         self.paint_fill_attrs.push(PaintFillAttrs {
-            paint: Paint::Indexed(IndexedPaint::new(paint_idx)),
+            paint: PaintHandle::Indexed(IndexedPaint::new(paint_idx)),
             blend_mode: BlendMode::default(),
             mask: None,
             draw_id,
@@ -743,7 +740,7 @@ impl CommandBucketer {
 /// Metadata about the currently active layer.
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveLayer {
-    pub(crate) mask: Option<Mask>,
+    pub(crate) mask: Option<OwnedMask>,
     pub(crate) blend_mode: BlendMode,
     pub(crate) opacity: f32,
     pub(crate) clip: Option<LayerClip>,
@@ -776,7 +773,7 @@ mod tests {
     use vello_common::color::palette::css::{BLUE, RED};
     use vello_common::color::{AlphaColor, Srgb};
     use vello_common::geometry::RectU16;
-    use vello_common::paint::{Paint, PremulColor};
+    use vello_common::paint::{PaintHandle, PremulColor};
     use vello_common::peniko::{BlendMode, Compose, Mix};
     use vello_common::record::LayerProps;
     use vello_common::strip::Strip;
@@ -786,7 +783,7 @@ mod tests {
         PremulColor::from_alpha_color(alpha)
     }
 
-    fn fill_attrs(paint: Paint) -> PaintFillAttrs {
+    fn fill_attrs(paint: PaintHandle) -> PaintFillAttrs {
         PaintFillAttrs {
             paint,
             blend_mode: BlendMode::default(),
@@ -857,7 +854,7 @@ mod tests {
         ];
 
         bucketer.push_layer(&layer_props());
-        bucketer.generate_fill(&strips, &fill_attrs(Paint::Solid(color(RED))), &[]);
+        bucketer.generate_fill(&strips, &fill_attrs(PaintHandle::Solid(color(RED))), &[]);
 
         let row = &bucketer.rows()[0];
         assert_eq!(row.depth_cmds.len(), 0);
@@ -874,7 +871,7 @@ mod tests {
         let strips = [Strip::new(0, 0, 0, false), Strip::new(12, 0, 48, false)];
 
         bucketer.push_layer(&clipped_layer_props(RectU16::new(4, 0, 8, 4)));
-        bucketer.generate_fill(&strips, &fill_attrs(Paint::Solid(color(RED))), &[]);
+        bucketer.generate_fill(&strips, &fill_attrs(PaintHandle::Solid(color(RED))), &[]);
 
         let row = &bucketer.rows()[0];
         assert_eq!(row.render_cmds.len(), 2);
@@ -895,7 +892,7 @@ mod tests {
 
         bucketer.push_layer(&clipped_layer_props(RectU16::new(0, 0, 4, 4)));
         bucketer.push_layer(&clipped_layer_props(RectU16::new(8, 0, 12, 4)));
-        bucketer.generate_fill(&strips, &fill_attrs(Paint::Solid(color(RED))), &[]);
+        bucketer.generate_fill(&strips, &fill_attrs(PaintHandle::Solid(color(RED))), &[]);
 
         assert!(bucketer.rows().iter().all(|row| row.render_cmds.is_empty()));
     }
@@ -916,7 +913,7 @@ mod tests {
         let mut bucketer = CommandBucketer::from_wh(end, 4);
         let strips = [Strip::new(4, 0, 0, false), Strip::new(end, 0, 0, true)];
 
-        bucketer.generate_fill(&strips, &fill_attrs(Paint::Solid(color(RED))), &[]);
+        bucketer.generate_fill(&strips, &fill_attrs(PaintHandle::Solid(color(RED))), &[]);
 
         let row = &bucketer.rows()[0];
         assert_eq!(row.depth_cmds.len(), 1);
@@ -940,7 +937,7 @@ mod tests {
 
         bucketer.generate_fill(
             &strips,
-            &fill_attrs(Paint::Solid(color(BLUE.with_alpha(0.5)))),
+            &fill_attrs(PaintHandle::Solid(color(BLUE.with_alpha(0.5)))),
             &[],
         );
 
@@ -964,7 +961,7 @@ mod tests {
             Strip::new(40, 32, 0, false),
             Strip::new(72, 32, 32 * u32::from(Tile::HEIGHT), false),
         ];
-        bucketer.generate_fill(&strips, &fill_attrs(Paint::Solid(color(RED))), &[]);
+        bucketer.generate_fill(&strips, &fill_attrs(PaintHandle::Solid(color(RED))), &[]);
 
         let row = &bucketer.rows()[0];
 
@@ -1002,7 +999,11 @@ mod tests {
             RectU16::new(0, 0, 16, 40),
             2..6,
         ));
-        bucketer.generate_fill(&strips[0..2], &fill_attrs(Paint::Solid(color(RED))), &[]);
+        bucketer.generate_fill(
+            &strips[0..2],
+            &fill_attrs(PaintHandle::Solid(color(RED))),
+            &[],
+        );
         bucketer.pop_layer(&strips);
 
         let row = &bucketer.rows()[0];

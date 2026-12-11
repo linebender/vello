@@ -200,6 +200,7 @@ mod tests {
     use crate::{RenderError, Scene};
     use alloc::sync::Arc;
     use alloc::vec::Vec;
+    use vello_common::draw::FillDraw;
     use vello_common::kurbo::Rect;
     use vello_common::multi_atlas::{AtlasConfig, AtlasId};
     use vello_common::paint::{Image, ImageId, ImageSource};
@@ -227,11 +228,11 @@ mod tests {
     fn scene_drawing(pixmaps: &[&Arc<Pixmap>]) -> Scene {
         let mut scene = Scene::new(10, 10);
         for pixmap in pixmaps {
-            scene.set_paint(Image {
+            let image = Image {
                 image: ImageSource::Pixmap(Arc::clone(pixmap)),
                 sampler: ImageSampler::default(),
-            });
-            scene.fill_rect(&Rect::new(0.0, 0.0, 10.0, 10.0));
+            };
+            scene.fill(FillDraw::new(Rect::new(0.0, 0.0, 10.0, 10.0), &image));
         }
         scene
     }

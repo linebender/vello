@@ -51,8 +51,7 @@ impl ExampleScene for TextScene {
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
-        ctx.set_transform(root_transform);
-        render_text(self, ctx, resources);
+        render_text(self, ctx, resources, root_transform);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let elapsed = start.elapsed();
@@ -108,11 +107,12 @@ fn render_text<T: RenderingContext>(
     state: &mut TextScene,
     ctx: &mut T,
     resources: &mut T::Resources,
+    transform: Affine,
 ) {
     for line in state.layout.lines() {
         for item in line.items() {
             if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
-                render_glyph_run(ctx, resources, &glyph_run, 30);
+                render_glyph_run(ctx, resources, transform, &glyph_run, 30);
             }
         }
     }
@@ -121,6 +121,7 @@ fn render_text<T: RenderingContext>(
 fn render_glyph_run<T: RenderingContext>(
     ctx: &mut T,
     resources: &mut T::Resources,
+    transform: Affine,
     glyph_run: &GlyphRun<'_, ColorBrush>,
     padding: u32,
 ) {
@@ -144,9 +145,8 @@ fn render_glyph_run<T: RenderingContext>(
     let normalized_coords = bytemuck::cast_slice(run.normalized_coords());
 
     let style = glyph_run.style();
-    ctx.set_paint(style.brush.color);
     let _ = ctx
-        .glyph_run(resources, font)
+        .glyph_run(resources, font, style.brush.color, transform)
         .font_size(font_size)
         .normalized_coords(normalized_coords)
         .hint(true)

@@ -6,8 +6,9 @@
 use std::sync::Arc;
 
 use criterion::Criterion;
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
-use vello_common::paint::{Image, ImageSource};
+use vello_common::paint::{Image, ImageSource, Paint};
 use vello_common::peniko::ImageSampler;
 use vello_common::peniko::{Extend, ImageAlphaType, ImageQuality};
 use vello_common::pixmap::{PixelMetadata, Pixmap};
@@ -46,8 +47,7 @@ pub fn images(c: &mut Criterion) {
                 let scale = width / original_width;
                 let height = original_height * scale;
 
-                renderer.set_paint_transform(Affine::scale(scale));
-                renderer.set_paint(Image {
+                let image = Image {
                     image: flower_image.clone(),
                     sampler: ImageSampler {
                         x_extend: Extend::Pad,
@@ -55,8 +55,9 @@ pub fn images(c: &mut Criterion) {
                         quality: ImageQuality::Medium,
                         alpha: 1.0,
                     },
-                });
-                renderer.fill_rect(&Rect::new(0.0, 0.0, width, height));
+                };
+                let paint = Paint::new_image(image).with_transform(Affine::scale(scale));
+                renderer.fill(FillDraw::new(Rect::new(0.0, 0.0, width, height), &paint));
             }
 
             renderer.flush();

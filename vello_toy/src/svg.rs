@@ -20,7 +20,9 @@ use usvg::{Node, Paint, PaintOrder};
 use vello_cpu::color::AlphaColor;
 use vello_cpu::kurbo::{Affine, BezPath, Stroke};
 use vello_cpu::peniko::{Fill, ImageAlphaType};
-use vello_cpu::{Level, Pixmap, RenderContext, RenderSettings, Resources};
+use vello_cpu::{
+    Clip, FillDraw, Layer, Level, Pixmap, RenderContext, RenderSettings, Resources, StrokeDraw,
+};
 
 fn main() {
     let args = Args::parse();
@@ -153,9 +155,13 @@ fn render_group(ctx: &mut RenderContext, sctx: &mut SVGContext, group: &usvg::Gr
         })
     };
 
-    ctx.push_layer(clip_path.as_ref(), None, None, None, None);
-
     sctx.push_transform(&convert_transform(&group.transform()));
+
+    let layer = Layer {
+        clip: clip_path.as_ref().map(Clip::new),
+        ..Layer::default()
+    };
+    ctx.push_layer(layer, sctx.get_transform());
 
     for child in group.children() {
         match child {
@@ -196,7 +202,7 @@ fn render_path(ctx: &mut RenderContext, sctx: &mut SVGContext, path: &usvg::Path
         return;
     }
 
-    ctx.set_transform(sctx.get_transform());
+    let transform = sctx.get_transform();
 
     let fill = |rctx: &mut RenderContext, p: &usvg::Path| {
         if let Some(fill) = p.fill() {
@@ -207,9 +213,11 @@ fn render_path(ctx: &mut RenderContext, sctx: &mut SVGContext, path: &usvg::Path
                 _ => return,
             };
 
-            rctx.set_fill_rule(convert_fill_rule(fill.rule()));
-            rctx.set_paint(color);
-            rctx.fill_path(&convert_path_data(p));
+            rctx.fill(
+                FillDraw::new(&convert_path_data(p), color)
+                    .with_fill_rule(convert_fill_rule(fill.rule()))
+                    .with_transform(transform),
+            );
         }
     };
 
@@ -224,9 +232,9 @@ fn render_path(ctx: &mut RenderContext, sctx: &mut SVGContext, path: &usvg::Path
 
             let stroke = Stroke::new(stroke.width().get() as f64);
 
-            rctx.set_stroke(stroke);
-            rctx.set_paint(color);
-            rctx.stroke_path(&convert_path_data(p));
+            rctx.stroke(
+                StrokeDraw::new(&convert_path_data(p), &stroke, color).with_transform(transform),
+            );
         }
     };
 
