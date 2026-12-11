@@ -18,13 +18,13 @@ This release has an [MSRV][] of 1.89.
 
 ### Changed
 
-- Non-isolated clips (`push_clip_path` and `push_clip_rect`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
+- Non-isolated clips (`push_clip`) now constrain the visible area instead of each drawn path. Filters near the edge of a clip take the content outside it into account, and filters and destructive blend modes no longer affect pixels outside it. ([#2113][] by [@LaurenzV][])
 - Breaking change: `pop_clip` panics for a clip pushed outside the current layer, and `pop_layer` panics while clips pushed inside the layer are still active. ([#2113][] by [@LaurenzV][])
-- Breaking change: `RenderContext` no longer keeps drawing state. The drawing methods take the paint, transform and mask as arguments, layers are pushed with `push_layer` and a `Layer`, and the state setters and getters, `set_filter_effect`, the `push_*_layer` shortcuts and `save_current_state`, `take_current_state` and `restore_state` have been removed. ([#2121][] by [@LaurenzV][])
+- Breaking change: `RenderContext` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, and `stroke` takes a `StrokeDraw` and replaces `stroke_path` and `stroke_rect`. Both hold the shape, the paint as a `PaintRef`, the transform and an optional mask. `glyph_run` takes the paint as a `PaintRef`, the transform and an optional mask. `push_clip` takes a `Clip` and a transform and replaces `push_clip_path` and `push_clip_rect`. Layers are pushed with `push_layer` and a `Layer`, and the state setters and getters, `set_filter_effect`, the `push_*_layer` shortcuts and `save_current_state`, `take_current_state` and `restore_state` have been removed. ([#2121][] by [@LaurenzV][])
 - Breaking change: `RenderContext` no longer implements `glifo::DrawSink` and `glifo::GlyphRenderer`. Use `RenderContext::glyph_run` to draw glyphs. ([#2121][] by [@LaurenzV][])
-- Breaking change: Anti-aliasing is disabled for the whole scene with `RenderSettings::aliasing_threshold` instead of `set_aliasing_threshold`, so the threshold is kept across resets. ([#2121][] by [@LaurenzV][])
-- Breaking change: `RenderContext::fill_blurred_rounded_rect` and `RenderContext::fill_blurred_rounded_rect_in` take a `BlurredRoundedRect`, which holds the color, and a blend mode. No paint transform is applied to them. ([#2121][] by [@LaurenzV][])
-- Breaking change: Strokes are passed to `stroke_path` and `stroke_rect`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. ([#2121][] by [@LaurenzV][])
+- Breaking change: Anti-aliasing is disabled per draw or clip with `aliasing_threshold` on `FillDraw`, `StrokeDraw` and `Clip` instead of `set_aliasing_threshold`. Glyphs and blurred rounded rectangles are always anti-aliased. ([#2121][] by [@LaurenzV][])
+- Breaking change: `RenderContext::fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, which holds the `BlurredRoundedRect` with its color, and replaces `RenderContext::fill_blurred_rounded_rect_in`. Set its path to fill a path with the blurred rounded rectangle. No paint transform is applied to it. ([#2121][] by [@LaurenzV][])
+- Breaking change: The stroke is passed in a `StrokeDraw` instead of being set with `set_stroke`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. ([#2121][] by [@LaurenzV][])
 
 ## [0.5.0][] - 2026-12-07
 

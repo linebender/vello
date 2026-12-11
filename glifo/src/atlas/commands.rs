@@ -18,8 +18,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::DrawSink;
-use crate::kurbo::{Affine, BezPath, Rect};
-use crate::peniko::BlendMode;
+use crate::kurbo::{Affine, BezPath, Rect, Shape};
+use crate::peniko::{BlendMode, Fill};
+use vello_common::draw::{Clip, DrawShape, FillDraw};
 use vello_common::paint::Paint;
 
 /// A single draw command recorded for deferred atlas rendering.
@@ -43,8 +44,8 @@ pub enum AtlasCommand {
     PushBlendLayer(BlendMode),
     /// Pop the most recent clip or blend layer.
     PopLayer,
-    /// Pop the most recent clip path.
-    PopClipPath,
+    /// Pop the most recent clip shape.
+    PopClip,
 }
 
 /// Records atlas draw commands for a single atlas page.
@@ -83,40 +84,42 @@ impl AtlasCommandRecorder {
 
 impl DrawSink for AtlasCommandRecorder {
     #[inline]
-    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
-        self.commands.push(AtlasCommand::FillPath(
-            Arc::new(path.clone()),
-            paint.clone(),
-            transform,
-        ));
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        debug_assert!(draw.mask.is_none(), "atlas commands don't support masks");
+        debug_assert!(
+            draw.fill_rule == Fill::NonZero && draw.aliasing_threshold.is_none(),
+            "atlas commands only support anti-aliased non-zero fills"
+        );
+        let command = match draw.shape {
+            DrawShape::Rect(rect) => {
+                AtlasCommand::FillRect(rect, draw.paint.into(), draw.transform)
+            }
+            DrawShape::Path(path) => {
+                AtlasCommand::FillPath(Arc::new(path.clone()), draw.paint.into(), draw.transform)
+            }
+        };
+        self.commands.push(command);
     }
 
     #[inline]
-    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
+    fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
+        debug_assert_default_clip(&clip);
+        let path = match clip.shape {
+            DrawShape::Rect(rect) => rect.to_path(0.1),
+            DrawShape::Path(path) => path.clone(),
+        };
         self.commands
-            .push(AtlasCommand::FillRect(*rect, paint.clone(), transform));
+            .push(AtlasCommand::PushClipLayer(Arc::new(path), transform));
     }
 
     #[inline]
-    fn push_clip_layer(&mut self, clip: &BezPath, transform: Affine) {
-        self.commands.push(AtlasCommand::PushClipLayer(
-            Arc::new(clip.clone()),
-            transform,
-        ));
-    }
-
-    #[inline]
-    fn push_clip_path(&mut self, clip: &BezPath, transform: Affine) {
-        self.commands.push(AtlasCommand::PushClipPath(
-            Arc::new(clip.clone()),
-            transform,
-        ));
-    }
-
-    #[inline]
-    fn push_clip_rect(&mut self, clip: &Rect, transform: Affine) {
-        self.commands
-            .push(AtlasCommand::PushClipRect(*clip, transform));
+    fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
+        debug_assert_default_clip(&clip);
+        let command = match clip.shape {
+            DrawShape::Rect(rect) => AtlasCommand::PushClipRect(rect, transform),
+            DrawShape::Path(path) => AtlasCommand::PushClipPath(Arc::new(path.clone()), transform),
+        };
+        self.commands.push(command);
     }
 
     #[inline]
@@ -130,8 +133,8 @@ impl DrawSink for AtlasCommandRecorder {
     }
 
     #[inline]
-    fn pop_clip_path(&mut self) {
-        self.commands.push(AtlasCommand::PopClipPath);
+    fn pop_clip(&mut self) {
+        self.commands.push(AtlasCommand::PopClip);
     }
 
     #[inline]
@@ -154,4 +157,11 @@ impl core::fmt::Debug for AtlasCommandRecorder {
             .field("height", &self.height)
             .finish()
     }
+}
+
+fn debug_assert_default_clip(clip: &Clip<'_>) {
+    debug_assert!(
+        clip.fill_rule == Fill::NonZero && clip.aliasing_threshold.is_none(),
+        "atlas commands only support anti-aliased non-zero clips"
+    );
 }

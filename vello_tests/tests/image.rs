@@ -9,12 +9,13 @@ use crate::util::{crossed_line_star, with_tint};
 use std::f64::consts::PI;
 use std::sync::Arc;
 use vello_common::color::palette::css::REBECCA_PURPLE;
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Point, Rect};
 use vello_common::kurbo::{Shape, Triangle};
 use vello_common::paint::{Image, ImageSource, Paint, Tint, TintMode};
 use vello_common::peniko::Color;
 use vello_common::peniko::ImageSampler;
-use vello_common::peniko::{BlendMode, Compose, Extend, Fill, ImageQuality, Mix};
+use vello_common::peniko::{BlendMode, Compose, Extend, ImageQuality, Mix};
 use vello_dev_macros::vello_test;
 
 fn rgb_img_10x10(ctx: &mut impl Renderer) -> ImageSource {
@@ -61,7 +62,7 @@ fn repeat(ctx: &mut impl Renderer, x_extend: Extend, y_extend: Extend) {
         },
     })
     .with_transform(Affine::translate((45.0, 45.0)));
-    ctx.fill_rect(&rect, &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &paint));
 }
 
 #[vello_test]
@@ -103,7 +104,7 @@ fn filtered_repeat_x_pad_y(ctx: &mut impl Renderer, quality: ImageQuality) {
         },
     })
     .with_transform(Affine::scale(10.0));
-    ctx.fill_rect(&rect, &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &paint));
 }
 
 #[vello_test]
@@ -130,7 +131,7 @@ fn transform(ctx: &mut impl Renderer, transform: Affine, l: f64, t: f64, r: f64,
         },
     };
 
-    ctx.fill_rect(&rect, image, transform);
+    ctx.fill(FillDraw::new(rect, &image).with_transform(transform));
 }
 
 #[vello_test]
@@ -279,7 +280,7 @@ fn image_complex_shape(ctx: &mut impl Renderer) {
         },
     };
 
-    ctx.fill_path(&path, Fill::NonZero, image, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&path, &image));
 }
 
 #[vello_test]
@@ -296,16 +297,15 @@ fn image_global_alpha(ctx: &mut impl Renderer) {
         },
     };
 
-    ctx.fill_rect(&rect, image, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &image));
 }
 
 #[vello_test]
 fn image_with_opacity(ctx: &mut impl Renderer) {
-    ctx.fill_rect(
-        &Rect::new(0.0, 0.0, 100.0, 100.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(0.0, 0.0, 100.0, 100.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
 
     ctx.push_opacity_layer(0.5);
 
@@ -322,7 +322,7 @@ fn image_with_opacity(ctx: &mut impl Renderer) {
         },
     };
 
-    ctx.fill_rect(&rect, image, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &image));
 
     ctx.pop_layer();
 }
@@ -340,7 +340,7 @@ fn image_format(ctx: &mut impl Renderer, image_source: ImageSource) {
         },
     };
 
-    ctx.fill_rect(&rect, image, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &image));
 }
 
 #[vello_test]
@@ -380,7 +380,7 @@ fn image_with_anti_aliasing(ctx: &mut impl Renderer) {
         },
     };
 
-    ctx.fill_rect(&rect, image, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &image));
 }
 
 #[vello_test]
@@ -398,7 +398,7 @@ fn image_opaque_with_mask(ctx: &mut impl Renderer) {
 
     let mask = example_mask(true);
     let paint = Paint::from(image).with_transform(Affine::scale(50.0));
-    ctx.fill_rect_with_mask(&rect, &paint, Affine::IDENTITY, &mask);
+    ctx.fill(FillDraw::new(rect, &paint).with_mask(&mask));
 }
 
 #[vello_test]
@@ -414,22 +414,21 @@ fn image_opaque_with_blend_mode(ctx: &mut impl Renderer) {
         },
     };
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE));
     let paint = Paint::from(image)
         .with_transform(Affine::scale(50.0))
         .with_blend_mode(BlendMode::new(Mix::Difference, Compose::SrcOver));
-    ctx.fill_rect(&rect, paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &paint));
 }
 
 /// A singular paint transform covers no area, so the image must leave the purple square untouched.
 /// The blend mode also verifies that the skipped draw does not leave an empty layer behind.
 #[vello_test]
 fn image_zero_paint_transform_with_blend_mode(ctx: &mut impl Renderer) {
-    ctx.fill_rect(
-        &Rect::new(20.0, 20.0, 80.0, 80.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(20.0, 20.0, 80.0, 80.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
 
     let image_source = rgb_img_10x10(ctx);
     let paint = Paint::from(Image {
@@ -443,7 +442,7 @@ fn image_zero_paint_transform_with_blend_mode(ctx: &mut impl Renderer) {
     })
     .with_transform(Affine::new([0.0; 6]))
     .with_blend_mode(BlendMode::new(Mix::Difference, Compose::SrcOver));
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0), &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), &paint));
 }
 
 fn quality(
@@ -465,7 +464,7 @@ fn quality(
         },
     })
     .with_transform(transform);
-    ctx.fill_rect(&rect, paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &paint));
 }
 
 // Outputs of those tests were compared against Blend2D and tiny-skia.
@@ -668,7 +667,7 @@ fn image_with_multiple_clip_layers(ctx: &mut impl Renderer) {
             alpha: 1.0,
         },
     };
-    ctx.fill_rect(&image_rect, &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(image_rect, &paint));
     ctx.pop_layer();
     ctx.pop_layer();
 }
@@ -749,10 +748,12 @@ fn render_sprite(
         },
     })
     .with_transform(Affine::translate((-glyph.atlas_x, -glyph.atlas_y)));
-    ctx.fill_rect(
-        &Rect::new(0.0, 0.0, glyph.width, glyph.height),
-        with_tint(&paint, tint),
-        transform,
+    ctx.fill(
+        FillDraw::new(
+            Rect::new(0.0, 0.0, glyph.width, glyph.height),
+            with_tint(&paint, tint),
+        )
+        .with_transform(transform),
     );
 }
 
@@ -807,10 +808,9 @@ fn image_sampler_alpha(ctx: &mut impl Renderer) {
                 ..ImageSampler::default()
             },
         };
-        ctx.fill_rect(
-            &Rect::new(0.0, 0.0, 10.0, 10.0),
-            with_tint(&paint, tint),
-            transform,
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 10.0, 10.0), with_tint(&paint, tint))
+                .with_transform(transform),
         );
     }
 }
@@ -831,10 +831,9 @@ fn image_fully_transparent_tint(ctx: &mut impl Renderer) {
             color: Color::from_rgba8(255, 255, 255, 0),
             mode,
         });
-        ctx.fill_rect(
-            &Rect::new(0.0, 0.0, 10.0, 10.0),
-            with_tint(&image, tint),
-            transform,
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 10.0, 10.0), with_tint(&image, tint))
+                .with_transform(transform),
         );
     }
 }
@@ -874,11 +873,10 @@ fn image_pixmap_source(ctx: &mut impl Renderer) {
             },
         })
         .with_transform(Affine::translate(origin.to_vec2()) * paint_transform);
-        ctx.fill_rect(
-            &Rect::from_origin_size(origin, (40.0, 40.0)),
-            paint,
-            Affine::IDENTITY,
-        );
+        ctx.fill(FillDraw::new(
+            Rect::from_origin_size(origin, (40.0, 40.0)),
+            &paint,
+        ));
     }
 }
 
@@ -920,10 +918,9 @@ fn image_pixmap_source_pad(ctx: &mut impl Renderer) {
             },
         })
         .with_transform(Affine::translate((origin.x + 12.3, origin.y + 14.6)) * paint_transform);
-        ctx.fill_rect(
-            &Rect::from_origin_size(origin, (40.0, 40.0)),
-            paint,
-            Affine::IDENTITY,
-        );
+        ctx.fill(FillDraw::new(
+            Rect::from_origin_size(origin, (40.0, 40.0)),
+            &paint,
+        ));
     }
 }

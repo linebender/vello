@@ -134,7 +134,7 @@ pub fn render_rect(c: &mut Criterion) {
         let viewport_size = size + 20;
 
         g.bench_function(name, |b| {
-            let mut generator = StripGenerator::new(viewport_size, viewport_size, level, None);
+            let mut generator = StripGenerator::new(viewport_size, viewport_size, level);
             let mut storage = StripStorage::default();
 
             b.iter(|| {
@@ -146,7 +146,7 @@ pub fn render_rect(c: &mut Criterion) {
         });
 
         g.bench_function(format!("{name}_via_path"), |b| {
-            let mut generator = StripGenerator::new(viewport_size, viewport_size, level, None);
+            let mut generator = StripGenerator::new(viewport_size, viewport_size, level);
             let mut storage = StripStorage::default();
 
             b.iter(|| {
@@ -155,6 +155,7 @@ pub fn render_rect(c: &mut Criterion) {
                     rect.to_path(0.1),
                     Fill::NonZero,
                     Affine::IDENTITY,
+                    None,
                     &mut storage,
                     None,
                 );

@@ -5,7 +5,6 @@
 use std::f64::consts::PI;
 use std::io::Cursor;
 use vello_common::paint::Paint;
-use vello_common::peniko::Fill;
 
 use vello_common::kurbo::{BezPath, Point, Shape, Vec2};
 use vello_common::peniko::{ImageAlphaType, ImageFormat, ImageSampler};
@@ -17,7 +16,7 @@ use vello_common::{
 };
 use vello_gpu::TextureId;
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext};
 
 /// The flower image's texture ID.
 pub const FLOWER_TEXTURE_ID: TextureId = TextureId(1);
@@ -61,7 +60,9 @@ impl ExampleScene for ImageScene {
             },
         })
         .with_transform(Affine::translate((0.0, 0.0)));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 640.0, 480.0), &paint).with_transform(transform),
+        );
 
         let transform = root_transform
             * Affine::translate((500.0, 50.0))
@@ -76,13 +77,13 @@ impl ExampleScene for ImageScene {
                 alpha: 1.0,
             },
         };
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 640.0, 480.0), &paint).with_transform(transform),
+        );
 
-        ctx.fill_path(
-            &heart_shape(),
-            Fill::NonZero,
-            &paint,
-            root_transform * Affine::translate((0.0, 500.0)),
+        ctx.fill(
+            FillDraw::new(&heart_shape(), &paint)
+                .with_transform(root_transform * Affine::translate((0.0, 500.0))),
         );
 
         let transform = root_transform * Affine::translate((400.0, 480.0));
@@ -99,7 +100,9 @@ impl ExampleScene for ImageScene {
                 alpha: 1.0,
             },
         };
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 640.0, 480.0), &paint).with_transform(transform),
+        );
         ctx.pop_layer();
 
         let transform = root_transform * Affine::translate((1000.0, 50.0));
@@ -113,7 +116,9 @@ impl ExampleScene for ImageScene {
             },
         })
         .with_transform(Affine::scale(0.25));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 640.0, 480.0), &paint).with_transform(transform),
+        );
 
         let transform = root_transform * Affine::translate((1000.0, 600.0));
         let paint = Paint::from(Image {
@@ -126,7 +131,9 @@ impl ExampleScene for ImageScene {
             },
         })
         .with_transform(Affine::scale(0.25));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 640.0, 480.0), &paint).with_transform(transform),
+        );
 
         let transform = root_transform * Affine::translate((1000.0, 1200.0));
         let paint = Paint::from(Image {
@@ -139,7 +146,9 @@ impl ExampleScene for ImageScene {
             },
         })
         .with_transform(Affine::scale(0.25));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 640.0, 480.0), &paint).with_transform(transform),
+        );
 
         let transform = root_transform * Affine::translate((100.0, 1000.0));
         let paint = Image {
@@ -151,7 +160,9 @@ impl ExampleScene for ImageScene {
                 alpha: 1.0,
             },
         };
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 800.0, 160.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 800.0, 160.0), &paint).with_transform(transform),
+        );
 
         let transform = root_transform
             * Affine::translate((200.0, 1200.0))
@@ -167,7 +178,9 @@ impl ExampleScene for ImageScene {
             },
         })
         .with_transform(Affine::scale(0.25));
-        ctx.fill_rect(&Rect::new(0.0, 0.0, 640.0, 480.0), &paint, transform);
+        ctx.fill(
+            FillDraw::new(Rect::new(0.0, 0.0, 640.0, 480.0), &paint).with_transform(transform),
+        );
     }
 }
 

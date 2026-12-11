@@ -34,11 +34,10 @@ impl ReplaySource {
         };
         writeln!(
             source.body,
-            "    ctx.fill_rect(\n\
-             \x20       &Rect::new(0.0, 0.0, {WIDTH}.0, {HEIGHT}.0),\n\
+            "    ctx.fill(vello_common::draw::FillDraw::new(\n\
+             \x20       Rect::new(0.0, 0.0, {WIDTH}.0, {HEIGHT}.0),\n\
              \x20       {},\n\
-             \x20       Affine::IDENTITY,\n\
-             \x20   );",
+             \x20   ));",
             Self::color(&scene.background)
         )
         .unwrap();
@@ -84,7 +83,7 @@ impl ReplaySource {
 
     fn affine(affine: Affine) -> String {
         let [a, b, c, d, e, f] = affine.as_coeffs();
-        format!("Affine::new([{a:?}, {b:?}, {c:?}, {d:?}, {e:?}, {f:?}])")
+        format!("vello_common::kurbo::Affine::new([{a:?}, {b:?}, {c:?}, {d:?}, {e:?}, {f:?}])")
     }
 
     fn bind_transform(&mut self, transform: &FuzzTransform) {
@@ -108,10 +107,8 @@ impl ReplaySource {
         let mut paint = self.paint(&draw.paint);
         if draw.paint.uses_paint_transform() {
             paint = format!(
-                "vello_common::paint::Paint {{\n\
-                 \x20       transform: {},\n\
-                 \x20       ..vello_common::paint::Paint::from({paint})\n\
-                 \x20   }}",
+                "vello_common::paint::PaintRef::from({paint})\n\
+                 \x20       .with_transform({})",
                 Self::affine(draw.paint_transform.to_affine())
             );
         }
@@ -121,7 +118,9 @@ impl ReplaySource {
                 FuzzShape::Rect(rect) => {
                     writeln!(
                         self.body,
-                        "    ctx.fill_rect(&{}, {paint}, transform);",
+                        "    ctx.fill(\n\
+                         \x20       vello_common::draw::FillDraw::new({}, {paint}).with_transform(transform),\n\
+                         \x20   );",
                         Self::rect(rect)
                     )
                     .unwrap();
@@ -130,11 +129,10 @@ impl ReplaySource {
                     let path = self.path(path);
                     writeln!(
                         self.body,
-                        "    ctx.fill_path(\n\
-                             \x20       &{path},\n\
-                             \x20       vello_common::peniko::Fill::{},\n\
-                             \x20       {paint},\n\
-                             \x20       transform,\n\
+                        "    ctx.fill(\n\
+                             \x20       vello_common::draw::FillDraw::new(&{path}, {paint})\n\
+                             \x20           .with_fill_rule(vello_common::peniko::Fill::{})\n\
+                             \x20           .with_transform(transform),\n\
                              \x20   );",
                         Self::fill_rule(fill_rule)
                     )
@@ -147,7 +145,10 @@ impl ReplaySource {
                     FuzzShape::Rect(rect) => {
                         writeln!(
                             self.body,
-                            "    ctx.stroke_rect(&{}, &{stroke}, {paint}, transform);",
+                            "    ctx.stroke(\n\
+                             \x20       vello_common::draw::StrokeDraw::new({}, &{stroke}, {paint})\n\
+                             \x20           .with_transform(transform),\n\
+                             \x20   );",
                             Self::rect(rect)
                         )
                         .unwrap();
@@ -156,7 +157,10 @@ impl ReplaySource {
                         let path = self.path(path);
                         writeln!(
                             self.body,
-                            "    ctx.stroke_path(&{path}, &{stroke}, {paint}, transform);"
+                            "    ctx.stroke(\n\
+                             \x20       vello_common::draw::StrokeDraw::new(&{path}, &{stroke}, {paint})\n\
+                             \x20           .with_transform(transform),\n\
+                             \x20   );"
                         )
                         .unwrap();
                     }
@@ -171,7 +175,7 @@ impl ReplaySource {
             FuzzShape::Rect(rect) => {
                 writeln!(
                     self.body,
-                    "    ctx.push_clip_rect(&{}, transform);",
+                    "    ctx.push_clip({}, transform);",
                     Self::rect(rect)
                 )
                 .unwrap();
@@ -179,17 +183,15 @@ impl ReplaySource {
             FuzzShape::Path(path) => {
                 let path = self.path(path);
                 let clip = Self::clip(&path, &clip.fill_rule);
-                writeln!(self.body, "    ctx.push_clip_path({clip}, transform);").unwrap();
+                writeln!(self.body, "    ctx.push_clip({clip}, transform);").unwrap();
             }
         }
     }
 
     fn clip(path: &str, fill_rule: &FuzzFillRule) -> String {
         format!(
-            "vello_common::clip::Clip {{\n\
-             \x20           path: &{path},\n\
-             \x20           fill: vello_common::peniko::Fill::{},\n\
-             \x20       }}",
+            "vello_common::draw::Clip::new(&{path})\n\
+             \x20           .with_fill_rule(vello_common::peniko::Fill::{})",
             Self::fill_rule(fill_rule)
         )
     }
@@ -296,10 +298,10 @@ impl ReplaySource {
     fn paint(&mut self, paint: &FuzzPaint) -> String {
         match paint {
             FuzzPaint::Solid(color) => Self::color(color),
-            FuzzPaint::Gradient(gradient) => Self::gradient(gradient),
+            FuzzPaint::Gradient(gradient) => format!("&{}", Self::gradient(gradient)),
             FuzzPaint::Image(image) => {
                 self.images.insert(image.image);
-                Self::image(image)
+                format!("&{}", Self::image(image))
             }
         }
     }
@@ -509,7 +511,7 @@ pub(crate) fn write_to(scene: &FuzzScene, output: &Path) {
          {load_image_import}\
          use crate::renderer::Renderer;\n\
          use vello_common::color::{{AlphaColor, Srgb}};\n\
-         use vello_common::kurbo::{{Affine, Rect}};\n\
+         use vello_common::kurbo::Rect;\n\
          use vello_dev_macros::vello_test;\n\n\
          #[vello_test(\n\
         \x20   width = {WIDTH},\n\

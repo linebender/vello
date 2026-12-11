@@ -10,7 +10,7 @@ use crate::target::RootTarget;
 use crate::{Layer, RenderError, Scene};
 use alloc::vec;
 use alloc::vec::Vec;
-use vello_common::clip::Clip;
+use vello_common::draw::{Clip, FillDraw};
 use vello_common::filter_effects::Filter;
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::kurbo::{Affine, Rect, Shape};
@@ -31,8 +31,7 @@ impl SceneCase {
     }
 
     pub(super) fn draw(&mut self, rect: Rect, alpha: f32) {
-        self.scene
-            .fill_rect(&rect, BLUE.with_alpha(alpha), Affine::IDENTITY);
+        self.scene.fill(FillDraw::new(rect, BLUE.with_alpha(alpha)));
     }
 
     pub(super) fn draw_at(&mut self, x: f64, alpha: f32) {

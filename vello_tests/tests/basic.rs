@@ -13,8 +13,8 @@ use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::palette::css::{
     BEIGE, BLUE, DARK_BLUE, GREEN, LIME, MAROON, REBECCA_PURPLE, RED, TRANSPARENT,
 };
+use vello_common::draw::{BlurredRoundedRectDraw, Clip, FillDraw, StrokeDraw};
 use vello_common::kurbo::{Affine, BezPath, Circle, Join, Point, Rect, Shape, Stroke};
-use vello_common::peniko::BlendMode;
 use vello_common::peniko::{Fill, Gradient};
 use vello_cpu::color::palette::css::BLACK;
 use vello_cpu::peniko::LinearGradientPosition;
@@ -25,12 +25,10 @@ use vello_dev_macros::vello_test;
 
 #[vello_test(width = 8, height = 8)]
 fn full_cover_1(ctx: &mut impl Renderer) {
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &Rect::new(0.0, 0.0, 8.0, 8.0).to_path(0.1),
-        Fill::NonZero,
         BEIGE,
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(transparent)]
@@ -45,8 +43,8 @@ fn transparent_paint(ctx: &mut impl Renderer) {
         path
     };
 
-    ctx.fill_path(&path, Fill::NonZero, TRANSPARENT, Affine::IDENTITY);
-    ctx.stroke_path(&path, &default_stroke(), TRANSPARENT, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&path, TRANSPARENT));
+    ctx.stroke(StrokeDraw::new(&path, &default_stroke(), TRANSPARENT));
 }
 
 #[vello_test]
@@ -61,7 +59,7 @@ fn filled_triangle(ctx: &mut impl Renderer) {
         path
     };
 
-    ctx.fill_path(&path, Fill::NonZero, LIME, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&path, LIME));
 }
 
 #[vello_test]
@@ -76,51 +74,44 @@ fn stroked_triangle(ctx: &mut impl Renderer) {
         path
     };
 
-    ctx.stroke_path(&path, &Stroke::new(3.0), LIME, Affine::IDENTITY);
+    ctx.stroke(StrokeDraw::new(&path, &Stroke::new(3.0), LIME));
 }
 
 #[vello_test(webgl_texture)]
 fn filled_circle(ctx: &mut impl Renderer) {
     let circle = Circle::new((50.0, 50.0), 45.0);
-    ctx.fill_path(&circle.to_path(0.1), Fill::NonZero, LIME, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&circle.to_path(0.1), LIME));
 }
 
 #[vello_test]
 fn filled_overflowing_circle(ctx: &mut impl Renderer) {
     let circle = Circle::new((50.0, 50.0), 50.0 + 1.0);
 
-    ctx.fill_path(&circle.to_path(0.1), Fill::NonZero, LIME, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&circle.to_path(0.1), LIME));
 }
 
 #[vello_test]
 fn filled_fully_overflowing_circle(ctx: &mut impl Renderer) {
     let circle = Circle::new((50.0, 50.0), 80.0);
 
-    ctx.fill_path(&circle.to_path(0.1), Fill::NonZero, LIME, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&circle.to_path(0.1), LIME));
 }
 
 #[vello_test]
 fn filled_circle_with_opacity(ctx: &mut impl Renderer) {
     let circle = Circle::new((50.0, 50.0), 45.0);
 
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &circle.to_path(0.1),
-        Fill::NonZero,
         REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(cpu_u8_tolerance = 1, gpu_no_depth)]
 fn filled_overlapping_circles(ctx: &mut impl Renderer) {
     for e in [(35.0, 35.0, RED), (65.0, 35.0, GREEN), (50.0, 65.0, BLUE)] {
         let circle = Circle::new((e.0, e.1), 30.0);
-        ctx.fill_path(
-            &circle.to_path(0.1),
-            Fill::NonZero,
-            e.2.with_alpha(0.5),
-            Affine::IDENTITY,
-        );
+        ctx.fill(FillDraw::new(&circle.to_path(0.1), e.2.with_alpha(0.5)));
     }
 }
 
@@ -129,7 +120,7 @@ fn stroked_circle(ctx: &mut impl Renderer) {
     let circle = Circle::new((50.0, 50.0), 45.0);
     let stroke = Stroke::new(3.0);
 
-    ctx.stroke_path(&circle.to_path(0.1), &stroke, LIME, Affine::IDENTITY);
+    ctx.stroke(StrokeDraw::new(&circle.to_path(0.1), &stroke, LIME));
 }
 
 /// Requires winding of the first row of tiles to be calculated correctly for vertical lines.
@@ -137,7 +128,7 @@ fn stroked_circle(ctx: &mut impl Renderer) {
 fn rectangle_above_viewport(ctx: &mut impl Renderer) {
     let rect = Rect::new(2.0, -5.0, 8.0, 8.0);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 /// Requires winding of the first row of tiles to be calculated correctly for sloped lines.
@@ -153,12 +144,7 @@ fn triangle_above_and_wider_than_viewport(ctx: &mut impl Renderer) {
         path
     };
 
-    ctx.fill_path(
-        &path,
-        Fill::NonZero,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ctx.fill(FillDraw::new(&path, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 /// Requires winding and pixel coverage to be calculated correctly for tiles preceding the
@@ -167,35 +153,35 @@ fn triangle_above_and_wider_than_viewport(ctx: &mut impl Renderer) {
 fn rectangle_left_of_viewport(ctx: &mut impl Renderer) {
     let rect = Rect::new(-4.0, 3.0, 1.0, 8.0);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 #[vello_test]
 fn filling_nonzero_rule(ctx: &mut impl Renderer) {
     let star = crossed_line_star();
 
-    ctx.fill_path(&star, Fill::NonZero, MAROON, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&star, MAROON));
 }
 
 #[vello_test]
 fn filling_evenodd_rule(ctx: &mut impl Renderer) {
     let star = crossed_line_star();
 
-    ctx.fill_path(&star, Fill::EvenOdd, MAROON, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&star, MAROON).with_fill_rule(Fill::EvenOdd));
 }
 
 #[vello_test(width = 30, height = 20)]
 fn filled_aligned_rect(ctx: &mut impl Renderer) {
     let rect = Rect::new(1.0, 1.0, 29.0, 19.0);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 #[vello_test(width = 100, height = 100)]
 fn filled_inverted_rect(ctx: &mut impl Renderer) {
     let rect = Rect::new(80.0, 80.0, 20.0, 20.0);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE));
 }
 
 #[vello_test(width = 100, height = 100)]
@@ -212,17 +198,18 @@ fn filled_inverted_rect_gradient(ctx: &mut impl Renderer) {
         ..Default::default()
     };
 
-    ctx.fill_rect(&rect, gradient, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, &gradient));
 }
 
 #[vello_test(width = 100, height = 100)]
 fn filled_inverted_rect_rotated(ctx: &mut impl Renderer) {
     let rect = Rect::new(80.0, 80.0, 20.0, 20.0);
 
-    ctx.fill_rect(
-        &rect,
-        REBECCA_PURPLE,
-        Affine::rotate_about(45.0 * PI / 180.0, Point::new(50.0, 50.0)),
+    ctx.fill(
+        FillDraw::new(rect, REBECCA_PURPLE).with_transform(Affine::rotate_about(
+            45.0 * PI / 180.0,
+            Point::new(50.0, 50.0),
+        )),
     );
 }
 
@@ -235,12 +222,11 @@ fn stroked_unaligned_rect(ctx: &mut impl Renderer) {
         ..Default::default()
     };
 
-    ctx.stroke_rect(
-        &rect,
+    ctx.stroke(StrokeDraw::new(
+        rect,
         &stroke,
         REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(width = 30, height = 30)]
@@ -252,12 +238,11 @@ fn stroked_unaligned_rect_as_path(ctx: &mut impl Renderer) {
         ..Default::default()
     };
 
-    ctx.stroke_path(
+    ctx.stroke(StrokeDraw::new(
         &rect,
         &stroke,
         REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(width = 30, height = 30)]
@@ -265,12 +250,11 @@ fn stroked_aligned_rect(ctx: &mut impl Renderer) {
     let rect = Rect::new(5.0, 5.0, 25.0, 25.0);
     let stroke = miter_stroke_2();
 
-    ctx.stroke_rect(
-        &rect,
+    ctx.stroke(StrokeDraw::new(
+        rect,
         &stroke,
         REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(width = 30, height = 30)]
@@ -282,12 +266,11 @@ fn overflowing_stroked_rect(ctx: &mut impl Renderer) {
         ..Default::default()
     };
 
-    ctx.stroke_rect(
-        &rect,
+    ctx.stroke(StrokeDraw::new(
+        rect,
         &stroke,
         REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(width = 30, height = 30)]
@@ -295,12 +278,11 @@ fn round_stroked_rect(ctx: &mut impl Renderer) {
     let rect = Rect::new(5.0, 5.0, 25.0, 25.0);
     let stroke = Stroke::new(3.0);
 
-    ctx.stroke_rect(
-        &rect,
+    ctx.stroke(StrokeDraw::new(
+        rect,
         &stroke,
         REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(width = 30, height = 30)]
@@ -312,29 +294,27 @@ fn bevel_stroked_rect(ctx: &mut impl Renderer) {
         ..Default::default()
     };
 
-    ctx.stroke_rect(
-        &rect,
+    ctx.stroke(StrokeDraw::new(
+        rect,
         &stroke,
         REBECCA_PURPLE.with_alpha(0.5),
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test(width = 30, height = 20)]
 fn filled_unaligned_rect(ctx: &mut impl Renderer) {
     let rect = Rect::new(1.5, 1.5, 28.5, 18.5);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 #[vello_test(width = 30, height = 30)]
 fn filled_transformed_rect_1(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
 
-    ctx.fill_rect(
-        &rect,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::translate((10.0, 10.0)),
+    ctx.fill(
+        FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5))
+            .with_transform(Affine::translate((10.0, 10.0))),
     );
 }
 
@@ -342,17 +322,18 @@ fn filled_transformed_rect_1(ctx: &mut impl Renderer) {
 fn filled_transformed_rect_2(ctx: &mut impl Renderer) {
     let rect = Rect::new(5.0, 5.0, 10.0, 10.0);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::scale(2.0));
+    ctx.fill(
+        FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)).with_transform(Affine::scale(2.0)),
+    );
 }
 
 #[vello_test(width = 30, height = 30)]
 fn filled_transformed_rect_3(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
 
-    ctx.fill_rect(
-        &rect,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::new([2.0, 0.0, 0.0, 2.0, 5.0, 5.0]),
+    ctx.fill(
+        FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5))
+            .with_transform(Affine::new([2.0, 0.0, 0.0, 2.0, 5.0, 5.0])),
     );
 }
 
@@ -360,10 +341,11 @@ fn filled_transformed_rect_3(ctx: &mut impl Renderer) {
 fn filled_transformed_rect_4(ctx: &mut impl Renderer) {
     let rect = Rect::new(10.0, 10.0, 20.0, 20.0);
 
-    ctx.fill_rect(
-        &rect,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::rotate_about(45.0 * PI / 180.0, Point::new(15.0, 15.0)),
+    ctx.fill(
+        FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)).with_transform(Affine::rotate_about(
+            45.0 * PI / 180.0,
+            Point::new(15.0, 15.0),
+        )),
     );
 }
 
@@ -371,16 +353,12 @@ fn filled_transformed_rect_4(ctx: &mut impl Renderer) {
 fn blurred_rounded_rect_inverted(ctx: &mut impl Renderer) {
     let rect = Rect::new(80.0, 80.0, 20.0, 20.0);
 
-    ctx.fill_blurred_rounded_rect(
-        &BlurredRoundedRect {
-            rect,
-            radius: 10.0,
-            std_dev: 2.0,
-            color: REBECCA_PURPLE,
-        },
-        BlendMode::default(),
-        Affine::IDENTITY,
-    );
+    ctx.fill_blurred_rounded_rect(BlurredRoundedRectDraw::new(BlurredRoundedRect {
+        rect,
+        radius: 10.0,
+        std_dev: 2.0,
+        color: REBECCA_PURPLE,
+    }));
 }
 
 #[vello_test(width = 30, height = 30)]
@@ -388,11 +366,9 @@ fn stroked_transformed_rect_1(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
     let stroke = miter_stroke_2();
 
-    ctx.stroke_rect(
-        &rect,
-        &stroke,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::translate((10.0, 10.0)),
+    ctx.stroke(
+        StrokeDraw::new(rect, &stroke, REBECCA_PURPLE.with_alpha(0.5))
+            .with_transform(Affine::translate((10.0, 10.0))),
     );
 }
 
@@ -401,11 +377,9 @@ fn stroked_transformed_rect_2(ctx: &mut impl Renderer) {
     let rect = Rect::new(5.0, 5.0, 10.0, 10.0);
     let stroke = miter_stroke_2();
 
-    ctx.stroke_rect(
-        &rect,
-        &stroke,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::scale(2.0),
+    ctx.stroke(
+        StrokeDraw::new(rect, &stroke, REBECCA_PURPLE.with_alpha(0.5))
+            .with_transform(Affine::scale(2.0)),
     );
 }
 
@@ -414,11 +388,9 @@ fn stroked_transformed_rect_3(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
     let stroke = miter_stroke_2();
 
-    ctx.stroke_rect(
-        &rect,
-        &stroke,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::new([2.0, 0.0, 0.0, 2.0, 5.0, 5.0]),
+    ctx.stroke(
+        StrokeDraw::new(rect, &stroke, REBECCA_PURPLE.with_alpha(0.5))
+            .with_transform(Affine::new([2.0, 0.0, 0.0, 2.0, 5.0, 5.0])),
     );
 }
 
@@ -427,11 +399,10 @@ fn stroked_transformed_rect_4(ctx: &mut impl Renderer) {
     let rect = Rect::new(10.0, 10.0, 20.0, 20.0);
     let stroke = miter_stroke_2();
 
-    ctx.stroke_rect(
-        &rect,
-        &stroke,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::rotate_about(45.0 * PI / 180.0, Point::new(15.0, 15.0)),
+    ctx.stroke(
+        StrokeDraw::new(rect, &stroke, REBECCA_PURPLE.with_alpha(0.5)).with_transform(
+            Affine::rotate_about(45.0 * PI / 180.0, Point::new(15.0, 15.0)),
+        ),
     );
 }
 
@@ -439,21 +410,21 @@ fn stroked_transformed_rect_4(ctx: &mut impl Renderer) {
 fn strip_inscribed_rect(ctx: &mut impl Renderer) {
     let rect = Rect::new(1.5, 9.5, 28.5, 11.5);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 #[vello_test(width = 5, height = 8)]
 fn filled_vertical_hairline_rect(ctx: &mut impl Renderer) {
     let rect = Rect::new(2.25, 0.0, 2.75, 8.0);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 #[vello_test(width = 10, height = 10)]
 fn filled_vertical_hairline_rect_2(ctx: &mut impl Renderer) {
     let rect = Rect::new(4.5, 0.5, 5.5, 9.5);
 
-    ctx.fill_rect(&rect, REBECCA_PURPLE.with_alpha(0.5), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
 #[vello_test]
@@ -462,10 +433,10 @@ fn oversized_star(ctx: &mut impl Renderer) {
     // Center it in the middle of the viewport
     let star_path = circular_star(Point::new(50., 50.), 10, 30., 90.);
 
-    ctx.fill_path(&star_path, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&star_path, REBECCA_PURPLE));
 
     let stroke = Stroke::new(2.0);
-    ctx.stroke_path(&star_path, &stroke, DARK_BLUE, Affine::IDENTITY);
+    ctx.stroke(StrokeDraw::new(&star_path, &stroke, DARK_BLUE));
 }
 
 #[vello_test]
@@ -478,28 +449,65 @@ fn filled_gently_s_shaped_cubic(ctx: &mut impl Renderer) {
     path.line_to((85.0, 10.0));
     path.close_path();
 
-    ctx.fill_path(&path, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&path, REBECCA_PURPLE));
 }
 
-#[vello_test(width = 100, height = 100, aliasing_threshold = 128)]
+#[vello_test]
 fn no_anti_aliasing(ctx: &mut impl Renderer) {
     let rect = Rect::new(30.0, 30.0, 70.0, 70.0);
 
-    ctx.fill_rect(
-        &rect,
-        REBECCA_PURPLE.with_alpha(0.5),
-        Affine::rotate_about(45.0 * PI / 180.0, Point::new(50.0, 50.0)),
+    ctx.fill(
+        FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5))
+            .with_transform(Affine::rotate_about(
+                45.0 * PI / 180.0,
+                Point::new(50.0, 50.0),
+            ))
+            .with_aliasing_threshold(128),
     );
 }
 
-#[vello_test(width = 100, height = 100, aliasing_threshold = 128)]
+#[vello_test]
 fn no_anti_aliasing_clip_path(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
     let star_path = crossed_line_star();
 
-    ctx.push_clip_layer(&star_path, Affine::IDENTITY);
-    ctx.fill_rect(&rect, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.push_clip_layer(
+        Clip::new(&star_path).with_aliasing_threshold(128),
+        Affine::IDENTITY,
+    );
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE).with_aliasing_threshold(128));
     ctx.pop_layer();
+}
+
+#[vello_test]
+fn no_anti_aliasing_mixed_with_anti_aliasing(ctx: &mut impl Renderer) {
+    let aliased = Circle::new((28.0, 50.0), 20.0).to_path(0.1);
+    let anti_aliased = Circle::new((72.0, 50.0), 20.0).to_path(0.1);
+
+    ctx.fill(FillDraw::new(&aliased, REBECCA_PURPLE).with_aliasing_threshold(128));
+    ctx.fill(FillDraw::new(&anti_aliased, REBECCA_PURPLE));
+}
+
+#[vello_test]
+fn no_anti_aliasing_stroke(ctx: &mut impl Renderer) {
+    let circle = Circle::new((50.0, 50.0), 35.0).to_path(0.1);
+
+    ctx.stroke(
+        StrokeDraw::new(&circle, &Stroke::new(3.0), REBECCA_PURPLE).with_aliasing_threshold(128),
+    );
+}
+
+#[vello_test]
+fn no_anti_aliasing_non_isolated_clip(ctx: &mut impl Renderer) {
+    let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
+    let star_path = crossed_line_star();
+
+    ctx.push_clip(
+        Clip::new(&star_path).with_aliasing_threshold(128),
+        Affine::IDENTITY,
+    );
+    ctx.fill(FillDraw::new(rect, REBECCA_PURPLE));
+    ctx.pop_clip();
 }
 
 #[vello_test(diff_pixels = 1)]
@@ -510,15 +518,14 @@ fn stroke_scaled(ctx: &mut impl Renderer) {
 
     // This path should be more or less completely covered.
     let mut stroke = Stroke::new(10.0);
-    ctx.stroke_path(
+    ctx.stroke(StrokeDraw::new(
         &(Affine::scale(100.0) * path.clone()),
         &stroke,
         RED,
-        Affine::IDENTITY,
-    );
+    ));
 
     stroke = Stroke::new(0.1);
-    ctx.stroke_path(&path, &stroke, LIME, Affine::scale(100.0));
+    ctx.stroke(StrokeDraw::new(&path, &stroke, LIME).with_transform(Affine::scale(100.0)));
 }
 
 // Subpaths without an explicit `MoveTo` after a `ClosePath` should start at the initial point of
@@ -542,7 +549,7 @@ fn implicit_subpaths(ctx: &mut impl Renderer) {
     path.line_to((25., 18.));
     path.line_to((25., 28.));
 
-    ctx.fill_path(&path, Fill::NonZero, LIME, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&path, LIME));
 }
 
 /// Test compositing a single glyph to a specific region of a larger spritesheet pixmap using `vello_cpu`.
@@ -556,7 +563,6 @@ fn render_src_over_with_offset() {
     let settings = RenderSettings {
         level: Level::try_detect().unwrap_or(Level::baseline()),
         num_threads: 0,
-        aliasing_threshold: None,
     };
     let rasterizer_settings = RasterizerSettings {
         render_mode: RenderMode::OptimizeQuality,
@@ -661,41 +667,46 @@ fn render_src_over_with_offset() {
 #[vello_test(width = 30, height = 60)]
 fn left_cull_fully_left_combined(ctx: &mut impl Renderer) {
     let rect_top = Rect::new(-40.0, -10.0, -10.0, 20.0);
-    ctx.fill_rect(
-        &rect_top,
-        REBECCA_PURPLE,
-        Affine::rotate_about(15.0 * PI / 180.0, Point::new(-25.0, 5.0)),
+    ctx.fill(
+        FillDraw::new(rect_top, REBECCA_PURPLE).with_transform(Affine::rotate_about(
+            15.0 * PI / 180.0,
+            Point::new(-25.0, 5.0),
+        )),
     );
 
     let rect_bot = Rect::new(-40.0, 40.0, -10.0, 70.0);
-    ctx.fill_rect(
-        &rect_bot,
-        REBECCA_PURPLE,
-        Affine::rotate_about(-15.0 * PI / 180.0, Point::new(-25.0, 55.0)),
+    ctx.fill(
+        FillDraw::new(rect_bot, REBECCA_PURPLE).with_transform(Affine::rotate_about(
+            -15.0 * PI / 180.0,
+            Point::new(-25.0, 55.0),
+        )),
     );
 }
 
 #[vello_test(width = 30, height = 100)]
 fn left_cull_cross_left_combined(ctx: &mut impl Renderer) {
     let rect_top = Rect::new(-15.0, -15.0, 15.0, 15.0);
-    ctx.fill_rect(
-        &rect_top,
-        REBECCA_PURPLE,
-        Affine::rotate_about(10.0 * PI / 180.0, Point::new(0.0, 0.0)),
+    ctx.fill(
+        FillDraw::new(rect_top, REBECCA_PURPLE).with_transform(Affine::rotate_about(
+            10.0 * PI / 180.0,
+            Point::new(0.0, 0.0),
+        )),
     );
 
     let rect_mid = Rect::new(-20.0, 35.0, 20.0, 55.0);
-    ctx.fill_rect(
-        &rect_mid,
-        REBECCA_PURPLE,
-        Affine::rotate_about(5.0 * PI / 180.0, Point::new(0.0, 45.0)),
+    ctx.fill(
+        FillDraw::new(rect_mid, REBECCA_PURPLE).with_transform(Affine::rotate_about(
+            5.0 * PI / 180.0,
+            Point::new(0.0, 45.0),
+        )),
     );
 
     let rect_bot = Rect::new(-15.0, 75.0, 15.0, 105.0);
-    ctx.fill_rect(
-        &rect_bot,
-        REBECCA_PURPLE,
-        Affine::rotate_about(-10.0 * PI / 180.0, Point::new(0.0, 90.0)),
+    ctx.fill(
+        FillDraw::new(rect_bot, REBECCA_PURPLE).with_transform(Affine::rotate_about(
+            -10.0 * PI / 180.0,
+            Point::new(0.0, 90.0),
+        )),
     );
 }
 
@@ -707,17 +718,18 @@ fn left_cull_triangle_expands_below_viewport(ctx: &mut impl Renderer) {
     path.line_to((-22.0, 72.0));
     path.close_path();
 
-    ctx.fill_path(&path, Fill::NonZero, REBECCA_PURPLE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&path, REBECCA_PURPLE));
 }
 
 #[vello_test(width = 30, height = 30)]
 fn left_cull_encloses_viewport(ctx: &mut impl Renderer) {
     let rect = Rect::new(-50.0, -50.0, 80.0, 80.0);
 
-    ctx.fill_rect(
-        &rect,
-        REBECCA_PURPLE,
-        Affine::rotate_about(7.0 * PI / 180.0, Point::new(15.0, 15.0)),
+    ctx.fill(
+        FillDraw::new(rect, REBECCA_PURPLE).with_transform(Affine::rotate_about(
+            7.0 * PI / 180.0,
+            Point::new(15.0, 15.0),
+        )),
     );
 }
 
@@ -753,9 +765,9 @@ fn left_cull_mask_cross_combined(ctx: &mut impl Renderer) {
     mask_clip.line_to((-10.0, 115.0));
     mask_clip.close_path();
 
-    ctx.push_clip_path(&clip_path, Affine::IDENTITY);
-    ctx.push_clip_path(&mask_clip, Affine::IDENTITY);
-    ctx.fill_path(&rect_path, Fill::NonZero, GREEN, transform);
+    ctx.push_clip(&clip_path, Affine::IDENTITY);
+    ctx.push_clip(&mask_clip, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect_path, GREEN).with_transform(transform));
     ctx.pop_clip();
     ctx.pop_clip();
 }
@@ -779,9 +791,9 @@ fn left_cull_mask_encloses_viewport(ctx: &mut impl Renderer) {
     mask_clip.line_to((-40.0, 70.0));
     mask_clip.close_path();
 
-    ctx.push_clip_path(&clip_path, Affine::IDENTITY);
-    ctx.push_clip_path(&mask_clip, Affine::IDENTITY);
-    ctx.fill_path(&rect_path, Fill::NonZero, GREEN, transform);
+    ctx.push_clip(&clip_path, Affine::IDENTITY);
+    ctx.push_clip(&mask_clip, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&rect_path, GREEN).with_transform(transform));
     ctx.pop_clip();
     ctx.pop_clip();
 }

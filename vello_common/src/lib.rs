@@ -62,6 +62,7 @@ extern crate std;
 
 pub mod blurred_rounded_rect;
 pub mod clip;
+pub mod draw;
 pub mod encode;
 pub mod filter;
 pub mod filter_effects;
@@ -103,12 +104,15 @@ pub use target::TargetInit;
 pub mod reexports {
     mod shared {
         pub use crate::blurred_rounded_rect::BlurredRoundedRect;
-        pub use crate::clip::Clip;
+        pub use crate::draw::{
+            BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, MaskRef, StrokeDraw,
+        };
         pub use crate::filter_effects;
         pub use crate::geometry;
         pub use crate::mask::Mask;
         pub use crate::paint::{
-            Brush, Image, ImageBrush, ImageSource, Paint, TextureRegion, Tint, TintMode,
+            Brush, BrushRef, Image, ImageBrush, ImageBrushRef, ImageSource, Paint, PaintRef,
+            TextureRegion, Tint, TintMode,
         };
         pub use crate::pixmap::{PixelMetadata, Pixels, Pixmap};
         pub use crate::reset::ResetOptions;

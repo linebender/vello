@@ -23,8 +23,7 @@ The scene model covers:
   are known to differ between the backends and would drown other findings.
 - A paint transform (`Paint::transform`) for gradient and image paints.
 - Clip layers, opacity layers, and supported `SrcOver` blend modes.
-- Non-isolated clip paths (`push_clip_rect`/`push_clip_path`), interleaved with layers in nested
-  order.
+- Non-isolated clip paths (`push_clip`), interleaved with layers in nested order.
 
 Add new features incrementally so known differences do not hide unrelated failures. libFuzzer grows
 input length slowly; pass `-len_control=0` to reach scenes that use gradients, images, and dashes
@@ -103,8 +102,8 @@ cargo +nightly fuzz run cpu_gpu_differential fuzz/artifacts/cpu_gpu_differential
 ```
 
 This writes `<artifact>.rs` beside the input. The file is a complete `vello_test` function that
-replays the scene through the same `Renderer` calls the fuzz target used (`fill_path`,
-`stroke_path`, `push_clip_layer`, ...), with the fuzz target's tolerances encoded in the
+replays the scene through the same `Renderer` calls the fuzz target used (`fill`,
+`stroke`, `push_clip_layer`, ...), with the fuzz target's tolerances encoded in the
 attribute. Image paints load their asset with the suite's `load_image!` macro. Like the tolerances,
 the sampling quality depends on the target flags, so pass the same `--image-quality` when decoding
 an artifact found with it.

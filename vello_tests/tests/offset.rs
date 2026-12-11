@@ -10,12 +10,12 @@ use vello_common::color::palette::css::{
     BLUE, FUCHSIA, LIME, REBECCA_PURPLE, RED, ROYAL_BLUE, TOMATO, YELLOW,
 };
 use vello_common::color::{AlphaColor, Srgb};
+use vello_common::draw::FillDraw;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Circle, Point, Rect, Shape};
 use vello_common::paint::{Image, Paint};
 use vello_common::peniko::{
-    BlendMode, Compose, Extend, Fill, Gradient, ImageQuality, ImageSampler, LinearGradientPosition,
-    Mix,
+    BlendMode, Compose, Extend, Gradient, ImageQuality, ImageSampler, LinearGradientPosition, Mix,
 };
 use vello_dev_macros::vello_test;
 use vello_gpu::{ClearSettings, RectU16, TargetInit};
@@ -28,16 +28,14 @@ const CLEAR_RECTS: &[RectU16] = &[
 ];
 
 fn fill_circle(ctx: &mut impl Renderer) {
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &Circle::new((50.0, 50.0), 45.0).to_path(0.1),
-        Fill::NonZero,
         LIME,
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 fn fill_target(ctx: &mut impl Renderer, color: AlphaColor<Srgb>) {
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0), color, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), color));
     ctx.flush();
     ctx.render();
     ctx.reset();
@@ -46,12 +44,10 @@ fn fill_target(ctx: &mut impl Renderer, color: AlphaColor<Srgb>) {
 #[vello_test]
 fn offset_overflowing_shape_stays_clipped(ctx: &mut impl Renderer) {
     ctx.set_offset((50, 50));
-    ctx.fill_path(
+    ctx.fill(FillDraw::new(
         &Circle::new((0.0, 0.0), 45.0).to_path(0.1),
-        Fill::NonZero,
         LIME,
-        Affine::IDENTITY,
-    );
+    ));
 }
 
 #[vello_test]
@@ -66,7 +62,7 @@ fn offset_gradient(ctx: &mut impl Renderer) {
         stops: stops_green_blue(),
         ..Default::default()
     };
-    ctx.fill_rect(&Rect::new(20.0, 20.0, 80.0, 80.0), &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(20.0, 20.0, 80.0, 80.0), &paint));
 }
 
 #[vello_test]
@@ -83,17 +79,16 @@ fn offset_image(ctx: &mut impl Renderer) {
         },
     })
     .with_transform(Affine::translate((20.0, 20.0)) * Affine::scale(3.75));
-    ctx.fill_rect(&Rect::new(20.0, 20.0, 80.0, 80.0), &paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(20.0, 20.0, 80.0, 80.0), &paint));
 }
 
 fn fill_clipped_star(ctx: &mut impl Renderer, offset: (i32, i32)) {
     ctx.set_offset(offset);
     ctx.push_clip_layer(&crossed_line_star(), Affine::IDENTITY);
-    ctx.fill_rect(
-        &Rect::new(0.0, 0.0, 100.0, 100.0),
+    ctx.fill(FillDraw::new(
+        Rect::new(0.0, 0.0, 100.0, 100.0),
         REBECCA_PURPLE,
-        Affine::IDENTITY,
-    );
+    ));
     ctx.pop_layer();
 }
 
@@ -130,11 +125,7 @@ fn offset_filter_drop_shadow(ctx: &mut impl Renderer) {
         }),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(
-        &Rect::new(20.0, 20.0, 60.0, 60.0),
-        ROYAL_BLUE,
-        Affine::IDENTITY,
-    );
+    ctx.fill(FillDraw::new(Rect::new(20.0, 20.0, 60.0, 60.0), ROYAL_BLUE));
     ctx.pop_layer();
 }
 
@@ -145,12 +136,7 @@ fn offset_clear_viewport(ctx: &mut impl Renderer) {
     }));
     ctx.set_offset(OFFSET);
     let center = (50.0 - f64::from(OFFSET.0), 50.0 - f64::from(OFFSET.1));
-    ctx.fill_path(
-        &Circle::new(center, 35.0).to_path(0.1),
-        Fill::NonZero,
-        LIME,
-        Affine::IDENTITY,
-    );
+    ctx.fill(FillDraw::new(&Circle::new(center, 35.0).to_path(0.1), LIME));
 }
 
 #[vello_test(transparent)]
@@ -180,7 +166,7 @@ fn offset_src_over_isolates_root_blend(ctx: &mut impl Renderer) {
         (LIME, Rect::new(0.0, 50.0, 50.0, 100.0)),
         (FUCHSIA, Rect::new(50.0, 50.0, 100.0, 100.0)),
     ] {
-        ctx.fill_rect(&quadrant, color, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(quadrant, color));
     }
     ctx.flush();
     ctx.render();
@@ -190,11 +176,10 @@ fn offset_src_over_isolates_root_blend(ctx: &mut impl Renderer) {
     ctx.set_offset(OFFSET);
 
     let center = (50.0 - f64::from(OFFSET.0), 50.0 - f64::from(OFFSET.1));
-    ctx.fill_rect(
-        &Rect::from_center_size(center, (60.0, 60.0)),
+    ctx.fill(FillDraw::new(
+        Rect::from_center_size(center, (60.0, 60.0)),
         BLUE,
-        Affine::IDENTITY,
-    );
+    ));
     let hole = Circle::new(center, 25.0).to_path(0.1);
     ctx.push_layer(
         Layer::default()
@@ -202,14 +187,14 @@ fn offset_src_over_isolates_root_blend(ctx: &mut impl Renderer) {
             .with_blend_mode(BlendMode::new(Mix::Normal, Compose::Clear)),
         Affine::IDENTITY,
     );
-    ctx.fill_path(&hole, Fill::NonZero, BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&hole, BLUE));
     ctx.pop_layer();
 }
 
 #[vello_test(skip_multithreaded)]
 fn offset_destructive_filter_layer_outside_target(ctx: &mut impl Renderer) {
     ctx.set_offset((-50, 0));
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 100.0, 100.0), BLUE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 100.0, 100.0), BLUE));
     ctx.push_layer(
         Layer::default()
             .with_blend_mode(BlendMode::new(Mix::Normal, Compose::Copy))
@@ -219,6 +204,6 @@ fn offset_destructive_filter_layer_outside_target(ctx: &mut impl Renderer) {
             ))),
         Affine::IDENTITY,
     );
-    ctx.fill_rect(&Rect::new(5.0, 5.0, 25.0, 25.0), RED, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(5.0, 5.0, 25.0, 25.0), RED));
     ctx.pop_layer();
 }

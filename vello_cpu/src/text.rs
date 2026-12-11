@@ -11,10 +11,9 @@
 //! [`Arc<Pixmap>`]s here, so the CPU renderer can read pixels directly without
 //! any GPU upload step.
 
-use crate::render::Layer;
 use crate::{
-    ImageSource, Mask, Pixmap, RasterizerSettings, RenderContext, RenderMode, RenderSettings,
-    Resources, TargetInit, kurbo, peniko,
+    Clip, FillDraw, ImageSource, Layer, Mask, MaskRef, Pixmap, RasterizerSettings, RenderContext,
+    RenderMode, RenderSettings, Resources, StrokeDraw, TargetInit, kurbo, peniko,
 };
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -26,11 +25,10 @@ use glifo::atlas::{
 };
 use glifo::{AtlasCacher, DrawSink, GlyphRunBackend};
 use glifo::{Glyph, renderer};
-use kurbo::{Affine, BezPath, Rect, Stroke};
+use kurbo::{Affine, Stroke};
 use peniko::BlendMode;
 use vello_common::fearless_simd::Level;
-use vello_common::paint::{ImageId, Paint};
-use vello_common::peniko::Fill;
+use vello_common::paint::ImageId;
 
 #[derive(Debug)]
 pub(crate) struct GlyphAtlasResources {
@@ -171,7 +169,6 @@ impl Resources {
                             RenderSettings {
                                 level: glyph_resources.level,
                                 num_threads: 0,
-                                aliasing_threshold: None,
                             },
                         ))
                     })
@@ -375,31 +372,22 @@ pub(crate) struct GlyphTarget<'a> {
 
 impl DrawSink for GlyphTarget<'_> {
     #[inline]
-    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
-        self.ctx
-            .fill_path(path, Fill::NonZero, paint, transform, self.mask.as_ref());
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        self.ctx.fill(FillDraw {
+            mask: self.mask.as_ref().map(MaskRef::new),
+            ..draw
+        });
     }
 
     #[inline]
-    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
-        self.ctx
-            .fill_rect(rect, paint, transform, self.mask.as_ref());
-    }
-
-    #[inline]
-    fn push_clip_layer(&mut self, clip: &BezPath, transform: Affine) {
+    fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
         let layer = Layer::default().with_clip(clip);
         self.ctx.push_layer(layer, transform);
     }
 
     #[inline]
-    fn push_clip_path(&mut self, clip: &BezPath, transform: Affine) {
-        self.ctx.push_clip_path(clip, transform);
-    }
-
-    #[inline]
-    fn push_clip_rect(&mut self, clip: &Rect, transform: Affine) {
-        self.ctx.push_clip_rect(clip, transform);
+    fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
+        self.ctx.push_clip(clip, transform);
     }
 
     #[inline]
@@ -414,7 +402,7 @@ impl DrawSink for GlyphTarget<'_> {
     }
 
     #[inline]
-    fn pop_clip_path(&mut self) {
+    fn pop_clip(&mut self) {
         self.ctx.pop_clip();
     }
 
@@ -431,9 +419,11 @@ impl DrawSink for GlyphTarget<'_> {
 
 impl glifo::GlyphRenderer for GlyphTarget<'_> {
     #[inline]
-    fn stroke_path(&mut self, path: &BezPath, stroke: &Stroke, paint: &Paint, transform: Affine) {
-        self.ctx
-            .stroke_path(path, stroke, paint, transform, self.mask.as_ref());
+    fn stroke(&mut self, draw: StrokeDraw<'_>) {
+        self.ctx.stroke(StrokeDraw {
+            mask: self.mask.as_ref().map(MaskRef::new),
+            ..draw
+        });
     }
 
     #[inline]
@@ -458,9 +448,9 @@ impl glifo::GlyphRenderer for GlyphTarget<'_> {
 mod debug {
     use core::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::RenderContext;
-    use crate::kurbo::{Affine, Rect};
+    use crate::kurbo::Rect;
     use crate::peniko;
+    use crate::{FillDraw, RenderContext};
     use glifo::atlas::RasterMetrics;
 
     static COLOR_INDEX: AtomicUsize = AtomicUsize::new(0);
@@ -486,16 +476,14 @@ mod debug {
     /// Call before rendering the actual glyph content to visualise the extent.
     pub fn fill_glyph_bounds(renderer: &mut RenderContext, raster_metrics: &RasterMetrics) {
         let idx = COLOR_INDEX.fetch_add(1, Ordering::Relaxed) % COLORS.len();
-        renderer.fill_rect(
-            &Rect::new(
+        renderer.fill(FillDraw::new(
+            Rect::new(
                 0.0,
                 0.0,
                 raster_metrics.width as f64,
                 raster_metrics.height as f64,
             ),
             COLORS[idx],
-            Affine::IDENTITY,
-            None,
-        );
+        ));
     }
 }

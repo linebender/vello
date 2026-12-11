@@ -14,31 +14,6 @@ use alloc::vec::Vec;
 use fearless_simd::{Level, dispatch, prelude::*, u8x16};
 use peniko::Fill;
 
-/// A clip path.
-#[derive(Debug, Clone, Copy)]
-pub struct Clip<'a> {
-    /// The clip path.
-    pub path: &'a BezPath,
-    /// The fill rule of the clip path.
-    pub fill: Fill,
-}
-
-impl<'a> Clip<'a> {
-    /// Create a clip that uses the non-zero fill rule.
-    pub fn new(path: &'a BezPath) -> Self {
-        Self {
-            path,
-            fill: Fill::NonZero,
-        }
-    }
-}
-
-impl<'a> From<&'a BezPath> for Clip<'a> {
-    fn from(path: &'a BezPath) -> Self {
-        Self::new(path)
-    }
-}
-
 #[derive(Debug)]
 struct ClipData {
     alpha_start: u32,
@@ -119,12 +94,14 @@ impl ClipContext {
         strip_generator: &mut StripGenerator,
         fill_rule: Fill,
         transform: Affine,
+        aliasing_threshold: Option<u8>,
     ) {
         self.push_generated_clip(strip_generator, |generator, storage, existing_clip| {
             generator.generate_filled_path(
                 clip_path,
                 fill_rule,
                 transform,
+                aliasing_threshold,
                 storage,
                 existing_clip.map(|clip| clip.path),
             );
@@ -348,12 +325,14 @@ impl ClipState {
         strip_generator: &mut StripGenerator,
         fill_rule: Fill,
         transform: Affine,
+        aliasing_threshold: Option<u8>,
     ) {
         self.context.push_clip_path(
             path.iter(),
             strip_generator,
             fill_rule,
             self.active_shift() * transform,
+            aliasing_threshold,
         );
     }
 
@@ -878,7 +857,7 @@ mod tests {
 
     #[test]
     fn rectangular_clip_metadata_tracks_intersections_and_pops() {
-        let mut generator = StripGenerator::new(100, 100, Level::baseline(), None);
+        let mut generator = StripGenerator::new(100, 100, Level::baseline());
         let mut clips = ClipContext::new();
         let first = Rect::new(10.25, 5.5, 80.75, 90.0);
         let second = Rect::new(20.5, 0.0, 70.25, 60.75);
@@ -909,6 +888,7 @@ mod tests {
             &mut generator,
             Fill::NonZero,
             Affine::IDENTITY,
+            None,
         );
         assert_eq!(clips.get().unwrap().shape, ClipShape::Path);
 
@@ -926,8 +906,8 @@ mod tests {
 
     #[test]
     fn rectangular_clip_metadata_rebuilds_for_shifted_viewport() {
-        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline(), None);
-        let mut filter_generator = StripGenerator::new(120, 120, Level::baseline(), None);
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut filter_generator = StripGenerator::new(120, 120, Level::baseline());
         let mut clips = ClipState::new();
         let rect = Rect::new(10.25, 5.5, 80.75, 90.0);
 
@@ -944,8 +924,8 @@ mod tests {
 
     #[test]
     fn clip_path_becomes_expanded_bounds_in_filter_viewport() {
-        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline(), None);
-        let mut filter_generator = StripGenerator::new(116, 116, Level::baseline(), None);
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut filter_generator = StripGenerator::new(116, 116, Level::baseline());
         let mut clips = ClipState::new();
         let mut triangle = BezPath::new();
         triangle.move_to((20.0, 20.0));
@@ -958,6 +938,7 @@ mod tests {
             &mut parent_generator,
             Fill::NonZero,
             Affine::IDENTITY,
+            None,
         );
         assert_eq!(clips.get().unwrap().shape, ClipShape::Path);
 
@@ -973,9 +954,9 @@ mod tests {
 
     #[test]
     fn clips_expand_by_every_later_filter_viewport() {
-        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline(), None);
-        let mut outer_generator = StripGenerator::new(116, 116, Level::baseline(), None);
-        let mut inner_generator = StripGenerator::new(132, 132, Level::baseline(), None);
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut outer_generator = StripGenerator::new(116, 116, Level::baseline());
+        let mut inner_generator = StripGenerator::new(132, 132, Level::baseline());
         let mut clips = ClipState::new();
         let padding = PaddingU16::new(4, 8, 4, 8);
 
@@ -1013,8 +994,8 @@ mod tests {
 
     #[test]
     fn empty_clip_has_empty_bounds_in_filter_viewport() {
-        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline(), None);
-        let mut filter_generator = StripGenerator::new(116, 116, Level::baseline(), None);
+        let mut parent_generator = StripGenerator::new(100, 100, Level::baseline());
+        let mut filter_generator = StripGenerator::new(116, 116, Level::baseline());
         let mut clips = ClipState::new();
 
         clips.push_clip_rect(&Rect::new(10.0, 10.0, 30.0, 30.0), &mut parent_generator);
@@ -1366,7 +1347,7 @@ mod tests {
 
     #[test]
     fn active_shift_accumulates_nested_shifts() {
-        let mut generator = StripGenerator::new(100, 100, Level::baseline(), None);
+        let mut generator = StripGenerator::new(100, 100, Level::baseline());
         let mut clips = ClipState::new();
 
         clips.push_root_viewport(PaddingU16::new(10, 20, 10, 20), &mut generator);

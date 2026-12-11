@@ -9,12 +9,11 @@ use std::{path::PathBuf, sync::Arc};
 use oxipng::Options;
 use vello_common::{
     TargetInit,
-    blurred_rounded_rect::BlurredRoundedRect,
     color::palette::css,
-    filter_effects::Filter,
-    kurbo::{Affine, BezPath, Rect},
-    paint::{ImageSource, Paint},
-    peniko::{BlendMode, Fill, ImageAlphaType},
+    draw::{BlurredRoundedRectDraw, FillDraw},
+    kurbo::Affine,
+    paint::ImageSource,
+    peniko::ImageAlphaType,
     pixmap::Pixmap,
     probe::{self, ProbeRenderer},
 };
@@ -48,27 +47,15 @@ fn reference_path(element: probe::ProbeFeature, extension: &str) -> PathBuf {
 struct CpuProbeContext<'a>(&'a mut RenderContext);
 
 impl ProbeRenderer for CpuProbeContext<'_> {
-    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
-        self.0
-            .fill_path(path, Fill::NonZero, paint, transform, None);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        self.0.fill(draw);
     }
 
-    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
-        self.0.fill_rect(rect, paint, transform, None);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.0.fill_blurred_rounded_rect(draw);
     }
 
-    fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect) {
-        self.0
-            .fill_blurred_rounded_rect(shape, BlendMode::default(), Affine::IDENTITY, None);
-    }
-
-    fn push_layer(&mut self, blend_mode: BlendMode, opacity: f32, filter: Option<Filter>) {
-        let layer = Layer {
-            blend_mode,
-            opacity,
-            filter,
-            ..Layer::default()
-        };
+    fn push_layer(&mut self, layer: Layer<'_>) {
         self.0.push_layer(layer, Affine::IDENTITY);
     }
 
@@ -82,7 +69,6 @@ fn render_probe_pixmap(elements: &[probe::ProbeFeature]) -> Pixmap {
     let settings = RenderSettings {
         level: Level::fallback(),
         num_threads: 0,
-        aliasing_threshold: None,
     };
     let mut ctx = RenderContext::new_with(width, height, settings);
 

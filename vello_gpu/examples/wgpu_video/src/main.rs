@@ -42,7 +42,9 @@ mod macos {
     use vello_common::kurbo::{Affine, BezPath, Circle, Ellipse, Point, Rect, Shape, Vec2};
     use vello_common::paint::{Image, ImageSource, TextureRegion};
     use vello_common::peniko::{Blob, Extend, FontData, ImageQuality, ImageSampler};
-    use vello_gpu::{RenderOptions, RenderTarget, Resources, Scene, TextureBindings, TextureId};
+    use vello_gpu::{
+        FillDraw, RenderOptions, RenderTarget, Resources, Scene, TextureBindings, TextureId,
+    };
     use wgpu::util::DeviceExt;
     use winit::application::ApplicationHandler;
     use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -349,7 +351,7 @@ mod macos {
                 // they follow the user's pan, zoom and rotation.
                 let center = Point::new(tx + dst_w * 0.5, ty + dst_h * 0.5);
                 let clip = ClipShape::for_index(i).build(center, dst_w, dst_h);
-                self.scene.push_clip_path(&clip, self.transform);
+                self.scene.push_clip(&clip, self.transform);
 
                 let image = Image {
                     image: ImageSource::external_texture(
@@ -364,10 +366,11 @@ mod macos {
                         alpha: 1.0,
                     },
                 };
-                self.scene.fill_rect(
-                    &Rect::new(0.0, 0.0, f64::from(fw), f64::from(fh)),
-                    image,
-                    self.transform * Affine::translate((tx, ty)) * Affine::scale(scale),
+                self.scene.fill(
+                    FillDraw::new(Rect::new(0.0, 0.0, f64::from(fw), f64::from(fh)), &image)
+                        .with_transform(
+                            self.transform * Affine::translate((tx, ty)) * Affine::scale(scale),
+                        ),
                 );
 
                 self.scene.pop_clip();
@@ -625,10 +628,9 @@ mod macos {
                     alpha: 1.0,
                 },
             };
-            scene.fill_rect(
-                &Rect::new(0.0, 0.0, w, h),
-                image,
-                transform * Affine::translate((tx, ty)) * Affine::scale(scale),
+            scene.fill(
+                FillDraw::new(Rect::new(0.0, 0.0, w, h), &image)
+                    .with_transform(transform * Affine::translate((tx, ty)) * Affine::scale(scale)),
             );
         }
     }

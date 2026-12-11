@@ -3,7 +3,8 @@
 
 //! Tests for rendering into a texture with the wgpu renderer.
 
-use vello_common::kurbo::{Affine, Rect};
+use vello_common::draw::FillDraw;
+use vello_common::kurbo::Rect;
 use vello_common::paint::{Image, ImageSource, TextureRegion};
 use vello_common::peniko::ImageSampler;
 use vello_cpu::{Level, RenderMode};
@@ -50,7 +51,7 @@ fn texture_target_rejects_sampling_from_itself() {
         image: ImageSource::external_texture(texture_id, TextureRegion::Full, false),
         sampler: ImageSampler::default(),
     };
-    scene.fill_rect(&Rect::new(0.0, 0.0, 1.0, 1.0), image, Affine::IDENTITY);
+    scene.fill(FillDraw::new(Rect::new(0.0, 0.0, 1.0, 1.0), &image));
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let result = renderer.render(

@@ -5,7 +5,7 @@
 
 use vello_cpu::color::palette::css::{BLUE, RED, WHITE};
 use vello_cpu::kurbo::{Affine, Circle, Rect, Shape};
-use vello_cpu::{Layer, Pixmap, RenderContext, Resources};
+use vello_cpu::{FillDraw, Layer, Pixmap, RenderContext, Resources};
 
 fn main() {
     // Clip-paths are a fundamental operation in 2D rendering and allow you
@@ -22,33 +22,33 @@ fn main() {
     let clip_2 = Circle::new((125.0, 75.0), 50.0).to_path(0.1);
     let viewport = Rect::new(0.0, 0.0, 200.0, 200.0);
 
-    // Method 1: Non-isolated clipping using the `push_clip_path` and
+    // Method 1: Non-isolated clipping using the `push_clip` and
     // `pop_clip` methods:
     {
         // Let's first create a white background.
-        ctx.fill_rect(&viewport, WHITE, Affine::IDENTITY, None);
+        ctx.fill(FillDraw::new(viewport, WHITE));
 
         // As mentioned, clip paths contain the area that will be affected by
         // our drawing operations. By default, drawing operations will be
         // visible on the whole width/height of the render context.
 
-        // After this first `push_clip_path`, all drawing operations will be
+        // After this first `push_clip`, all drawing operations will be
         // constrained to the area of the first circle.
-        ctx.push_clip_path(&clip_1, Affine::IDENTITY);
+        ctx.push_clip(&clip_1, Affine::IDENTITY);
         // Clip paths can be nested/stacked to arbitrary depths. By
         // nesting clip paths, the drawing area will be further reduced to
         // the _intersection_ of all clip paths that are currently in-place.
-        // Thus, after this second `push_clip_path` call, only the pixels
+        // Thus, after this second `push_clip` call, only the pixels
         // that lie in the intersection of both circles will be painted.
-        ctx.push_clip_path(&clip_2, Affine::IDENTITY);
+        ctx.push_clip(&clip_2, Affine::IDENTITY);
         // Even though the rectangle covers the whole viewport, only the parts
         // that lie in the intersection of both circles will be painted.
-        ctx.fill_rect(&viewport, RED, Affine::IDENTITY, None);
+        ctx.fill(FillDraw::new(viewport, RED));
         // By popping a clip path, the top clip-path on the element (in this case
         // `clip_2`) will be removed. Thus, only `clip_1` remains in-place.
         ctx.pop_clip();
         // This rectangle will only be constrained by the area of `clip_1`.
-        ctx.fill_rect(&viewport, BLUE.with_alpha(0.2), Affine::IDENTITY, None);
+        ctx.fill(FillDraw::new(viewport, BLUE.with_alpha(0.2)));
 
         // This is optional. You don't strictly have to pop all clip paths
         // currently in-place before rasterizing to the pixmap.
@@ -64,15 +64,15 @@ fn main() {
     {
         // Overall, this method works exactly the same as the previous
         // one, just that the method calls are different. Instead of
-        // `push_clip_path`, we push a layer with a clip, and instead of
+        // `push_clip`, we push a layer with a clip, and instead of
         // `pop_clip`, we have `pop_layer`.
-        ctx.fill_rect(&viewport, WHITE, Affine::IDENTITY, None);
+        ctx.fill(FillDraw::new(viewport, WHITE));
 
         ctx.push_layer(Layer::default().with_clip(&clip_1), Affine::IDENTITY);
         ctx.push_layer(Layer::default().with_clip(&clip_2), Affine::IDENTITY);
-        ctx.fill_rect(&viewport, RED, Affine::IDENTITY, None);
+        ctx.fill(FillDraw::new(viewport, RED));
         ctx.pop_layer();
-        ctx.fill_rect(&viewport, BLUE.with_alpha(0.2), Affine::IDENTITY, None);
+        ctx.fill(FillDraw::new(viewport, BLUE.with_alpha(0.2)));
 
         // Unlike the first method, THIS PART IS NOT OPTIONAL! Before
         // rasterizing, you need to make sure that all previously pushed layers
@@ -87,7 +87,7 @@ fn main() {
     // the same result. So what is their difference and when should you use
     // which one? The answer should become clearer when explaining how they
     // differ conceptually.
-    // When creating a clip path using `push_clip_path`, the intersection of all
+    // When creating a clip path using `push_clip`, the intersection of all
     // currently active clip paths constrains the area in which subsequent
     // drawing operations and layers can change pixels.
     // On the other hand, pushing a layer with a clip will actually push a whole
@@ -101,7 +101,7 @@ fn main() {
     // isolated clipping method fits the imaging model better. On the other hand,
     // in PDF for example, clip paths and layer isolation are two completely
     // separate concepts. Therefore, it makes much more sense to use the
-    // `push_clip_path` method, since you don't want to introduce an isolated
+    // `push_clip` method, since you don't want to introduce an isolated
     // layer each time a new clip path is added.
     //
     // Finally, it is also worth mentioning that according to your experiments,

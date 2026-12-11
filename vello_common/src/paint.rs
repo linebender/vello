@@ -361,12 +361,6 @@ impl Default for Paint {
     }
 }
 
-impl<T: Clone + Into<Self>> From<&T> for Paint {
-    fn from(paint: &T) -> Self {
-        paint.clone().into()
-    }
-}
-
 impl<CS: ColorSpace> From<AlphaColor<CS>> for Paint {
     fn from(color: AlphaColor<CS>) -> Self {
         Self::new(color)
@@ -406,6 +400,164 @@ impl From<ImageBrush> for Paint {
 impl From<Brush> for Paint {
     fn from(brush: Brush) -> Self {
         Self::new(brush)
+    }
+}
+
+/// A borrowed [`ImageBrush`].
+#[derive(Debug, Clone, Copy)]
+pub struct ImageBrushRef<'a> {
+    /// The image to paint with.
+    pub image: &'a Image,
+    /// The tint to apply to the image.
+    pub tint: Option<Tint>,
+}
+
+impl<'a> From<&'a Image> for ImageBrushRef<'a> {
+    fn from(image: &'a Image) -> Self {
+        Self { image, tint: None }
+    }
+}
+
+impl<'a> From<&'a ImageBrush> for ImageBrushRef<'a> {
+    fn from(image: &'a ImageBrush) -> Self {
+        Self {
+            image: &image.image,
+            tint: image.tint,
+        }
+    }
+}
+
+/// A borrowed [`Brush`].
+pub type BrushRef<'a> = peniko::Brush<ImageBrushRef<'a>, &'a Gradient>;
+
+/// A borrowed [`Paint`], so that a draw can use a gradient or image without cloning it.
+#[derive(Debug, Clone, Copy)]
+pub struct PaintRef<'a> {
+    /// The color, gradient or image to paint with.
+    pub brush: BrushRef<'a>,
+    /// The transform of the brush relative to the shape, applied before the transform of the shape.
+    pub transform: Affine,
+    /// The blend mode used to composite the shape.
+    pub blend_mode: BlendMode,
+}
+
+impl<'a> PaintRef<'a> {
+    /// Create a paint from a brush.
+    pub fn new(brush: BrushRef<'a>) -> Self {
+        Self {
+            brush,
+            transform: Affine::IDENTITY,
+            blend_mode: BlendMode::default(),
+        }
+    }
+
+    /// Set the transform of the brush.
+    #[must_use]
+    pub fn with_transform(mut self, transform: Affine) -> Self {
+        self.transform = transform;
+        self
+    }
+
+    /// Set the blend mode.
+    #[must_use]
+    pub fn with_blend_mode(mut self, blend_mode: BlendMode) -> Self {
+        self.blend_mode = blend_mode;
+        self
+    }
+}
+
+impl Default for PaintRef<'_> {
+    fn default() -> Self {
+        Self::from(peniko::color::palette::css::BLACK)
+    }
+}
+
+impl<CS: ColorSpace> From<AlphaColor<CS>> for PaintRef<'_> {
+    fn from(color: AlphaColor<CS>) -> Self {
+        Self::new(color.into())
+    }
+}
+
+impl<CS: ColorSpace> From<OpaqueColor<CS>> for PaintRef<'_> {
+    fn from(color: OpaqueColor<CS>) -> Self {
+        Self::new(color.into())
+    }
+}
+
+impl From<DynamicColor> for PaintRef<'_> {
+    fn from(color: DynamicColor) -> Self {
+        Self::new(color.into())
+    }
+}
+
+impl<CS: ColorSpace> From<&AlphaColor<CS>> for PaintRef<'_> {
+    fn from(color: &AlphaColor<CS>) -> Self {
+        Self::new(color.into())
+    }
+}
+
+impl<CS: ColorSpace> From<&OpaqueColor<CS>> for PaintRef<'_> {
+    fn from(color: &OpaqueColor<CS>) -> Self {
+        Self::new(color.into())
+    }
+}
+
+impl From<&DynamicColor> for PaintRef<'_> {
+    fn from(color: &DynamicColor) -> Self {
+        Self::new(color.into())
+    }
+}
+
+impl<'a> From<&'a Gradient> for PaintRef<'a> {
+    fn from(gradient: &'a Gradient) -> Self {
+        Self::new(BrushRef::Gradient(gradient))
+    }
+}
+
+impl<'a> From<&'a Image> for PaintRef<'a> {
+    fn from(image: &'a Image) -> Self {
+        Self::new(BrushRef::Image(image.into()))
+    }
+}
+
+impl<'a> From<&'a ImageBrush> for PaintRef<'a> {
+    fn from(image: &'a ImageBrush) -> Self {
+        Self::new(BrushRef::Image(image.into()))
+    }
+}
+
+impl<'a> From<&'a Brush> for PaintRef<'a> {
+    fn from(brush: &'a Brush) -> Self {
+        Self::new(match brush {
+            Brush::Solid(color) => BrushRef::Solid(*color),
+            Brush::Gradient(gradient) => BrushRef::Gradient(gradient),
+            Brush::Image(image) => BrushRef::Image(image.into()),
+        })
+    }
+}
+
+impl<'a> From<&'a Paint> for PaintRef<'a> {
+    fn from(paint: &'a Paint) -> Self {
+        Self::from(&paint.brush)
+            .with_transform(paint.transform)
+            .with_blend_mode(paint.blend_mode)
+    }
+}
+
+impl From<PaintRef<'_>> for Paint {
+    /// Clones the gradient or image of `paint`.
+    fn from(paint: PaintRef<'_>) -> Self {
+        let brush = match paint.brush {
+            BrushRef::Solid(color) => Brush::Solid(color),
+            BrushRef::Gradient(gradient) => Brush::Gradient(gradient.clone()),
+            BrushRef::Image(image) => Brush::Image(ImageBrush {
+                image: image.image.clone(),
+                tint: image.tint,
+            }),
+        };
+        Self::new(brush)
+            .with_transform(paint.transform)
+            .with_blend_mode(paint.blend_mode)
     }
 }
 

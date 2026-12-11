@@ -13,7 +13,7 @@ use vello_common::color::DynamicColor;
 use vello_common::color::palette::css::{BLUE, GREEN, RED, WHITE, YELLOW};
 use vello_common::filter_effects::{Filter, FilterGraph, FilterPrimitive};
 use vello_common::kurbo::{BezPath, Cap, Join, Point, Stroke, Vec2};
-use vello_common::paint::{Brush, Paint, Tint};
+use vello_common::paint::{BrushRef, PaintRef, Tint};
 use vello_common::peniko::{Blob, ColorStop, ColorStops, FontData};
 use vello_cpu::{Level, RenderMode};
 use vello_gpu::{ClearSettings, TargetInit};
@@ -59,7 +59,6 @@ pub(crate) fn get_ctx<T: Renderer>(
     num_threads: u16,
     level: &str,
     render_mode: RenderMode,
-    aliasing_threshold: Option<u8>,
 ) -> T {
     get_ctx_with_depth_buffer(
         width,
@@ -69,7 +68,6 @@ pub(crate) fn get_ctx<T: Renderer>(
         level,
         render_mode,
         true,
-        aliasing_threshold,
     )
 }
 
@@ -81,7 +79,6 @@ pub(crate) fn get_ctx_with_depth_buffer<T: Renderer>(
     level: &str,
     render_mode: RenderMode,
     use_depth_buffer: bool,
-    aliasing_threshold: Option<u8>,
 ) -> T {
     let level = match level {
         #[cfg(target_arch = "aarch64")]
@@ -141,7 +138,6 @@ pub(crate) fn get_ctx_with_depth_buffer<T: Renderer>(
         level,
         render_mode,
         use_depth_buffer,
-        aliasing_threshold,
     );
 
     if !transparent {
@@ -161,9 +157,9 @@ pub(crate) fn default_stroke() -> Stroke {
     }
 }
 
-pub(crate) fn with_tint(paint: impl Into<Paint>, tint: Option<Tint>) -> Paint {
+pub(crate) fn with_tint<'a>(paint: impl Into<PaintRef<'a>>, tint: Option<Tint>) -> PaintRef<'a> {
     let mut paint = paint.into();
-    if let Brush::Image(image) = &mut paint.brush {
+    if let BrushRef::Image(image) = &mut paint.brush {
         image.tint = tint;
     }
     paint

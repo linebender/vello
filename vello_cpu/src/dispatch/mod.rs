@@ -24,6 +24,7 @@ pub(crate) trait Dispatcher: Debug + Send {
         transform: Affine,
         paint: PaintHandle,
         blend_mode: BlendMode,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     );
     fn stroke_path(
@@ -33,6 +34,7 @@ pub(crate) trait Dispatcher: Debug + Send {
         transform: Affine,
         paint: PaintHandle,
         blend_mode: BlendMode,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     );
     /// Fill a pixel-aligned rectangle with `paint`.
@@ -43,7 +45,13 @@ pub(crate) trait Dispatcher: Debug + Send {
         blend_mode: BlendMode,
         mask: Option<Mask>,
     );
-    fn push_clip_path(&mut self, path: &BezPath, fill_rule: Fill, transform: Affine);
+    fn push_clip_path(
+        &mut self,
+        path: &BezPath,
+        fill_rule: Fill,
+        transform: Affine,
+        aliasing_threshold: Option<u8>,
+    );
     fn push_clip_rect(&mut self, rect: &Rect);
     fn pop_clip(&mut self);
     fn push_layer(
@@ -53,6 +61,7 @@ pub(crate) trait Dispatcher: Debug + Send {
         clip_transform: Affine,
         blend_mode: BlendMode,
         opacity: f32,
+        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
         filter_data: Option<FilterData>,
     );

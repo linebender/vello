@@ -8,10 +8,10 @@
 
 use std::io::BufWriter;
 use vello_common::kurbo::{Affine, Stroke};
-use vello_common::peniko::{Fill, ImageAlphaType};
+use vello_common::peniko::ImageAlphaType;
 use vello_common::pico_svg::{Item, PicoSvg};
 use vello_common::pixmap::{PixelMetadata, Pixmap};
-use vello_gpu::{DimensionConstraints, Scene};
+use vello_gpu::{DimensionConstraints, FillDraw, Scene, StrokeDraw};
 
 /// Main entry point for the headless rendering example.
 /// Takes two command line arguments:
@@ -177,11 +177,14 @@ fn render_svg(ctx: &mut Scene, items: &[Item], transform: Affine) {
     for item in items {
         match item {
             Item::Fill(fill_item) => {
-                ctx.fill_path(&fill_item.path, Fill::NonZero, fill_item.color, transform);
+                ctx.fill(FillDraw::new(&fill_item.path, fill_item.color).with_transform(transform));
             }
             Item::Stroke(stroke_item) => {
                 let style = Stroke::new(stroke_item.width);
-                ctx.stroke_path(&stroke_item.path, &style, stroke_item.color, transform);
+                ctx.stroke(
+                    StrokeDraw::new(&stroke_item.path, &style, stroke_item.color)
+                        .with_transform(transform),
+                );
             }
             Item::Group(group_item) => {
                 render_svg(ctx, &group_item.children, transform * group_item.affine);

@@ -6,11 +6,12 @@ mod tests {
 
     use vello_common::color;
     use vello_common::color::{AlphaColor, Srgb};
+    use vello_common::draw::FillDraw;
     use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
     use vello_common::geometry::RectU16;
     use vello_common::kurbo::{Affine, Circle, Rect, Shape};
     use vello_common::paint::{Image, ImageSource, Paint, TextureRegion, Tint, TintMode};
-    use vello_common::peniko::{Color, Extend, Fill, ImageAlphaType, ImageQuality, ImageSampler};
+    use vello_common::peniko::{Color, Extend, ImageAlphaType, ImageQuality, ImageSampler};
     use vello_common::pixmap::{PixelMetadata, Pixmap};
     use vello_dev_macros::vello_test;
     use vello_gpu::TextureId;
@@ -60,7 +61,7 @@ mod tests {
                 * Affine::scale(3.5)
                 * Affine::translate((-8., -8.)),
         );
-        ctx.fill_rect(&Rect::new(10., 10., 90., 90.), &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(10., 10., 90., 90.), &paint));
     }
 
     fn fill_texture_rect(
@@ -81,11 +82,10 @@ mod tests {
             ),
             sampler: pad_sampler(ImageQuality::Low),
         };
-        ctx.fill_rect(
-            &Rect::new(x, y, x + width, y + height),
-            with_tint(image, tint),
-            Affine::IDENTITY,
-        );
+        ctx.fill(FillDraw::new(
+            Rect::new(x, y, x + width, y + height),
+            with_tint(&image, tint),
+        ));
     }
 
     fn fill_sprite_rect(
@@ -105,16 +105,15 @@ mod tests {
             sampler: pad_sampler(quality),
         })
         .with_transform(Affine::translate((x, y)));
-        ctx.fill_rect(
-            &Rect::new(
+        ctx.fill(FillDraw::new(
+            Rect::new(
                 x,
                 y,
                 x + f64::from(source_region.width()),
                 y + f64::from(source_region.height()),
             ),
-            paint,
-            Affine::IDENTITY,
-        );
+            &paint,
+        ));
     }
 
     fn fill_cached_glyph(ctx: &mut impl Renderer, color: AlphaColor<Srgb>, x: f64, y: f64) {
@@ -132,28 +131,27 @@ mod tests {
         let clip = circle.to_path(0.1);
         let rect = circle.bounding_box();
 
-        ctx.push_clip_path(&clip, Affine::IDENTITY);
+        ctx.push_clip(&clip, Affine::IDENTITY);
         let paint = Image {
             image: ImageSource::external_texture(texture_id, TextureRegion::Full, true),
             sampler: pad_sampler(ImageQuality::Medium),
         };
-        ctx.fill_rect(&rect, &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(rect, &paint));
         ctx.pop_clip();
     }
 
     fn painted_circle(ctx: &mut impl Renderer, color: AlphaColor<Srgb>, circle: Circle) {
-        ctx.fill_path(&circle.to_path(0.1), Fill::NonZero, color, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(&circle.to_path(0.1), color));
     }
 
     #[vello_test(width = 96, height = 96, gpu_tolerance = 1)]
     fn external_texture_composite(ctx: &mut impl Renderer) {
         let texture_id = ctx.register_external_texture(load_image!("glyphs_colr_noto"));
         fill_sprite_rect(ctx, texture_id, SPRITES[0], 12., 15., ImageQuality::Low);
-        ctx.fill_rect(
-            &Rect::new(10., 7., 65., 55.),
+        ctx.fill(FillDraw::new(
+            Rect::new(10., 7., 65., 55.),
             color::palette::css::PALE_GOLDENROD.with_alpha(0.7),
-            Affine::IDENTITY,
-        );
+        ));
         fill_sprite_rect(ctx, texture_id, SPRITES[3], 25., 25., ImageQuality::Low);
     }
 
@@ -166,12 +164,10 @@ mod tests {
             sampler: pad_sampler(ImageQuality::Medium),
         })
         .with_transform(Affine::translate((10., 10.)) * Affine::scale(5.));
-        ctx.fill_path(
+        ctx.fill(FillDraw::new(
             &Circle::new((50., 50.), 40.).to_path(0.1),
-            Fill::NonZero,
             &paint,
-            Affine::IDENTITY,
-        );
+        ));
     }
 
     #[vello_test]
@@ -187,7 +183,7 @@ mod tests {
                 alpha: 1.0,
             },
         };
-        ctx.fill_rect(&Rect::new(5., 5., 95., 95.), &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(5., 5., 95., 95.), &paint));
     }
 
     #[vello_test]
@@ -210,7 +206,7 @@ mod tests {
                 },
             })
             .with_transform(Affine::translate((x0, image_top)) * Affine::scale(1.5));
-            ctx.fill_rect(&Rect::new(x0, 10., x1, 90.), &paint, Affine::IDENTITY);
+            ctx.fill(FillDraw::new(Rect::new(x0, 10., x1, 90.), &paint));
         }
     }
 
@@ -234,7 +230,7 @@ mod tests {
             },
         })
         .with_transform(Affine::translate((10., 10.)) * Affine::scale(40.));
-        ctx.fill_rect(&Rect::new(10., 10., 90., 90.), &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(10., 10., 90., 90.), &paint));
     }
 
     #[vello_test]
@@ -276,7 +272,7 @@ mod tests {
             },
         })
         .with_transform(Affine::scale(3.0));
-        ctx.fill_rect(&Rect::new(10.0, 10.0, 90.0, 90.0), &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), &paint));
     }
 
     #[vello_test]
@@ -314,7 +310,7 @@ mod tests {
             },
         })
         .with_transform(Affine::translate((15., 15.)) * Affine::scale(10.));
-        ctx.fill_rect(&Rect::new(10., 10., 90., 90.), &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(10., 10., 90., 90.), &paint));
     }
 
     #[vello_test]
@@ -335,7 +331,7 @@ mod tests {
             },
         })
         .with_transform(Affine::rotate(0.35) * Affine::scale(2.));
-        ctx.fill_rect(&Rect::new(5., 5., 95., 95.), &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(5., 5., 95., 95.), &paint));
     }
 
     #[vello_test]
@@ -352,7 +348,7 @@ mod tests {
                 alpha: 1.0,
             },
         };
-        ctx.fill_rect(&Rect::new(0., 0., 16., 16.), &paint, transform);
+        ctx.fill(FillDraw::new(Rect::new(0., 0., 16., 16.), &paint).with_transform(transform));
     }
 
     #[vello_test]
@@ -373,26 +369,24 @@ mod tests {
             },
         })
         .with_transform(Affine::translate((14.0, 14.0)) * Affine::scale(6.0));
-        ctx.fill_rect(&Rect::new(5., 5., 95., 95.), &paint, Affine::IDENTITY);
+        ctx.fill(FillDraw::new(Rect::new(5., 5., 95., 95.), &paint));
     }
 
     #[vello_test(width = 96, height = 96, gpu_no_depth)]
     fn external_texture_opaque_interleaving(ctx: &mut impl Renderer) {
         let texture_id = ctx.register_external_texture(solid_pixmap(192, 0, 0, 192));
 
-        ctx.fill_rect(
-            &Rect::new(8., 8., 64., 64.),
+        ctx.fill(FillDraw::new(
+            Rect::new(8., 8., 64., 64.),
             AlphaColor::from_rgba8(0, 0, 255, 255),
-            Affine::IDENTITY,
-        );
+        ));
 
         fill_texture_rect(ctx, texture_id, 28., 28., 40., 40., true, None);
 
-        ctx.fill_rect(
-            &Rect::new(48., 16., 88., 56.),
+        ctx.fill(FillDraw::new(
+            Rect::new(48., 16., 88., 56.),
             AlphaColor::from_rgba8(0, 255, 0, 255),
-            Affine::IDENTITY,
-        );
+        ));
     }
 
     #[vello_test(width = 96, height = 96, gpu_no_depth)]
@@ -400,19 +394,17 @@ mod tests {
         let red_texture = ctx.register_external_texture(solid_pixmap(255, 0, 0, 255));
         let green_texture = ctx.register_external_texture(solid_pixmap(0, 255, 0, 255));
 
-        ctx.fill_rect(
-            &Rect::new(4., 4., 92., 92.),
+        ctx.fill(FillDraw::new(
+            Rect::new(4., 4., 92., 92.),
             AlphaColor::from_rgba8(32, 32, 32, 255),
-            Affine::IDENTITY,
-        );
+        ));
 
         fill_texture_rect(ctx, red_texture, 8., 8., 40., 40., true, None);
 
-        ctx.fill_rect(
-            &Rect::new(24., 24., 72., 72.),
+        ctx.fill(FillDraw::new(
+            Rect::new(24., 24., 72., 72.),
             AlphaColor::from_rgba8(255, 255, 255, 128),
-            Affine::IDENTITY,
-        );
+        ));
 
         fill_texture_rect(ctx, green_texture, 28., 28., 40., 40., true, None);
         fill_texture_rect(ctx, red_texture, 48., 48., 40., 40., true, None);
@@ -459,12 +451,10 @@ mod tests {
         let texture_id = ctx.register_external_texture(solid_pixmap(128, 0, 0, 128));
 
         ctx.push_layer(Layer::default(), Affine::IDENTITY);
-        ctx.fill_path(
+        ctx.fill(FillDraw::new(
             &Rect::new(20., 20., 60., 60.).to_path(0.1),
-            Fill::NonZero,
             AlphaColor::from_rgba8(0, 255, 0, 255),
-            Affine::IDENTITY,
-        );
+        ));
         ctx.pop_layer();
 
         ctx.push_layer(Layer::default(), Affine::IDENTITY);
@@ -481,12 +471,10 @@ mod tests {
         ctx.pop_layer();
 
         ctx.push_layer(Layer::default(), Affine::IDENTITY);
-        ctx.fill_path(
+        ctx.fill(FillDraw::new(
             &Rect::new(40., 40., 80., 80.).to_path(0.1),
-            Fill::NonZero,
             AlphaColor::from_rgba8(255, 0, 0, 128),
-            Affine::IDENTITY,
-        );
+        ));
         ctx.pop_layer();
     }
 
@@ -580,15 +568,17 @@ mod tests {
             ),
             sampler: pad_sampler(ImageQuality::High),
         };
-        ctx.fill_rect(
-            &Rect::new(
-                0.,
-                0.,
-                f64::from(source_region.width()),
-                f64::from(source_region.height()),
-            ),
-            &paint,
-            transform,
+        ctx.fill(
+            FillDraw::new(
+                Rect::new(
+                    0.,
+                    0.,
+                    f64::from(source_region.width()),
+                    f64::from(source_region.height()),
+                ),
+                &paint,
+            )
+            .with_transform(transform),
         );
     }
 
@@ -661,15 +651,17 @@ mod tests {
                 ),
                 sampler: pad_sampler(ImageQuality::Medium),
             };
-            ctx.fill_rect(
-                &Rect::new(
-                    0.,
-                    0.,
-                    f64::from(source_region.width()),
-                    f64::from(source_region.height()),
-                ),
-                &paint,
-                transform,
+            ctx.fill(
+                FillDraw::new(
+                    Rect::new(
+                        0.,
+                        0.,
+                        f64::from(source_region.width()),
+                        f64::from(source_region.height()),
+                    ),
+                    &paint,
+                )
+                .with_transform(transform),
             );
         }
     }

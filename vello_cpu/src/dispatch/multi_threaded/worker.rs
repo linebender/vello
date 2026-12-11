@@ -20,14 +20,8 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn new(
-        width: u16,
-        height: u16,
-        thread_id: u8,
-        level: Level,
-        aliasing_threshold: Option<u8>,
-    ) -> Self {
-        let strip_generator = StripGenerator::new(width, height, level, aliasing_threshold);
+    pub(crate) fn new(width: u16, height: u16, thread_id: u8, level: Level) -> Self {
+        let strip_generator = StripGenerator::new(width, height, level);
         let strip_storage = StripStorage::default();
 
         Self {
@@ -105,6 +99,7 @@ impl Worker {
                     paint,
                     fill_rule,
                     blend_mode,
+                    aliasing_threshold,
                     mask,
                 } => {
                     let start = self.strip_storage.strips.len() as u32;
@@ -115,6 +110,7 @@ impl Worker {
                         path.iter().copied(),
                         fill_rule,
                         transform,
+                        aliasing_threshold,
                         &mut self.strip_storage,
                         path_clip.map(|clip| clip.path),
                     );
@@ -139,6 +135,7 @@ impl Worker {
                     paint,
                     blend_mode,
                     stroke,
+                    aliasing_threshold,
                     mask,
                 } => {
                     let start = self.strip_storage.strips.len() as u32;
@@ -149,6 +146,7 @@ impl Worker {
                         path.iter().copied(),
                         &stroke,
                         transform,
+                        aliasing_threshold,
                         &mut self.strip_storage,
                         path_clip.map(|clip| clip.path),
                     );
@@ -173,13 +171,19 @@ impl Worker {
                     opacity,
                     mask,
                     fill_rule,
+                    aliasing_threshold,
                 } => {
                     // The multi-threaded dispatcher doesn't support filter layers.
                     let needs_clip = clip_path.is_some() || layer_needs_clip(blend_mode, false);
                     let clip_path = clip_path.map(|(path_range, transform)| {
                         let path = &render_task.allocation_group.path
                             [path_range.start as usize..path_range.end as usize];
-                        (path.iter().copied(), fill_rule, transform)
+                        (
+                            path.iter().copied(),
+                            fill_rule,
+                            transform,
+                            aliasing_threshold,
+                        )
                     });
                     let range = needs_clip
                         .then(|| {

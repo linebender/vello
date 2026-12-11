@@ -4,21 +4,21 @@
 use crate::renderer::Renderer;
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::palette::css::{PALE_GOLDENROD, REBECCA_PURPLE};
+use vello_common::draw::{BlurredRoundedRectDraw, FillDraw};
 use vello_common::kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Vec2};
-use vello_common::peniko::{BlendMode, Fill};
+use vello_common::peniko::Fill;
 use vello_dev_macros::vello_test;
 
 fn rect_with(ctx: &mut impl Renderer, radius: f32, std_dev: f32, affine: Affine) {
     let rect = Rect::new(20.0, 20.0, 80.0, 80.0);
     ctx.fill_blurred_rounded_rect(
-        &BlurredRoundedRect {
+        BlurredRoundedRectDraw::new(BlurredRoundedRect {
             rect,
             radius,
             std_dev,
             color: REBECCA_PURPLE,
-        },
-        BlendMode::default(),
-        affine,
+        })
+        .with_transform(affine),
     );
 }
 
@@ -77,18 +77,16 @@ fn inverse_rect_with(ctx: &mut impl Renderer, radius: f32, std_dev: f32, affine:
     // Extend the path to the blur kernel, so the fully covered area outside of `rect` is painted.
     let kernel_size = 2.5 * f64::from(std_dev);
     let path = rect.inflate(kernel_size, kernel_size).to_path(0.1);
-    ctx.fill_blurred_rounded_rect_in(
-        &path,
-        Fill::NonZero,
-        &BlurredRoundedRect {
+    ctx.fill_blurred_rounded_rect(
+        BlurredRoundedRectDraw::new(BlurredRoundedRect {
             rect,
             radius,
             std_dev,
             color: REBECCA_PURPLE,
-        },
-        true,
-        BlendMode::default(),
-        affine,
+        })
+        .with_path(&path)
+        .with_inverted(true)
+        .with_transform(affine),
     );
 }
 
@@ -127,57 +125,29 @@ fn inverse_blurred_rounded_rect_with_transform(ctx: &mut impl Renderer) {
     );
 }
 
-fn rect_in_with(
-    ctx: &mut impl Renderer,
-    path: &BezPath,
-    fill: Fill,
-    radius: f32,
-    std_dev: f32,
-    invert: bool,
-    affine: Affine,
-) {
-    let rect = Rect::new(20.0, 20.0, 80.0, 80.0);
-    ctx.fill_blurred_rounded_rect_in(
-        path,
-        fill,
-        &BlurredRoundedRect {
-            rect,
-            radius,
-            std_dev,
-            color: REBECCA_PURPLE,
-        },
-        invert,
-        BlendMode::default(),
-        affine,
-    );
+fn rect_in(path: &BezPath) -> BlurredRoundedRectDraw<'_> {
+    BlurredRoundedRectDraw::new(BlurredRoundedRect {
+        rect: Rect::new(20.0, 20.0, 80.0, 80.0),
+        radius: 10.0,
+        std_dev: 10.0,
+        color: REBECCA_PURPLE,
+    })
+    .with_path(path)
 }
 
 #[vello_test]
 fn blurred_rounded_rect_in_circle(ctx: &mut impl Renderer) {
     let path = Circle::new(Point::new(50.0, 50.0), 45.0).to_path(0.1);
-    rect_in_with(
-        ctx,
-        &path,
-        Fill::NonZero,
-        10.0,
-        10.0,
-        false,
-        Affine::IDENTITY,
-    );
+    ctx.fill_blurred_rounded_rect(rect_in(&path));
 }
 
 #[vello_test]
 fn blurred_rounded_rect_in_circle_with_transform(ctx: &mut impl Renderer) {
     let path = Circle::new(Point::new(50.0, 50.0), 45.0).to_path(0.1);
-    rect_in_with(
-        ctx,
-        &path,
-        Fill::NonZero,
-        10.0,
-        10.0,
-        false,
-        Affine::rotate_about(45.0_f64.to_radians(), Point::new(50.0, 50.0)),
-    );
+    ctx.fill_blurred_rounded_rect(rect_in(&path).with_transform(Affine::rotate_about(
+        45.0_f64.to_radians(),
+        Point::new(50.0, 50.0),
+    )));
 }
 
 /// The typical inset box shadow use case: the inverse blur is clipped to the shape it is
@@ -185,15 +155,7 @@ fn blurred_rounded_rect_in_circle_with_transform(ctx: &mut impl Renderer) {
 #[vello_test]
 fn inverse_blurred_rounded_rect_in_rect(ctx: &mut impl Renderer) {
     let path = Rect::new(20.0, 20.0, 80.0, 80.0).to_path(0.1);
-    rect_in_with(
-        ctx,
-        &path,
-        Fill::NonZero,
-        10.0,
-        10.0,
-        true,
-        Affine::IDENTITY,
-    );
+    ctx.fill_blurred_rounded_rect(rect_in(&path).with_inverted(true));
 }
 
 /// Emulate a CSS inset box shadow: the inverse blurred rounded rectangle is shrunk by the spread
@@ -212,20 +174,18 @@ fn inset_box_shadow(
     let shadow_rect = border_box.inflate(-spread, -spread) + offset;
     let shadow_radius = (radius - spread as f32).max(0.0);
 
-    ctx.fill_path(&path, Fill::NonZero, PALE_GOLDENROD, affine);
+    ctx.fill(FillDraw::new(&path, PALE_GOLDENROD).with_transform(affine));
 
-    ctx.fill_blurred_rounded_rect_in(
-        &path,
-        Fill::NonZero,
-        &BlurredRoundedRect {
+    ctx.fill_blurred_rounded_rect(
+        BlurredRoundedRectDraw::new(BlurredRoundedRect {
             rect: shadow_rect,
             radius: shadow_radius,
             std_dev,
             color: REBECCA_PURPLE,
-        },
-        true,
-        BlendMode::default(),
-        affine,
+        })
+        .with_path(&path)
+        .with_inverted(true)
+        .with_transform(affine),
     );
 }
 
@@ -277,13 +237,5 @@ fn blurred_rounded_rect_in_even_odd(ctx: &mut impl Renderer) {
     let mut path = Circle::new(Point::new(35.0, 50.0), 40.0).to_path(0.1);
     path.extend(Circle::new(Point::new(65.0, 50.0), 40.0).to_path(0.1));
 
-    rect_in_with(
-        ctx,
-        &path,
-        Fill::EvenOdd,
-        10.0,
-        10.0,
-        false,
-        Affine::IDENTITY,
-    );
+    ctx.fill_blurred_rounded_rect(rect_in(&path).with_fill_rule(Fill::EvenOdd));
 }

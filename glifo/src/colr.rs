@@ -25,6 +25,7 @@ use skrifa::raw::TableProvider;
 use skrifa::raw::types::BoundingBox;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use smallvec::SmallVec;
+use vello_common::draw::{Clip, FillDraw};
 use vello_common::paint::Paint;
 
 /// An abstraction for painting COLR glyphs.
@@ -89,7 +90,7 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
         // ensure that the push/pop count is the same, so we pop the remaining ones here.
         while let Some(entry) = self.stack.pop() {
             match entry {
-                ColrStackEntry::ClipPath => self.painter.pop_clip_path(),
+                ColrStackEntry::ClipPath => self.painter.pop_clip(),
                 ColrStackEntry::BlendLayer => self.painter.pop_layer(),
             }
         }
@@ -193,12 +194,13 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
         paint_transform: Affine,
     ) {
         let paint = Paint::new(brush).with_transform(paint_transform);
-        self.painter.fill_rect(rect, &paint, self.transform);
+        self.painter
+            .fill(FillDraw::new(rect, &paint).with_transform(self.transform));
     }
 
     fn push_clip(&mut self) {
         self.painter
-            .push_clip_path(&self.clip_outline.path, self.transform);
+            .push_clip(Clip::new(&self.clip_outline.path), self.transform);
         self.stack.push(ColrStackEntry::ClipPath);
     }
 
@@ -335,7 +337,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
         };
 
         self.clip_outline.reuse();
-        // TODO: Pass the transform to `push_clip_path` instead, so we can avoid
+        // TODO: Pass the transform to `push_clip` instead, so we can avoid
         // copying the path.
         self.clip_outline.path.extend(outline.iter());
         self.clip_outline.path.apply_affine(self.cur_transform());
@@ -360,7 +362,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
 
     fn pop_clip(&mut self) {
         if self.pop_stack_entry(ColrStackEntry::ClipPath) {
-            self.painter.pop_clip_path();
+            self.painter.pop_clip();
         }
     }
 

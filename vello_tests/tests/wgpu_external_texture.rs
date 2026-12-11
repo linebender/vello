@@ -8,6 +8,7 @@
 //! support `wgpu::Features::EXTERNAL_TEXTURE`.
 
 use vello_common::color::palette::css::BLACK;
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::paint::{Image, ImageSource, Paint, TextureRegion};
 use vello_common::peniko::{Extend, ImageQuality, ImageSampler};
@@ -128,7 +129,7 @@ fn check_nv12(
     );
     let texture_id = ctx.register_wgpu_external_texture(external_texture, 4, 2);
     let canvas = Rect::new(0., 0., f64::from(width), f64::from(height));
-    ctx.fill_rect(&canvas, BLACK, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(canvas, BLACK));
     let paint = Paint::from(Image {
         image: ImageSource::external_texture(texture_id, TextureRegion::Full, false),
         sampler: ImageSampler {
@@ -139,7 +140,7 @@ fn check_nv12(
         },
     })
     .with_transform(Affine::scale(f64::from(SCALE)));
-    ctx.fill_rect(&canvas, paint, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(canvas, &paint));
     check_ref(&mut ctx, name, name, 1, 0, true, &[]);
 }
 

@@ -18,8 +18,9 @@ use std::iter;
 use std::sync::Arc;
 use vello_common::color::Srgb;
 use vello_common::color::palette::css::{BLACK, BLUE, GOLD, GREEN, REBECCA_PURPLE, WHITE};
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Diagonal2, Point, Rect, Stroke};
-use vello_common::paint::{Brush, Image, Paint, PremulColor};
+use vello_common::paint::{Brush, Image, Paint, PaintRef, PremulColor};
 use vello_common::peniko::{
     BlendMode, Blob, Color, Compose, Extend, FontData, Gradient, ImageQuality, ImageSampler,
     LinearGradientPosition, Mix,
@@ -603,7 +604,7 @@ fn glyphs_with_transformed_paint_inner(
             y: glyph.y,
         });
 
-        let paint = Paint::new(brush.clone()).with_transform(paint_transform);
+        let paint = PaintRef::from(&brush).with_transform(paint_transform);
         let builder = ctx
             .glyph_run(&font, paint, transform)
             .font_size(font_size)
@@ -734,7 +735,7 @@ fn glyphs_transform_composition_rows_colr_hinted(ctx: &mut impl Renderer, enable
 fn glyphs_colr_blend_mode(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_colr("✅👀🎉🤠", font_size);
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 265.0, 198.0), GOLD, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 265.0, 198.0), GOLD));
 
     let blend_modes = [
         BlendMode::new(Mix::Multiply, Compose::SrcOver),
@@ -745,7 +746,7 @@ fn glyphs_colr_blend_mode(ctx: &mut impl Renderer, enable_caching: bool) {
         let transform = Affine::translate((7.0, 57.0 + 60.0 * i as f64));
         ctx.glyph_run(
             &font,
-            Paint::from(BLACK).with_blend_mode(blend_mode),
+            PaintRef::from(BLACK).with_blend_mode(blend_mode),
             transform,
         )
         .font_size(font_size)
@@ -1124,7 +1125,7 @@ fn glyphs_bitmap_downscaled_atlas_neighbors(ctx: &mut impl Renderer) {
         Blob::new(Arc::new(include_bytes!("../../assets/sbix/sbix.ttf"))),
         0,
     );
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 120.0, 64.0), WHITE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 120.0, 64.0), WHITE));
 
     let placements = [
         (3.0_f32, 4.3),
@@ -1159,23 +1160,15 @@ fn draw_sbix_grid_with(
 ) {
     let font = FontData::new(Blob::new(Arc::new(font_data)), 0);
 
-    ctx.fill_rect(&Rect::new(0.0, 0.0, 288.0, 240.0), WHITE, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(Rect::new(0.0, 0.0, 288.0, 240.0), WHITE));
     let grid_color = Color::from_rgb8(219, 226, 237);
     for column in 0..=6 {
         let x = (f64::from(column) * 48.0).min(287.0);
-        ctx.fill_rect(
-            &Rect::new(x, 0.0, x + 1.0, 240.0),
-            grid_color,
-            Affine::IDENTITY,
-        );
+        ctx.fill(FillDraw::new(Rect::new(x, 0.0, x + 1.0, 240.0), grid_color));
     }
     for row in 0..=5 {
         let y = (f64::from(row) * 48.0).min(239.0);
-        ctx.fill_rect(
-            &Rect::new(0.0, y, 288.0, y + 1.0),
-            grid_color,
-            Affine::IDENTITY,
-        );
+        ctx.fill(FillDraw::new(Rect::new(0.0, y, 288.0, y + 1.0), grid_color));
     }
 
     let glyphs = (0..28).map(|i| Glyph {

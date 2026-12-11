@@ -88,15 +88,13 @@ pub struct StripGenerator {
     tiles: Tiles,
     width: u16,
     height: u16,
-    aliasing_threshold: Option<u8>,
 }
 
 impl StripGenerator {
     /// Create a new strip generator.
-    pub fn new(width: u16, height: u16, level: Level, aliasing_threshold: Option<u8>) -> Self {
+    pub fn new(width: u16, height: u16, level: Level) -> Self {
         Self {
             level,
-            aliasing_threshold,
             line_buf: Vec::new(),
             tiles: Tiles::new(level, width, height),
             flatten_ctx: FlattenCtx::default(),
@@ -125,6 +123,7 @@ impl StripGenerator {
         path: impl IntoIterator<Item = PathEl>,
         fill_rule: Fill,
         transform: Affine,
+        aliasing_threshold: Option<u8>,
         strip_storage: &mut StripStorage,
         clip_path: Option<PathDataRef<'_>>,
     ) {
@@ -140,7 +139,7 @@ impl StripGenerator {
             cull_bbox,
         );
 
-        self.generate_with_clip(strip_storage, fill_rule, clip_path);
+        self.generate_with_clip(aliasing_threshold, strip_storage, fill_rule, clip_path);
     }
 
     /// Generate the strips for a stroked path.
@@ -149,6 +148,7 @@ impl StripGenerator {
         path: impl IntoIterator<Item = PathEl>,
         stroke: &Stroke,
         transform: Affine,
+        aliasing_threshold: Option<u8>,
         strip_storage: &mut StripStorage,
         clip_path: Option<PathDataRef<'_>>,
     ) {
@@ -165,11 +165,12 @@ impl StripGenerator {
             &mut self.stroke_ctx,
             cull_bbox,
         );
-        self.generate_with_clip(strip_storage, Fill::NonZero, clip_path);
+        self.generate_with_clip(aliasing_threshold, strip_storage, Fill::NonZero, clip_path);
     }
 
     fn generate_with_clip(
         &mut self,
+        aliasing_threshold: Option<u8>,
         strip_storage: &mut StripStorage,
         fill_rule: Fill,
         clip_path: Option<PathDataRef<'_>>,
@@ -180,7 +181,6 @@ impl StripGenerator {
         self.tiles.sort_tiles();
 
         let level = self.level;
-        let aliasing_threshold = self.aliasing_threshold;
         let tiles = &self.tiles;
         let line_buf = &self.line_buf;
         render_with_clip(
@@ -206,19 +206,21 @@ impl StripGenerator {
     /// intersected with `active_clip`. Returns `None` if there is neither.
     pub fn generate_layer_clip(
         &mut self,
-        clip_path: Option<(impl IntoIterator<Item = PathEl>, Fill, Affine)>,
+        clip_path: Option<(impl IntoIterator<Item = PathEl>, Fill, Affine, Option<u8>)>,
         active_clip: Option<ClipRef<'_>>,
         strip_storage: &mut StripStorage,
     ) -> Option<Range<usize>> {
         let strip_start = strip_storage.strips.len();
         match (clip_path, active_clip) {
-            (Some((path, fill_rule, transform)), _) => self.generate_filled_path(
-                path,
-                fill_rule,
-                transform,
-                strip_storage,
-                active_clip.map(|clip| clip.path),
-            ),
+            (Some((path, fill_rule, transform, aliasing_threshold)), _) => self
+                .generate_filled_path(
+                    path,
+                    fill_rule,
+                    transform,
+                    aliasing_threshold,
+                    strip_storage,
+                    active_clip.map(|clip| clip.path),
+                ),
             (None, Some(active_clip)) => {
                 let viewport = Rect::new(0.0, 0.0, f64::from(self.width), f64::from(self.height));
                 self.generate_filled_rect_fast(&viewport, strip_storage, Some(active_clip));
@@ -338,7 +340,7 @@ mod tests {
 
     #[test]
     fn reset() {
-        let mut generator = StripGenerator::new(100, 100, Level::baseline(), None);
+        let mut generator = StripGenerator::new(100, 100, Level::baseline());
         let mut storage = StripStorage::default();
         let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
 
@@ -346,6 +348,7 @@ mod tests {
             rect.to_path(0.1),
             Fill::NonZero,
             Affine::IDENTITY,
+            None,
             &mut storage,
             None,
         );
@@ -363,7 +366,7 @@ mod tests {
     /// Assert that `generate_filled_rect_fast` produces the same strips as the
     /// path-based pipeline for the given rectangle.
     fn assert_rect_fast_eq_path(rect: Rect, test_name: &str) {
-        let mut generator = StripGenerator::new(100, 100, Level::baseline(), None);
+        let mut generator = StripGenerator::new(100, 100, Level::baseline());
         let mut storage_path = StripStorage::default();
         let mut storage_rect = StripStorage::default();
 
@@ -371,6 +374,7 @@ mod tests {
             rect.to_path(0.1),
             Fill::NonZero,
             Affine::IDENTITY,
+            None,
             &mut storage_path,
             None,
         );

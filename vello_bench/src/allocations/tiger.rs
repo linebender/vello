@@ -6,9 +6,9 @@ use std::hint::black_box;
 use super::{AllocationBenchmark, AllocationLimits, AllocationStats, measure};
 use crate::data::{DataItem, get_data_items};
 use vello_common::color::palette::css::BLACK;
+use vello_common::draw::{FillDraw, StrokeDraw};
 use vello_common::fearless_simd::Level;
 use vello_common::kurbo::Stroke;
-use vello_common::peniko::Fill;
 use vello_common::pixmap::Pixmap;
 use vello_cpu::{RenderContext, RenderSettings, Resources};
 
@@ -97,7 +97,6 @@ fn new_context(item: &DataItem) -> RenderContext {
         RenderSettings {
             level: Level::baseline(),
             num_threads: 0,
-            aliasing_threshold: None,
         },
     )
 }
@@ -116,11 +115,12 @@ fn render_frame(
 
 fn populate_scene(context: &mut RenderContext, item: &DataItem) {
     for fill in &item.fills {
-        context.fill_path(&fill.path, Fill::NonZero, BLACK, fill.transform, None);
+        context.fill(FillDraw::new(&fill.path, BLACK).with_transform(fill.transform));
     }
 
     for stroke in &item.strokes {
         let style = Stroke::new(f64::from(stroke.stroke_width));
-        context.stroke_path(&stroke.path, &style, BLACK, stroke.transform, None);
+        context
+            .stroke(StrokeDraw::new(&stroke.path, &style, BLACK).with_transform(stroke.transform));
     }
 }

@@ -10,7 +10,7 @@
 //! - `fill_types` method
 //! - `robust_paths` method
 
-use crate::{ExampleScene, RenderingContext};
+use crate::{ExampleScene, FillDraw, RenderingContext, StrokeDraw};
 use vello_common::color::palette::css::{AQUA, BLUE, GRAY, LIME, YELLOW};
 use vello_common::kurbo::{Affine, BezPath, Cap, Join, Point, Rect, Shape, Stroke};
 use vello_common::peniko::{Color, Fill};
@@ -102,7 +102,10 @@ impl ExampleScene for StrokeStylesScene {
                 let stroke = Stroke::new(20.0).with_start_cap(start).with_end_cap(end);
                 let transform =
                     root_transform * Affine::translate((0.0, y + 30.0)) * t * self.transform;
-                ctx.stroke_path(&simple_stroke, &stroke, colors[color_idx], transform);
+                ctx.stroke(
+                    StrokeDraw::new(&simple_stroke, &stroke, colors[color_idx])
+                        .with_transform(transform),
+                );
                 y += Y_OFFSET;
                 color_idx = (color_idx + 1) % colors.len();
             }
@@ -119,7 +122,10 @@ impl ExampleScene for StrokeStylesScene {
                     .with_dashes(0.0, [10.0, 21.0]);
                 let transform =
                     root_transform * Affine::translate((0.0, y + 30.0)) * t * self.transform;
-                ctx.stroke_path(&simple_stroke, &stroke, colors[color_idx], transform);
+                ctx.stroke(
+                    StrokeDraw::new(&simple_stroke, &stroke, colors[color_idx])
+                        .with_transform(transform),
+                );
                 y += Y_OFFSET;
                 color_idx = (color_idx + 1) % colors.len();
             }
@@ -133,7 +139,10 @@ impl ExampleScene for StrokeStylesScene {
                 let stroke = Stroke::new(20.0).with_caps(cap).with_join(join);
                 let transform =
                     root_transform * Affine::translate((0.0, y + 30.0)) * t * self.transform;
-                ctx.stroke_path(&join_stroke, &stroke, colors[color_idx], transform);
+                ctx.stroke(
+                    StrokeDraw::new(&join_stroke, &stroke, colors[color_idx])
+                        .with_transform(transform),
+                );
                 y += Y_OFFSET;
                 color_idx = (color_idx + 1) % colors.len();
             }
@@ -149,7 +158,10 @@ impl ExampleScene for StrokeStylesScene {
                 .with_miter_limit(ml);
             let transform =
                 root_transform * Affine::translate((0.0, y + 30.0)) * t * self.transform;
-            ctx.stroke_path(&miter_stroke, &stroke, colors[color_idx], transform);
+            ctx.stroke(
+                StrokeDraw::new(&miter_stroke, &stroke, colors[color_idx])
+                    .with_transform(transform),
+            );
             y += Y_OFFSET;
             color_idx = (color_idx + 1) % colors.len();
         }
@@ -163,7 +175,10 @@ impl ExampleScene for StrokeStylesScene {
                 .with_miter_limit(5.0);
             let transform =
                 root_transform * Affine::translate((0.0, y + 30.0)) * t * self.transform;
-            ctx.stroke_path(&closed_strokes, &stroke, colors[color_idx], transform);
+            ctx.stroke(
+                StrokeDraw::new(&closed_strokes, &stroke, colors[color_idx])
+                    .with_transform(transform),
+            );
             y += Y_OFFSET;
             color_idx = (color_idx + 1) % colors.len();
         }
@@ -207,13 +222,15 @@ impl ExampleScene for FunkyPathsScene {
         let empty = BezPath::new();
 
         let transform = root_transform * Affine::translate((100.0, 100.0));
-        ctx.fill_path(&missing_movetos, Fill::NonZero, BLUE, transform);
+        ctx.fill(FillDraw::new(&missing_movetos, BLUE).with_transform(transform));
 
-        ctx.fill_path(&empty, Fill::NonZero, BLUE, root_transform);
+        ctx.fill(FillDraw::new(&empty, BLUE).with_transform(root_transform));
 
-        ctx.fill_path(&only_movetos, Fill::NonZero, BLUE, root_transform);
+        ctx.fill(FillDraw::new(&only_movetos, BLUE).with_transform(root_transform));
 
-        ctx.stroke_path(&missing_movetos, &Stroke::new(8.0), AQUA, transform);
+        ctx.stroke(
+            StrokeDraw::new(&missing_movetos, &Stroke::new(8.0), AQUA).with_transform(transform),
+        );
     }
 }
 
@@ -315,7 +332,9 @@ impl ExampleScene for TrickyStrokesScene {
             let stroke = Stroke::new(STROKE_WIDTH / s)
                 .with_caps(Cap::Butt)
                 .with_join(Join::Miter);
-            ctx.stroke_path(&path, &stroke, colors[color_idx], transform);
+            ctx.stroke(
+                StrokeDraw::new(&path, &stroke, colors[color_idx]).with_transform(transform),
+            );
             color_idx = (color_idx + 1) % colors.len();
         }
 
@@ -339,7 +358,9 @@ impl ExampleScene for TrickyStrokesScene {
             let stroke = Stroke::new(STROKE_WIDTH / s)
                 .with_caps(Cap::Butt)
                 .with_join(Join::Miter);
-            ctx.stroke_path(&path, &stroke, colors[color_idx], transform);
+            ctx.stroke(
+                StrokeDraw::new(&path, &stroke, colors[color_idx]).with_transform(transform),
+            );
             color_idx = (color_idx + 1) % colors.len();
             idx += 1;
         }
@@ -400,14 +421,13 @@ impl ExampleScene for FillTypesScene {
             let t = Affine::translate((0.0, 5.0)) * t * scale;
 
             // Gray background
-            ctx.fill_rect(&rect, GRAY, root_transform * t);
+            ctx.fill(FillDraw::new(rect, GRAY).with_transform(root_transform * t));
 
             // Fill with rule
-            ctx.fill_path(
-                rule.2,
-                rule.0,
-                YELLOW,
-                root_transform * Affine::translate((0.0, 10.0)) * t,
+            ctx.fill(
+                FillDraw::new(rule.2, YELLOW)
+                    .with_fill_rule(rule.0)
+                    .with_transform(root_transform * Affine::translate((0.0, 10.0)) * t),
             );
         }
 
@@ -419,25 +439,32 @@ impl ExampleScene for FillTypesScene {
             let t = Affine::translate((0.0, 5.0)) * t * scale;
 
             // Gray background
-            ctx.fill_rect(&rect, GRAY, root_transform * t);
+            ctx.fill(FillDraw::new(rect, GRAY).with_transform(root_transform * t));
 
             // First fill
-            ctx.fill_path(
-                rule.2,
-                rule.0,
-                YELLOW,
-                root_transform * Affine::translate((0.0, 10.0)) * t,
+            ctx.fill(
+                FillDraw::new(rule.2, YELLOW)
+                    .with_fill_rule(rule.0)
+                    .with_transform(root_transform * Affine::translate((0.0, 10.0)) * t),
             );
 
             // Second fill with rotation
             let transform =
                 root_transform * Affine::translate((0.0, 10.0)) * t * Affine::rotate(0.06);
-            ctx.fill_path(rule.2, rule.0, Color::new([0.0, 1.0, 0.7, 0.6]), transform);
+            ctx.fill(
+                FillDraw::new(rule.2, Color::new([0.0, 1.0, 0.7, 0.6]))
+                    .with_fill_rule(rule.0)
+                    .with_transform(transform),
+            );
 
             // Third fill with opposite rotation
             let transform =
                 root_transform * Affine::translate((0.0, 10.0)) * t * Affine::rotate(-0.06);
-            ctx.fill_path(rule.2, rule.0, Color::new([0.9, 0.7, 0.5, 0.6]), transform);
+            ctx.fill(
+                FillDraw::new(rule.2, Color::new([0.9, 0.7, 0.5, 0.6]))
+                    .with_fill_rule(rule.0)
+                    .with_transform(transform),
+            );
         }
     }
 }
@@ -508,14 +535,13 @@ impl ExampleScene for RobustPathsScene {
         path.close_path();
 
         // Fill with NonZero rule
-        ctx.fill_path(&path, Fill::NonZero, YELLOW, root_transform);
+        ctx.fill(FillDraw::new(&path, YELLOW).with_transform(root_transform));
 
         // Fill with EvenOdd rule
-        ctx.fill_path(
-            &path,
-            Fill::EvenOdd,
-            LIME,
-            root_transform * Affine::translate((300.0, 0.0)),
+        ctx.fill(
+            FillDraw::new(&path, LIME)
+                .with_fill_rule(Fill::EvenOdd)
+                .with_transform(root_transform * Affine::translate((300.0, 0.0))),
         );
 
         // Add another path section
@@ -526,19 +552,16 @@ impl ExampleScene for RobustPathsScene {
         path.close_path();
 
         // Fill with NonZero rule
-        ctx.fill_path(
-            &path,
-            Fill::NonZero,
-            YELLOW,
-            root_transform * Affine::translate((0.0, 100.0)),
+        ctx.fill(
+            FillDraw::new(&path, YELLOW)
+                .with_transform(root_transform * Affine::translate((0.0, 100.0))),
         );
 
         // Fill with EvenOdd rule
-        ctx.fill_path(
-            &path,
-            Fill::EvenOdd,
-            LIME,
-            root_transform * Affine::translate((300.0, 100.0)),
+        ctx.fill(
+            FillDraw::new(&path, LIME)
+                .with_fill_rule(Fill::EvenOdd)
+                .with_transform(root_transform * Affine::translate((300.0, 100.0))),
         );
     }
 }

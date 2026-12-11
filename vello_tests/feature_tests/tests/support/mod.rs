@@ -3,18 +3,14 @@
 
 use glifo::{Glyph, GlyphRunBackend, GlyphRunBuilder};
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use vello_common::draw::BlurredRoundedRectDraw;
+use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Rect};
 use vello_common::paint::{Image, ImageSource, Paint};
 use vello_common::peniko::{Blob, Extend, FontData, ImageQuality, ImageSampler};
 use vello_common::pixmap::Pixmap;
 use vello_common::probe::{self, ProbeFeature, ProbeRenderer};
-#[cfg(not(target_arch = "wasm32"))]
-use vello_common::{
-    blurred_rounded_rect::BlurredRoundedRect,
-    filter_effects::Filter,
-    kurbo::BezPath,
-    peniko::{BlendMode, Fill},
-};
 #[cfg(not(target_arch = "wasm32"))]
 use vello_cpu::Layer;
 
@@ -76,7 +72,7 @@ pub(crate) fn draw_pixmap_images(renderer: &mut impl ProbeRenderer) {
             },
         })
         .with_transform(Affine::translate((x + 9.3, 21.6)) * paint_transform);
-        renderer.fill_rect(&Rect::new(x, 4.0, x + 40.0, 60.0), &paint, Affine::IDENTITY);
+        renderer.fill(FillDraw::new(Rect::new(x, 4.0, x + 40.0, 60.0), &paint));
     }
 }
 
@@ -165,27 +161,15 @@ struct CpuProbeContext<'a>(&'a mut vello_cpu::RenderContext);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ProbeRenderer for CpuProbeContext<'_> {
-    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
-        self.0
-            .fill_path(path, Fill::NonZero, paint, transform, None);
+    fn fill(&mut self, draw: FillDraw<'_>) {
+        self.0.fill(draw);
     }
 
-    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
-        self.0.fill_rect(rect, paint, transform, None);
+    fn fill_blurred_rounded_rect(&mut self, draw: BlurredRoundedRectDraw<'_>) {
+        self.0.fill_blurred_rounded_rect(draw);
     }
 
-    fn fill_blurred_rounded_rect(&mut self, shape: &BlurredRoundedRect) {
-        self.0
-            .fill_blurred_rounded_rect(shape, BlendMode::default(), Affine::IDENTITY, None);
-    }
-
-    fn push_layer(&mut self, blend_mode: BlendMode, opacity: f32, filter: Option<Filter>) {
-        let layer = Layer {
-            blend_mode,
-            opacity,
-            filter,
-            ..Layer::default()
-        };
+    fn push_layer(&mut self, layer: Layer<'_>) {
         self.0.push_layer(layer, Affine::IDENTITY);
     }
 
@@ -240,7 +224,6 @@ fn render_cpu_with(
         RenderSettings {
             level: Level::baseline(),
             num_threads: 0,
-            aliasing_threshold: None,
         },
     );
     let mut resources = Resources::new();

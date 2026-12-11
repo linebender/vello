@@ -6,11 +6,8 @@
 
 mod wasm {
     use native_webgl::render_scene;
-    use vello_common::peniko::{
-        Fill,
-        color::palette,
-        kurbo::{Affine, BezPath},
-    };
+    use vello_common::draw::FillDraw;
+    use vello_common::peniko::{color::palette, kurbo::BezPath};
     use vello_gpu::Scene;
     use wasm_bindgen_test::*;
 
@@ -29,7 +26,7 @@ mod wasm {
         path.line_to((50.0, 20.0));
         path.line_to((70.0, 40.0));
         path.close_path();
-        scene.fill_path(&path, Fill::NonZero, palette::css::BLUE, Affine::IDENTITY);
+        scene.fill(FillDraw::new(&path, palette::css::BLUE));
 
         render_scene(scene, 100, 100).await;
     }
