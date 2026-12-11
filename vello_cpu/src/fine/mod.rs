@@ -75,10 +75,10 @@ pub(crate) struct StripMask<'a> {
 
 impl<'a> StripMask<'a> {
     /// Sample `mask` in the four rows starting at `y`.
-    pub(crate) fn new(owned: &'a OwnedMask, y: i32) -> Self {
+    pub(crate) fn new(owned: &'a OwnedMask, y: u16) -> Self {
         let mask = &owned.mask;
         let width = usize::from(mask.width());
-        let row = |offset: i32| -> &'a [u8] {
+        let row = |offset: u16| -> &'a [u8] {
             usize::try_from(i64::from(y) + i64::from(offset) - i64::from(owned.y))
                 .ok()
                 .filter(|y| *y < usize::from(mask.height()))
@@ -94,7 +94,7 @@ impl<'a> StripMask<'a> {
     /// Return the values of the mask in column `x`, which are 0 where it doesn't cover the
     /// column.
     #[inline(always)]
-    pub(crate) fn column(&self, x: i32) -> [u8; 4] {
+    pub(crate) fn column(&self, x: u16) -> [u8; 4] {
         let x = usize::try_from(i64::from(x) - i64::from(self.x)).ok();
 
         self.rows
@@ -466,12 +466,11 @@ pub trait FineKernel<S: Simd>: Send + Sync + 'static {
     ///
     /// Applies advanced blending operations (e.g., multiply, screen, overlay) as specified
     /// by the blend mode. Optionally applies additional per-pixel alpha values.
-    /// `start_x` and `start_y` are `dest`'s first pixel in mask coordinates.
     fn blend(
         simd: S,
         dest: &mut [Self::Numeric],
-        start_x: i32,
-        start_y: i32,
+        start_x: u16,
+        start_y: u16,
         src: impl Iterator<Item = Self::Composite>,
         blend_mode: BlendMode,
         alphas: Option<&[u8]>,
@@ -505,6 +504,7 @@ pub(crate) fn rasterize_region<S: Simd, T: FineKernel<S>>(
     let span = region.span().tile_aligned();
 
     fine.set_row_y(scene_y);
+    fine.set_origin(bucketer.viewport_origin());
     fine.buffer_span = span;
     depth.clear();
 
@@ -603,8 +603,8 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         self.row_y = row_y;
     }
 
-    fn set_paint_offset(&mut self, paint_offset: (u16, u16)) {
-        self.origin = paint_offset;
+    fn set_origin(&mut self, origin: (u16, u16)) {
+        self.origin = origin;
     }
 
     fn scratch_range(span: TileAlignedSpan) -> core::ops::Range<usize> {
@@ -801,7 +801,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
                         span,
                         attrs.blend_mode,
                         attrs.opacity,
-                        attrs.mask.as_ref().map(|mask| (mask, attrs.mask_origin)),
+                        attrs.mask.as_ref(),
                         alphas,
                     );
                 };
@@ -832,15 +832,14 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         );
     }
 
-    /// `origin` is the target's top-left in mask coordinates.
-    fn mask(&mut self, row_y: u16, span: TileAlignedSpan, mask: &OwnedMask, origin: (i32, i32)) {
+    fn mask(&mut self, row_y: u16, span: TileAlignedSpan, mask: &OwnedMask) {
         let x = span.pixel_x();
         let width = span.pixel_width();
         let target = self.blend_buffers.last_mut().unwrap();
         let target = &mut target[Self::scratch_range(span)];
-        let mask = StripMask::new(mask, i32::from(row_y) + origin.1);
+        let mask = StripMask::new(mask, row_y.saturating_add(self.origin.1));
         let iter = (x..x.saturating_add(width)).map(|x| {
-            let [s1, s2, s3, s4] = mask.column(i32::from(x) + origin.0);
+            let [s1, s2, s3, s4] = mask.column(x.saturating_add(self.origin.0));
 
             let samples = u8x16::from_slice(
                 self.simd,
@@ -860,14 +859,14 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         span: TileAlignedSpan,
         blend_mode: BlendMode,
         opacity: f32,
-        mask: Option<(&OwnedMask, (i32, i32))>,
+        mask: Option<&OwnedMask>,
         alphas: Option<&[u8]>,
     ) {
         if opacity != 1.0 {
             self.opacity(span, opacity);
         }
-        if let Some((mask, origin)) = mask {
-            self.mask(row_y, span, mask, origin);
+        if let Some(mask) = mask {
+            self.mask(row_y, span, mask);
         }
 
         let x = span.pixel_x();
@@ -883,8 +882,8 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
             T::blend(
                 self.simd,
                 target,
-                i32::from(x),
-                i32::from(row_y),
+                x,
+                row_y,
                 source
                     .chunks_exact(T::Composite::LENGTH)
                     .map(|s| T::Composite::from_slice(self.simd, s)),
@@ -903,7 +902,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         resources: FineResources<'_>,
         alphas: Option<&[u8]>,
     ) {
-        self.set_paint_offset(attrs.origin);
+        self.set_origin(attrs.origin);
         match &attrs.paint {
             PaintHandle::Solid(color) => {
                 self.solid_fill(span, *color, attrs, alphas);
@@ -945,8 +944,8 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         T::blend(
             simd,
             &mut scratch[Self::scratch_range(span)],
-            i32::from(x) + attrs.mask_origin.0,
-            i32::from(self.row_y) + attrs.mask_origin.1,
+            x.saturating_add(self.origin.0),
+            self.row_y.saturating_add(self.origin.1),
             iter::repeat(color),
             attrs.blend_mode,
             alphas,
@@ -1017,8 +1016,8 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
                         T::blend(
                             simd,
                             dest,
-                            i32::from(x) + attrs.mask_origin.0,
-                            i32::from(y) + attrs.mask_origin.1,
+                            sample_x,
+                            sample_y,
                             color_buf
                                 .chunks_exact(T::Composite::LENGTH)
                                 .map(|s| T::Composite::from_slice(simd, s)),

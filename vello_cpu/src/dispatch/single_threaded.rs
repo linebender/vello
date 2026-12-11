@@ -11,7 +11,6 @@ use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::peniko::{BlendMode, Fill};
 use crate::record::RecordedFill;
 use crate::region::Regions;
-use alloc::vec::Vec;
 use core::cell::RefCell;
 use vello_common::TargetInit;
 use vello_common::color::AlphaColor;
@@ -22,7 +21,7 @@ use vello_common::geometry::RectU16;
 use vello_common::mask::OwnedMask;
 use vello_common::paint::{ImageResolver, PaintHandle, PremulColor};
 use vello_common::pixmap::{Pixmap, PixmapMut};
-use vello_common::record::{CommandRecorder, LayerProps, Node, PoppedLayer, RecordedLayerKind};
+use vello_common::record::{CommandRecorder, LayerProps, Node, RecordedLayerKind};
 use vello_common::strip_generator::{GenerationMode, StripStorage};
 use vello_common::viewport::ViewportState;
 
@@ -39,10 +38,6 @@ pub(crate) struct SingleThreadedDispatcher {
     strip_storage: StripStorage,
     /// SIMD level for fearless SIMD dispatch.
     level: Level,
-    /// Summed source shifts of the open filter layers.
-    filter_shifts: Vec<(u32, u32)>,
-    /// Summed source shift of each filter layer, indexed like `recorder.filter_layers`.
-    filter_layer_shifts: Vec<(u32, u32)>,
 }
 
 impl SingleThreadedDispatcher {
@@ -58,8 +53,6 @@ impl SingleThreadedDispatcher {
             viewport: ViewportState::new(width, height, level),
             recorder: CommandRecorder::new(width, height),
             strip_storage: StripStorage::new(GenerationMode::Append),
-            filter_shifts: Vec::new(),
-            filter_layer_shifts: Vec::new(),
             level,
         }
     }
@@ -125,7 +118,6 @@ impl SingleThreadedDispatcher {
             simd,
             &self.recorder.nodes,
             RectU16::new(0, 0, scene_width, scene_height),
-            (0, 0),
             &filters,
             target,
             params,
@@ -141,7 +133,6 @@ impl SingleThreadedDispatcher {
         simd: S,
         cmds: &[Node],
         viewport: RectU16,
-        source_shift: (u32, u32),
         filter_ctx: &FilterContext,
         mut target: PixmapMut<'_>,
         params: FineRenderParams,
@@ -151,7 +142,7 @@ impl SingleThreadedDispatcher {
         image_resolver: &dyn ImageResolver,
     ) {
         let mut bucketer = self.bucketer.borrow_mut();
-        bucketer.reset(viewport, source_shift);
+        bucketer.reset(viewport);
         bucketer.bucket_commands(
             cmds,
             &self.recorder.draws,
@@ -215,12 +206,23 @@ impl SingleThreadedDispatcher {
         blend_mode: BlendMode,
         mask: Option<OwnedMask>,
     ) {
+        let mask = self.shift_mask(mask);
         let strip_end = self.strip_storage.strips.len();
         let strip_range = strip_start..strip_end;
         let strips = &self.strip_storage.strips[strip_range.start..strip_range.end];
         let draw = RecordedFill::new(0, strip_range, paint, blend_mode, mask);
 
         self.recorder.push_draw(draw, strips);
+    }
+
+    /// Shift `mask` by the root transform, like the geometry drawn inside filter layers.
+    fn shift_mask(&self, mask: Option<OwnedMask>) -> Option<OwnedMask> {
+        let shift = self.viewport.root_transform().translation();
+        mask.map(|mask| OwnedMask {
+            x: mask.x.saturating_add(shift.x as i32),
+            y: mask.y.saturating_add(shift.y as i32),
+            ..mask
+        })
     }
 
     fn rasterize_filter_layers<S: Simd, F: FineKernel<S>>(
@@ -235,14 +237,7 @@ impl SingleThreadedDispatcher {
         // parents. Subsequent sibling filter layers also get added after the previous layer they
         // are composited into. Therefore, iterating in reverse order is enough to ensure that all
         // dependencies have been rendered before they are invoked.
-        for (index, id) in self
-            .recorder
-            .filter_layers
-            .iter()
-            .copied()
-            .enumerate()
-            .rev()
-        {
+        for id in self.recorder.filter_layers.iter().rev().copied() {
             let RecordedLayerKind::Filter {
                 filter_data: filter_plan,
                 placement,
@@ -269,7 +264,6 @@ impl SingleThreadedDispatcher {
                 simd,
                 &self.recorder.layers[id as usize].nodes,
                 pixmap_bbox,
-                self.filter_layer_shifts[index],
                 &filter_ctx,
                 (&mut pixmap).into(),
                 params,
@@ -381,14 +375,7 @@ impl Dispatcher for SingleThreadedDispatcher {
         mask: Option<OwnedMask>,
         filter_data: Option<FilterData>,
     ) {
-        if let Some(filter_data) = &filter_data {
-            let (parent_x, parent_y) = self.filter_shifts.last().copied().unwrap_or((0, 0));
-            let (shift_x, shift_y) = filter_data.source_shift();
-            let shift = (parent_x + u32::from(shift_x), parent_y + u32::from(shift_y));
-            self.filter_shifts.push(shift);
-            self.filter_layer_shifts.push(shift);
-        }
-
+        let mask = self.shift_mask(mask);
         let clip_path = self.viewport.push_layer(
             clip_path.map(|path| (path, fill_rule, clip_transform, aliasing_threshold)),
             blend_mode,
@@ -408,19 +395,13 @@ impl Dispatcher for SingleThreadedDispatcher {
     }
 
     fn pop_layer(&mut self) {
-        let popped = self.recorder.pop_layer();
-        if matches!(popped, PoppedLayer::Filter) {
-            self.filter_shifts.pop();
-        }
-        self.viewport.pop_layer(popped);
+        self.viewport.pop_layer(self.recorder.pop_layer());
     }
 
     fn reset(&mut self, width: u16, height: u16) {
         // Bucketer will be reset on demand, so no need to reset it here.
         self.recorder.reset(width, height);
         self.strip_storage.clear();
-        self.filter_shifts.clear();
-        self.filter_layer_shifts.clear();
         self.viewport.reset(width, height);
     }
 
