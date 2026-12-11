@@ -2525,7 +2525,7 @@ mod tests {
     use crate::peniko::Blob;
     use alloc::sync::Arc;
     use core::cell::{Cell, RefCell};
-    use vello_common::draw::{Clip, Shape, StrokeDraw};
+    use vello_common::draw::{Clip, DrawShape, StrokeDraw};
     use vello_common::paint::{BrushRef, ImageId, ImageSource};
 
     const _NORMALISED_COORD_SIZE_MATCHES: () =
@@ -2577,7 +2577,7 @@ mod tests {
 
     impl DrawSink for TestRenderer {
         fn fill(&mut self, draw: FillDraw<'_>) {
-            let Shape::Rect(rect) = draw.shape else {
+            let DrawShape::Rect(rect) = draw.shape else {
                 return;
             };
             self.filled_rects.push((draw.transform, rect));

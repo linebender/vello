@@ -15,12 +15,12 @@ use core::ops::Range;
 use glifo::HintCacheConfig;
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::clip::{ClipRef, ClipShape};
-use vello_common::draw::{Clip, FillDraw, Layer, Shape, StrokeDraw};
+use vello_common::draw::{Clip, DrawShape, FillDraw, Layer, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::geometry::{RectU16, SizeU16};
-use vello_common::kurbo::{Affine, BezPath, Rect, Shape as _, Stroke};
+use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Stroke};
 use vello_common::multi_atlas::AtlasConfig;
 use vello_common::paint::{BrushRef, PaintHandle, PaintRef, PremulColor};
 #[cfg(feature = "text")]
@@ -339,10 +339,10 @@ impl Scene {
     pub fn fill(&mut self, draw: FillDraw<'_>) {
         assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
         match draw.shape {
-            Shape::Rect(rect) => {
+            DrawShape::Rect(rect) => {
                 self.fill_rect(&rect, draw.paint, draw.transform, draw.aliasing_threshold);
             }
-            Shape::Path(path) => self.fill_path(
+            DrawShape::Path(path) => self.fill_path(
                 path,
                 draw.fill_rule,
                 draw.paint,
@@ -362,14 +362,14 @@ impl Scene {
     pub fn stroke(&mut self, draw: StrokeDraw<'_>) {
         assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
         match draw.shape {
-            Shape::Rect(rect) => self.stroke_path(
+            DrawShape::Rect(rect) => self.stroke_path(
                 &rect.to_path(DEFAULT_TOLERANCE),
                 draw.stroke,
                 draw.paint,
                 draw.transform,
                 draw.aliasing_threshold,
             ),
-            Shape::Path(path) => self.stroke_path(
+            DrawShape::Path(path) => self.stroke_path(
                 path,
                 draw.stroke,
                 draw.paint,
@@ -427,7 +427,7 @@ impl Scene {
     pub fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
         let clip = clip.into();
         match clip.shape {
-            Shape::Rect(rect) => {
+            DrawShape::Rect(rect) => {
                 if let Some(rect) = into_fast_path_rect(rect, &transform, clip.aliasing_threshold) {
                     self.viewport_state.push_clip_rect(&rect);
                 } else {
@@ -440,7 +440,7 @@ impl Scene {
                     );
                 }
             }
-            Shape::Path(path) => {
+            DrawShape::Path(path) => {
                 self.viewport_state.push_clip_path(
                     path,
                     clip.fill_rule,
@@ -735,7 +735,7 @@ impl Scene {
         let rect_path;
         let clip = match layer.clip {
             Some(Clip {
-                shape: Shape::Rect(rect),
+                shape: DrawShape::Rect(rect),
                 fill_rule,
                 aliasing_threshold,
             }) => {
@@ -744,7 +744,7 @@ impl Scene {
                 Some((&rect_path, fill_rule, layer_transform, aliasing_threshold))
             }
             Some(Clip {
-                shape: Shape::Path(path),
+                shape: DrawShape::Path(path),
                 fill_rule,
                 aliasing_threshold,
             }) => Some((path, fill_rule, layer_transform, aliasing_threshold)),

@@ -18,9 +18,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::DrawSink;
-use crate::kurbo::{Affine, BezPath, Rect, Shape as _};
+use crate::kurbo::{Affine, BezPath, Rect, Shape};
 use crate::peniko::BlendMode;
-use vello_common::draw::{Clip, FillDraw, Shape};
+use vello_common::draw::{Clip, DrawShape, FillDraw};
 use vello_common::paint::Paint;
 
 /// A single draw command recorded for deferred atlas rendering.
@@ -86,8 +86,10 @@ impl DrawSink for AtlasCommandRecorder {
     #[inline]
     fn fill(&mut self, draw: FillDraw<'_>) {
         let command = match draw.shape {
-            Shape::Rect(rect) => AtlasCommand::FillRect(rect, draw.paint.into(), draw.transform),
-            Shape::Path(path) => {
+            DrawShape::Rect(rect) => {
+                AtlasCommand::FillRect(rect, draw.paint.into(), draw.transform)
+            }
+            DrawShape::Path(path) => {
                 AtlasCommand::FillPath(Arc::new(path.clone()), draw.paint.into(), draw.transform)
             }
         };
@@ -97,8 +99,8 @@ impl DrawSink for AtlasCommandRecorder {
     #[inline]
     fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
         let path = match clip.shape {
-            Shape::Rect(rect) => rect.to_path(0.1),
-            Shape::Path(path) => path.clone(),
+            DrawShape::Rect(rect) => rect.to_path(0.1),
+            DrawShape::Path(path) => path.clone(),
         };
         self.commands
             .push(AtlasCommand::PushClipLayer(Arc::new(path), transform));
@@ -107,8 +109,8 @@ impl DrawSink for AtlasCommandRecorder {
     #[inline]
     fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
         let command = match clip.shape {
-            Shape::Rect(rect) => AtlasCommand::PushClipRect(rect, transform),
-            Shape::Path(path) => AtlasCommand::PushClipPath(Arc::new(path.clone()), transform),
+            DrawShape::Rect(rect) => AtlasCommand::PushClipRect(rect, transform),
+            DrawShape::Path(path) => AtlasCommand::PushClipPath(Arc::new(path.clone()), transform),
         };
         self.commands.push(command);
     }

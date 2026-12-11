@@ -11,26 +11,26 @@ use peniko::{BlendMode, Fill};
 
 /// The geometry of a draw operation or clip.
 #[derive(Debug, Clone, Copy)]
-pub enum Shape<'a> {
+pub enum DrawShape<'a> {
     /// A rectangle.
     Rect(Rect),
     /// A path.
     Path(&'a BezPath),
 }
 
-impl From<Rect> for Shape<'_> {
+impl From<Rect> for DrawShape<'_> {
     fn from(rect: Rect) -> Self {
         Self::Rect(rect)
     }
 }
 
-impl From<&Rect> for Shape<'_> {
+impl From<&Rect> for DrawShape<'_> {
     fn from(rect: &Rect) -> Self {
         Self::Rect(*rect)
     }
 }
 
-impl<'a> From<&'a BezPath> for Shape<'a> {
+impl<'a> From<&'a BezPath> for DrawShape<'a> {
     fn from(path: &'a BezPath) -> Self {
         Self::Path(path)
     }
@@ -64,7 +64,7 @@ impl<'a> From<&'a Mask> for MaskRef<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct FillDraw<'a> {
     /// The shape to fill.
-    pub shape: Shape<'a>,
+    pub shape: DrawShape<'a>,
     /// The paint to fill the shape with.
     pub paint: PaintRef<'a>,
     /// The transform of the shape.
@@ -82,7 +82,7 @@ pub struct FillDraw<'a> {
 
 impl<'a> FillDraw<'a> {
     /// Fill `shape` with `paint`, using the identity transform and the non-zero fill rule.
-    pub fn new(shape: impl Into<Shape<'a>>, paint: impl Into<PaintRef<'a>>) -> Self {
+    pub fn new(shape: impl Into<DrawShape<'a>>, paint: impl Into<PaintRef<'a>>) -> Self {
         Self {
             shape: shape.into(),
             paint: paint.into(),
@@ -126,7 +126,7 @@ impl<'a> FillDraw<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct StrokeDraw<'a> {
     /// The shape to stroke.
-    pub shape: Shape<'a>,
+    pub shape: DrawShape<'a>,
     /// The stroke style.
     pub stroke: &'a Stroke,
     /// The paint to stroke the shape with.
@@ -145,7 +145,7 @@ pub struct StrokeDraw<'a> {
 impl<'a> StrokeDraw<'a> {
     /// Stroke `shape` with `stroke` and `paint`, using the identity transform.
     pub fn new(
-        shape: impl Into<Shape<'a>>,
+        shape: impl Into<DrawShape<'a>>,
         stroke: &'a Stroke,
         paint: impl Into<PaintRef<'a>>,
     ) -> Self {
@@ -185,7 +185,7 @@ impl<'a> StrokeDraw<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct Clip<'a> {
     /// The clip shape.
-    pub shape: Shape<'a>,
+    pub shape: DrawShape<'a>,
     /// The fill rule of the clip shape.
     pub fill_rule: Fill,
     /// Disables anti-aliasing, keeping only pixels whose coverage is at least this threshold.
@@ -194,7 +194,7 @@ pub struct Clip<'a> {
 
 impl<'a> Clip<'a> {
     /// Create a clip that uses the non-zero fill rule.
-    pub fn new(shape: impl Into<Shape<'a>>) -> Self {
+    pub fn new(shape: impl Into<DrawShape<'a>>) -> Self {
         Self {
             shape: shape.into(),
             fill_rule: Fill::NonZero,
@@ -217,7 +217,7 @@ impl<'a> Clip<'a> {
     }
 }
 
-impl<'a, T: Into<Shape<'a>>> From<T> for Clip<'a> {
+impl<'a, T: Into<DrawShape<'a>>> From<T> for Clip<'a> {
     fn from(shape: T) -> Self {
         Self::new(shape)
     }

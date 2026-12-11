@@ -14,7 +14,7 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `Clip`, `Layer`, `Shape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
+- `Paint`, `PaintRef`, `BrushRef`, `ImageBrush`, `ImageBrushRef`, `BlurredRoundedRect` and the `draw` module with `FillDraw`, `StrokeDraw`, `Clip`, `Layer`, `DrawShape` and `MaskRef`, which describe drawing operations for the stateless scene APIs. Draws borrow their paint as a `PaintRef`, so gradients and images are not cloned. ([#2121][] by [@LaurenzV][])
 
 ### Changed
 

@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use hashbrown::HashMap;
 use vello_common::blurred_rounded_rect::BlurredRoundedRect;
 use vello_common::color::{AlphaColor, Srgb};
-use vello_common::draw::{Clip, FillDraw, Layer, Shape, StrokeDraw};
+use vello_common::draw::{Clip, DrawShape, FillDraw, Layer, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
@@ -254,7 +254,7 @@ impl RenderContext {
         let mask = draw.mask.map(|mask| mask.mask().clone());
 
         match draw.shape {
-            Shape::Rect(rect) => {
+            DrawShape::Rect(rect) => {
                 // Fast path: Use optimized rect filling if we have no skew in the path transform
                 // and anti-aliasing is enabled.
                 // TODO: Maybe also support no anti-aliasing in the fast path
@@ -277,7 +277,7 @@ impl RenderContext {
                     );
                 }
             }
-            Shape::Path(path) => {
+            DrawShape::Path(path) => {
                 self.dispatcher.fill_path(
                     path,
                     draw.fill_rule,
@@ -298,11 +298,11 @@ impl RenderContext {
             return;
         };
         let path = match draw.shape {
-            Shape::Rect(rect) => {
+            DrawShape::Rect(rect) => {
                 self.rect_to_temp_path(&rect);
                 &self.temp_path
             }
-            Shape::Path(path) => path,
+            DrawShape::Path(path) => path,
         };
         self.dispatcher.stroke_path(
             path,
@@ -450,12 +450,12 @@ impl RenderContext {
             .map(|filter| FilterData::new(filter, layer_transform));
 
         let clip_path = match layer.clip.map(|clip| clip.shape) {
-            Some(Shape::Rect(rect)) => {
+            Some(DrawShape::Rect(rect)) => {
                 // TODO: Retain the rect directly.
                 self.rect_to_temp_path(&rect);
                 Some(&self.temp_path)
             }
-            Some(Shape::Path(path)) => Some(path),
+            Some(DrawShape::Path(path)) => Some(path),
             None => None,
         };
         self.dispatcher.push_layer(
@@ -504,7 +504,7 @@ impl RenderContext {
     pub fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
         let clip = clip.into();
         match clip.shape {
-            Shape::Rect(rect) => {
+            DrawShape::Rect(rect) => {
                 if let Some(rect) = into_fast_path_rect(rect, &transform, clip.aliasing_threshold) {
                     self.dispatcher.push_clip_rect(&rect);
                 } else {
@@ -517,7 +517,7 @@ impl RenderContext {
                     );
                 }
             }
-            Shape::Path(path) => {
+            DrawShape::Path(path) => {
                 self.dispatcher.push_clip_path(
                     path,
                     clip.fill_rule,
