@@ -30,7 +30,7 @@ use vello_common::encode::{EncodedGradient, EncodedImage};
 use vello_common::fearless_simd::*;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
-use vello_common::mask::Mask;
+use vello_common::mask::OwnedMask;
 use vello_common::paint::{PremulColor, Tint, TintMode};
 use vello_common::pixmap::Pixmap;
 use vello_common::tile::Tile;
@@ -235,7 +235,7 @@ impl<S: Simd> FineKernel<S> for U8Kernel {
         src: impl Iterator<Item = Self::Composite>,
         blend_mode: BlendMode,
         alphas: Option<&[u8]>,
-        mask: Option<&Mask>,
+        mask: Option<&OwnedMask>,
     ) {
         let alpha_iter = alphas.map(|a| cast_slice::<u8, [u8; 8]>(a).iter().copied());
 

@@ -25,8 +25,7 @@ use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::kurbo::{Affine, BezPath, Rect};
-#[cfg(feature = "text")]
-use vello_common::mask::Mask;
+use vello_common::mask::OwnedMask;
 use vello_common::paint::{BrushRef, ImageId, ImageResolver, PaintHandle, PaintRef};
 use vello_common::peniko::Fill;
 use vello_common::pixmap::{Pixmap, PixmapMut};
@@ -251,7 +250,7 @@ impl RenderContext {
             return;
         };
         let blend_mode = draw.paint.blend_mode;
-        let mask = draw.mask.map(|mask| mask.mask().clone());
+        let mask = draw.mask.map(OwnedMask::from);
 
         match draw.shape {
             DrawShape::Rect(rect) => {
@@ -311,7 +310,7 @@ impl RenderContext {
             encoded,
             draw.paint.blend_mode,
             draw.aliasing_threshold,
-            draw.mask.map(|mask| mask.mask().clone()),
+            draw.mask.map(OwnedMask::from),
         );
     }
 
@@ -358,7 +357,7 @@ impl RenderContext {
             encoded,
             draw.blend_mode,
             None,
-            draw.mask.map(|mask| mask.mask().clone()),
+            draw.mask.map(OwnedMask::from),
         );
     }
 
@@ -370,7 +369,7 @@ impl RenderContext {
         font: &crate::peniko::FontData,
         paint: impl Into<PaintRef<'a>>,
         transform: Affine,
-        mask: Option<&Mask>,
+        mask: Option<vello_common::draw::MaskRef<'_>>,
     ) -> GlyphRunBuilder<'a> {
         glifo::GlyphRunBuilder::new(
             font.clone(),
@@ -380,7 +379,7 @@ impl RenderContext {
                 ctx: self,
                 resources,
                 atlas_cache_enabled: false,
-                mask: mask.cloned(),
+                mask: mask.map(OwnedMask::from),
             },
         )
     }
@@ -393,7 +392,7 @@ impl RenderContext {
     ///
     /// Panics if the layer has a filter and this context uses multi-threaded rendering.
     pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
-        let mask = layer.mask.map(|mask| mask.mask().clone());
+        let mask = layer.mask.map(OwnedMask::from);
         let opacity = layer.opacity.clamp(0.0, 1.0);
         let layer_transform = self.path_transform(transform);
         let filter_data = layer

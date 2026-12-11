@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::renderer::Renderer;
+use crate::util::layout_glyphs_roboto;
 use smallvec::smallvec;
 use vello_common::color::DynamicColor;
 use vello_common::color::palette::css::{BLACK, LIME, RED, YELLOW};
-use vello_common::draw::FillDraw;
-use vello_common::kurbo::{Point, Rect};
+use vello_common::draw::{FillDraw, Layer, MaskRef};
+use vello_common::kurbo::{Affine, Point, Rect};
 use vello_common::mask::Mask;
 use vello_common::peniko::{ColorStop, ColorStops, Gradient};
 use vello_cpu::peniko::LinearGradientPosition;
@@ -57,8 +58,8 @@ pub(crate) fn example_mask(alpha_mask: bool) -> Mask {
     }
 }
 
-/// The pixels that `example_mask` paints, as a mask whose top-left pixel is at `(x, y)`.
-fn cropped_example_mask(alpha_mask: bool, x: u16, y: u16) -> Mask {
+/// The pixels that `example_mask` paints, as an 80x80 mask.
+fn cropped_example_mask(alpha_mask: bool) -> Mask {
     let mask = example_mask(alpha_mask);
     let mut data = Vec::with_capacity(80 * 80);
 
@@ -68,7 +69,7 @@ fn cropped_example_mask(alpha_mask: bool, x: u16, y: u16) -> Mask {
         }
     }
 
-    Mask::from_parts(data, 80, 80).with_offset(x, y)
+    Mask::from_parts(data, 80, 80)
 }
 
 fn mask(ctx: &mut impl Renderer, alpha_mask: bool) {
@@ -98,28 +99,70 @@ fn mask_non_isolated(ctx: &mut impl Renderer) {
     ctx.fill(FillDraw::new(Rect::new(10.0, 10.0, 90.0, 90.0), RED).with_mask(&mask));
 }
 
-fn mask_offset(ctx: &mut impl Renderer, non_isolated: bool) {
-    // The mask extends past the bottom-right corner.
-    let mask = cropped_example_mask(false, 40, 40);
+fn mask_offset(ctx: &mut impl Renderer, non_isolated: bool, x: i32, y: i32) {
+    let mask = cropped_example_mask(false);
+    let mask = MaskRef::new(&mask).with_offset(x, y);
     let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
 
     ctx.fill(FillDraw::new(rect, BLACK));
 
     if non_isolated {
-        ctx.fill(FillDraw::new(rect, RED).with_mask(&mask));
+        ctx.fill(FillDraw::new(rect, RED).with_mask(mask));
     } else {
-        ctx.push_mask_layer(&mask);
+        ctx.push_layer(Layer::default().with_mask(mask), Affine::IDENTITY);
         ctx.fill(FillDraw::new(rect, RED));
         ctx.pop_layer();
     }
 }
 
+/// The mask extends past the bottom-right corner.
 #[vello_test]
 fn mask_offset_layer(ctx: &mut impl Renderer) {
-    mask_offset(ctx, false);
+    mask_offset(ctx, false, 40, 40);
 }
 
 #[vello_test(skip_gpu)]
 fn mask_offset_non_isolated(ctx: &mut impl Renderer) {
-    mask_offset(ctx, true);
+    mask_offset(ctx, true, 40, 40);
+}
+
+/// The mask extends past the top-left corner.
+#[vello_test]
+fn mask_offset_negative_layer(ctx: &mut impl Renderer) {
+    mask_offset(ctx, false, -25, -31);
+}
+
+#[vello_test(skip_gpu)]
+fn mask_offset_negative_non_isolated(ctx: &mut impl Renderer) {
+    mask_offset(ctx, true, -25, -31);
+}
+
+/// The mask ends before every edge, and starts and ends in the middle of a strip.
+#[vello_test]
+fn mask_offset_inside_layer(ctx: &mut impl Renderer) {
+    mask_offset(ctx, false, 7, 13);
+}
+
+#[vello_test(skip_gpu)]
+fn mask_offset_inside_non_isolated(ctx: &mut impl Renderer) {
+    mask_offset(ctx, true, 7, 13);
+}
+
+/// The mask starts in the middle of the text, so its first letter isn't painted.
+#[vello_test(glyph)]
+fn mask_offset_glyphs(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size = 36.0;
+    let (font, glyphs) = layout_glyphs_roboto("Mask", font_size);
+    let mask = cropped_example_mask(true);
+
+    ctx.glyph_run_with_mask(
+        &font,
+        BLACK,
+        Affine::translate((4.0, 60.0)),
+        MaskRef::new(&mask).with_offset(30, 20),
+    )
+    .font_size(font_size)
+    .atlas_cache(enable_caching)
+    .fill_glyphs(glyphs.into_iter())
+    .unwrap();
 }

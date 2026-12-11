@@ -12,7 +12,7 @@
 //! any GPU upload step.
 
 use crate::{
-    Clip, FillDraw, ImageSource, Layer, Mask, MaskRef, Pixmap, RasterizerSettings, RenderContext,
+    Clip, FillDraw, ImageSource, Layer, MaskRef, Pixmap, RasterizerSettings, RenderContext,
     RenderMode, RenderSettings, Resources, StrokeDraw, TargetInit, kurbo, peniko,
 };
 use alloc::boxed::Box;
@@ -28,6 +28,7 @@ use glifo::{Glyph, renderer};
 use kurbo::{Affine, Stroke};
 use peniko::BlendMode;
 use vello_common::fearless_simd::Level;
+use vello_common::mask::OwnedMask;
 use vello_common::paint::ImageId;
 
 #[derive(Debug)]
@@ -222,7 +223,7 @@ pub struct CpuGlyphRunBackend<'a> {
     pub ctx: &'a mut RenderContext,
     pub resources: &'a mut Resources,
     pub atlas_cache_enabled: bool,
-    pub mask: Option<Mask>,
+    pub mask: Option<OwnedMask>,
 }
 
 impl<'a> CpuGlyphRunBackend<'a> {
@@ -367,14 +368,14 @@ fn copy_pixmap_to_atlas(
 #[derive(Debug)]
 pub(crate) struct GlyphTarget<'a> {
     ctx: &'a mut RenderContext,
-    mask: Option<Mask>,
+    mask: Option<OwnedMask>,
 }
 
 impl DrawSink for GlyphTarget<'_> {
     #[inline]
     fn fill(&mut self, draw: FillDraw<'_>) {
         self.ctx.fill(FillDraw {
-            mask: self.mask.as_ref().map(MaskRef::new),
+            mask: self.mask.as_ref().map(MaskRef::from),
             ..draw
         });
     }
@@ -421,7 +422,7 @@ impl glifo::GlyphRenderer for GlyphTarget<'_> {
     #[inline]
     fn stroke(&mut self, draw: StrokeDraw<'_>) {
         self.ctx.stroke(StrokeDraw {
-            mask: self.mask.as_ref().map(MaskRef::new),
+            mask: self.mask.as_ref().map(MaskRef::from),
             ..draw
         });
     }

@@ -40,18 +40,26 @@ impl<'a> From<&'a BezPath> for DrawShape<'a> {
 /// A mask applied to a draw or layer.
 #[derive(Debug, Clone, Copy)]
 pub struct MaskRef<'a> {
-    mask: &'a Mask,
+    /// The mask to apply.
+    pub mask: &'a Mask,
+    /// The horizontal position of the top-left pixel of the mask.
+    pub x: i32,
+    /// The vertical position of the top-left pixel of the mask.
+    pub y: i32,
 }
 
 impl<'a> MaskRef<'a> {
     /// Apply `mask`.
     pub fn new(mask: &'a Mask) -> Self {
-        Self { mask }
+        Self { mask, x: 0, y: 0 }
     }
 
-    /// The mask to apply.
-    pub fn mask(&self) -> &'a Mask {
-        self.mask
+    /// Place the top-left pixel of the mask at `(x, y)`.
+    #[must_use]
+    pub fn with_offset(mut self, x: i32, y: i32) -> Self {
+        self.x = x;
+        self.y = y;
+        self
     }
 }
 

@@ -40,7 +40,7 @@ use vello_common::fearless_simd::{
 };
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::Affine;
-use vello_common::mask::Mask;
+use vello_common::mask::OwnedMask;
 use vello_common::paint::{ImageResolver, ImageSource, PaintHandle, PremulColor, Tint};
 use vello_common::pixmap::Pixmap;
 use vello_common::simd::Splat4thExt;
@@ -68,25 +68,25 @@ pub(crate) const TILE_HEIGHT_COMPONENTS: usize = Tile::HEIGHT as usize * COLOR_C
 /// A mask, sampled in the four rows of a strip.
 #[derive(Clone, Copy)]
 pub(crate) struct StripMask<'a> {
-    x: usize,
+    x: i32,
     /// The row of the mask in each row of the strip, which is empty if the mask doesn't cover it.
     rows: [&'a [u8]; 4],
 }
 
 impl<'a> StripMask<'a> {
     /// Sample `mask` in the four rows starting at `y`.
-    pub(crate) fn new(mask: &'a Mask, y: u16) -> Self {
-        let (mask_x, mask_y) = mask.offset();
+    pub(crate) fn new(owned: &'a OwnedMask, y: u16) -> Self {
+        let mask = &owned.mask;
         let width = usize::from(mask.width());
         let row = |offset: u16| -> &'a [u8] {
-            (usize::from(y) + usize::from(offset))
-                .checked_sub(usize::from(mask_y))
+            usize::try_from(i64::from(y) + i64::from(offset) - i64::from(owned.y))
+                .ok()
                 .filter(|y| *y < usize::from(mask.height()))
                 .map_or(&[], |y| &mask.data()[y * width..][..width])
         };
 
         Self {
-            x: usize::from(mask_x),
+            x: owned.x,
             rows: [row(0), row(1), row(2), row(3)],
         }
     }
@@ -95,10 +95,10 @@ impl<'a> StripMask<'a> {
     /// column.
     #[inline(always)]
     pub(crate) fn column(&self, x: u16) -> [u8; 4] {
-        // Wraps to a value past the end of every row if `x` is left of the mask.
-        let x = usize::from(x).wrapping_sub(self.x);
+        let x = usize::try_from(i64::from(x) - i64::from(self.x)).ok();
 
-        self.rows.map(|row| row.get(x).copied().unwrap_or(0))
+        self.rows
+            .map(|row| x.and_then(|x| row.get(x)).copied().unwrap_or(0))
     }
 }
 
@@ -474,7 +474,7 @@ pub trait FineKernel<S: Simd>: Send + Sync + 'static {
         src: impl Iterator<Item = Self::Composite>,
         blend_mode: BlendMode,
         alphas: Option<&[u8]>,
-        mask: Option<&Mask>,
+        mask: Option<&OwnedMask>,
     );
 
     /// Fill a row scratch span with a solid color, optionally modulated by per-pixel alphas.
@@ -831,7 +831,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         );
     }
 
-    fn mask(&mut self, row_y: u16, span: TileAlignedSpan, mask: &Mask) {
+    fn mask(&mut self, row_y: u16, span: TileAlignedSpan, mask: &OwnedMask) {
         let x = span.pixel_x();
         let width = span.pixel_width();
         let target = self.blend_buffers.last_mut().unwrap();
@@ -858,7 +858,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         span: TileAlignedSpan,
         blend_mode: BlendMode,
         opacity: f32,
-        mask: Option<&Mask>,
+        mask: Option<&OwnedMask>,
         alphas: Option<&[u8]>,
     ) {
         if opacity != 1.0 {

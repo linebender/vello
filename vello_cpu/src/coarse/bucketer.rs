@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use vello_common::encode::{EncodedImage, EncodedPaint};
 use vello_common::filter::FilterLayerPlacement;
 use vello_common::geometry::RectU16;
-use vello_common::mask::Mask;
+use vello_common::mask::OwnedMask;
 use vello_common::paint::{ImageSource, IndexedPaint, PaintHandle};
 use vello_common::pixmap::Pixmap;
 use vello_common::record::{LayerClip, LayerProps, Node, RecordedLayer, RecordedLayerKind};
@@ -743,7 +743,7 @@ impl CommandBucketer {
 /// Metadata about the currently active layer.
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveLayer {
-    pub(crate) mask: Option<Mask>,
+    pub(crate) mask: Option<OwnedMask>,
     pub(crate) blend_mode: BlendMode,
     pub(crate) opacity: f32,
     pub(crate) clip: Option<LayerClip>,
