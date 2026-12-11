@@ -19,7 +19,7 @@ use vello_common::fearless_simd::{Level, Simd};
 use vello_common::filter::FilterData;
 use vello_common::geometry::RectU16;
 use vello_common::mask::Mask;
-use vello_common::paint::{ImageResolver, Paint, PremulColor};
+use vello_common::paint::{ImageResolver, PaintHandle, PremulColor};
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::record::{CommandRecorder, LayerProps, Node, RecordedLayerKind};
 use vello_common::strip_generator::{GenerationMode, StripStorage};
@@ -47,10 +47,15 @@ impl SingleThreadedDispatcher {
     /// * `width` - Width of the rendering surface in pixels.
     /// * `height` - Height of the rendering surface in pixels.
     /// * `level` - SIMD level to use for rasterization.
-    pub(crate) fn new(width: u16, height: u16, level: Level) -> Self {
+    pub(crate) fn new(
+        width: u16,
+        height: u16,
+        level: Level,
+        aliasing_threshold: Option<u8>,
+    ) -> Self {
         Self {
             bucketer: RefCell::new(CommandBucketer::from_wh(width, height)),
-            viewport: ViewportState::new(width, height, level),
+            viewport: ViewportState::new(width, height, level, aliasing_threshold),
             recorder: CommandRecorder::new(width, height),
             strip_storage: StripStorage::new(GenerationMode::Append),
             level,
@@ -202,7 +207,7 @@ impl SingleThreadedDispatcher {
     fn record_fill(
         &mut self,
         strip_start: usize,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
         mask: Option<Mask>,
     ) {
@@ -290,9 +295,8 @@ impl Dispatcher for SingleThreadedDispatcher {
         path: &BezPath,
         fill_rule: Fill,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
@@ -303,7 +307,6 @@ impl Dispatcher for SingleThreadedDispatcher {
                     path,
                     fill_rule,
                     transform,
-                    aliasing_threshold,
                     strip_storage,
                     clip_path.map(|clip| clip.path),
                 );
@@ -316,9 +319,8 @@ impl Dispatcher for SingleThreadedDispatcher {
         path: &BezPath,
         stroke: &Stroke,
         transform: Affine,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
-        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
     ) {
         let strip_start = self.strip_storage.strips.len();
@@ -329,7 +331,6 @@ impl Dispatcher for SingleThreadedDispatcher {
                     path,
                     stroke,
                     transform,
-                    aliasing_threshold,
                     strip_storage,
                     clip_path.map(|clip| clip.path),
                 );
@@ -340,7 +341,7 @@ impl Dispatcher for SingleThreadedDispatcher {
     fn fill_rect_fast(
         &mut self,
         rect: &Rect,
-        paint: Paint,
+        paint: PaintHandle,
         blend_mode: BlendMode,
         mask: Option<Mask>,
     ) {
@@ -360,12 +361,11 @@ impl Dispatcher for SingleThreadedDispatcher {
         clip_transform: Affine,
         blend_mode: BlendMode,
         opacity: f32,
-        aliasing_threshold: Option<u8>,
         mask: Option<Mask>,
         filter_data: Option<FilterData>,
     ) {
         let clip_path = self.viewport.push_layer(
-            clip_path.map(|path| (path, fill_rule, clip_transform, aliasing_threshold)),
+            clip_path.map(|path| (path, fill_rule, clip_transform)),
             blend_mode,
             filter_data.as_ref(),
             &mut self.strip_storage,
@@ -474,15 +474,8 @@ impl Dispatcher for SingleThreadedDispatcher {
         }
     }
 
-    fn push_clip_path(
-        &mut self,
-        path: &BezPath,
-        fill_rule: Fill,
-        transform: Affine,
-        aliasing_threshold: Option<u8>,
-    ) {
-        self.viewport
-            .push_clip_path(path, fill_rule, transform, aliasing_threshold);
+    fn push_clip_path(&mut self, path: &BezPath, fill_rule: Fill, transform: Affine) {
+        self.viewport.push_clip_path(path, fill_rule, transform);
     }
 
     fn push_clip_rect(&mut self, rect: &Rect) {
@@ -495,6 +488,10 @@ impl Dispatcher for SingleThreadedDispatcher {
 
     fn is_multi_threaded(&self) -> bool {
         false
+    }
+
+    fn root_transform(&self) -> Affine {
+        self.viewport.root_transform()
     }
 }
 
@@ -530,16 +527,15 @@ mod tests {
     /// rendering passes without accumulating stale data from previous frames.
     #[test]
     fn buffers_cleared_on_reset() {
-        let mut dispatcher = SingleThreadedDispatcher::new(100, 100, Level::new());
+        let mut dispatcher = SingleThreadedDispatcher::new(100, 100, Level::new(), None);
 
         // Render a simple shape to populate internal buffers.
         dispatcher.fill_path(
             &Rect::new(0.0, 0.0, 50.0, 50.0).to_path(0.1),
             Fill::NonZero,
             Affine::IDENTITY,
-            Paint::Solid(PremulColor::from_alpha_color(BLUE)),
+            PaintHandle::Solid(PremulColor::from_alpha_color(BLUE)),
             BlendMode::default(),
-            None,
             None,
         );
 

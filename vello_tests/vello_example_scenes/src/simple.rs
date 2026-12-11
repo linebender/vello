@@ -4,6 +4,7 @@
 //! Simple example scene with basic shapes.
 
 use vello_common::kurbo::{Affine, BezPath, Stroke};
+use vello_common::peniko::Fill;
 use vello_common::peniko::color::palette;
 
 use crate::{ExampleScene, RenderingContext};
@@ -46,12 +47,14 @@ pub fn render(ctx: &mut impl RenderingContext, root_transform: Affine) {
 
     // Use a combined transform that includes the root transform
     let scene_transform = Affine::scale(5.0);
-    ctx.set_transform(root_transform * scene_transform);
+    let transform = root_transform * scene_transform;
 
-    ctx.set_paint(palette::css::REBECCA_PURPLE);
-    ctx.fill_path(&path);
+    ctx.fill_path(
+        &path,
+        Fill::NonZero,
+        palette::css::REBECCA_PURPLE,
+        transform,
+    );
     let stroke = Stroke::new(1.0);
-    ctx.set_paint(palette::css::DARK_BLUE);
-    ctx.set_stroke(stroke);
-    ctx.stroke_path(&path);
+    ctx.stroke_path(&path, &stroke, palette::css::DARK_BLUE, transform);
 }

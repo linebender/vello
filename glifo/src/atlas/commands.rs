@@ -18,40 +18,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::DrawSink;
-use crate::color::{AlphaColor, Srgb};
 use crate::kurbo::{Affine, BezPath, Rect};
-use crate::peniko::{BlendMode, Gradient};
-use vello_common::paint::PaintType;
-
-/// Paint type for atlas commands.
-#[derive(Clone, Debug)]
-pub enum AtlasPaint {
-    /// A solid colour (used for outlines and COLR solid fills).
-    Solid(AlphaColor<Srgb>),
-    /// A gradient (used for COLR gradient fills).
-    Gradient(Gradient),
-}
-
-impl From<AlphaColor<Srgb>> for AtlasPaint {
-    fn from(c: AlphaColor<Srgb>) -> Self {
-        Self::Solid(c)
-    }
-}
-
-impl From<Gradient> for AtlasPaint {
-    fn from(g: Gradient) -> Self {
-        Self::Gradient(g)
-    }
-}
-
-impl From<AtlasPaint> for PaintType {
-    fn from(paint: AtlasPaint) -> Self {
-        match paint {
-            AtlasPaint::Solid(color) => Self::Solid(color),
-            AtlasPaint::Gradient(gradient) => Self::Gradient(gradient),
-        }
-    }
-}
+use crate::peniko::BlendMode;
+use vello_common::paint::Paint;
 
 /// A single draw command recorded for deferred atlas rendering.
 ///
@@ -60,22 +29,16 @@ impl From<AtlasPaint> for PaintType {
 /// [`DrawSink`]: crate::interface::DrawSink
 #[derive(Clone, Debug)]
 pub enum AtlasCommand {
-    /// Set the current transform.
-    SetTransform(Affine),
-    /// Set the current paint (solid colour or gradient).
-    SetPaint(AtlasPaint),
-    /// Set the paint transform.
-    SetPaintTransform(Affine),
-    /// Fill a path with the current paint and transform.
-    FillPath(Arc<BezPath>),
-    /// Fill a rectangle with the current paint and transform.
-    FillRect(Rect),
+    /// Fill a path.
+    FillPath(Arc<BezPath>, Paint, Affine),
+    /// Fill a rectangle.
+    FillRect(Rect, Paint, Affine),
     /// Push a clip layer defined by a path.
-    PushClipLayer(Arc<BezPath>),
+    PushClipLayer(Arc<BezPath>, Affine),
     /// Push a clip path.
-    PushClipPath(Arc<BezPath>),
+    PushClipPath(Arc<BezPath>, Affine),
     /// Push a rectangular clip path.
-    PushClipRect(Rect),
+    PushClipRect(Rect, Affine),
     /// Push a blend/compositing layer.
     PushBlendLayer(BlendMode),
     /// Pop the most recent clip or blend layer.
@@ -120,46 +83,40 @@ impl AtlasCommandRecorder {
 
 impl DrawSink for AtlasCommandRecorder {
     #[inline]
-    fn set_transform(&mut self, t: Affine) {
-        self.commands.push(AtlasCommand::SetTransform(t));
+    fn fill_path(&mut self, path: &BezPath, paint: &Paint, transform: Affine) {
+        self.commands.push(AtlasCommand::FillPath(
+            Arc::new(path.clone()),
+            paint.clone(),
+            transform,
+        ));
     }
 
     #[inline]
-    fn set_paint(&mut self, paint: AtlasPaint) {
-        self.commands.push(AtlasCommand::SetPaint(paint));
-    }
-
-    #[inline]
-    fn set_paint_transform(&mut self, t: Affine) {
-        self.commands.push(AtlasCommand::SetPaintTransform(t));
-    }
-
-    #[inline]
-    fn fill_path(&mut self, path: &BezPath) {
+    fn fill_rect(&mut self, rect: &Rect, paint: &Paint, transform: Affine) {
         self.commands
-            .push(AtlasCommand::FillPath(Arc::new(path.clone())));
+            .push(AtlasCommand::FillRect(*rect, paint.clone(), transform));
     }
 
     #[inline]
-    fn fill_rect(&mut self, rect: &Rect) {
-        self.commands.push(AtlasCommand::FillRect(*rect));
+    fn push_clip_layer(&mut self, clip: &BezPath, transform: Affine) {
+        self.commands.push(AtlasCommand::PushClipLayer(
+            Arc::new(clip.clone()),
+            transform,
+        ));
     }
 
     #[inline]
-    fn push_clip_layer(&mut self, clip: &BezPath) {
+    fn push_clip_path(&mut self, clip: &BezPath, transform: Affine) {
+        self.commands.push(AtlasCommand::PushClipPath(
+            Arc::new(clip.clone()),
+            transform,
+        ));
+    }
+
+    #[inline]
+    fn push_clip_rect(&mut self, clip: &Rect, transform: Affine) {
         self.commands
-            .push(AtlasCommand::PushClipLayer(Arc::new(clip.clone())));
-    }
-
-    #[inline]
-    fn push_clip_path(&mut self, clip: &BezPath) {
-        self.commands
-            .push(AtlasCommand::PushClipPath(Arc::new(clip.clone())));
-    }
-
-    #[inline]
-    fn push_clip_rect(&mut self, clip: &Rect) {
-        self.commands.push(AtlasCommand::PushClipRect(*clip));
+            .push(AtlasCommand::PushClipRect(*clip, transform));
     }
 
     #[inline]

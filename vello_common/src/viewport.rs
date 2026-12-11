@@ -31,17 +31,19 @@ pub struct ViewportState {
     strip_generator: StripGenerator,
     strip_generator_stack: Vec<StripGenerator>,
     level: Level,
+    aliasing_threshold: Option<u8>,
 }
 
 impl ViewportState {
     /// Create a new viewport state.
-    pub fn new(width: u16, height: u16, level: Level) -> Self {
+    pub fn new(width: u16, height: u16, level: Level, aliasing_threshold: Option<u8>) -> Self {
         Self {
             clip_state: ClipState::new(),
             clip_nesting: ClipNesting::default(),
-            strip_generator: StripGenerator::new(width, height, level),
+            strip_generator: StripGenerator::new(width, height, level, aliasing_threshold),
             strip_generator_stack: Vec::new(),
             level,
+            aliasing_threshold,
         }
     }
 
@@ -53,6 +55,11 @@ impl ViewportState {
     /// Height of the active viewport.
     pub fn height(&self) -> u16 {
         self.strip_generator.height()
+    }
+
+    /// The accumulated shift that the pushed root viewports apply to their contents.
+    pub fn root_transform(&self) -> Affine {
+        self.clip_state.active_shift()
     }
 
     /// Return the current clip path and its known shape.
@@ -78,7 +85,7 @@ impl ViewportState {
     /// Push a layer, returning its clip if it needs one.
     pub fn push_layer(
         &mut self,
-        clip_path: Option<(&BezPath, Fill, Affine, Option<u8>)>,
+        clip_path: Option<(&BezPath, Fill, Affine)>,
         blend_mode: BlendMode,
         filter_data: Option<&FilterData>,
         strip_storage: &mut StripStorage,
@@ -110,21 +117,10 @@ impl ViewportState {
     }
 
     /// Push a new clip path.
-    pub fn push_clip_path(
-        &mut self,
-        path: &BezPath,
-        fill_rule: Fill,
-        transform: Affine,
-        aliasing_threshold: Option<u8>,
-    ) {
+    pub fn push_clip_path(&mut self, path: &BezPath, fill_rule: Fill, transform: Affine) {
         self.clip_nesting.push_clip();
-        self.clip_state.push_clip_path(
-            path,
-            &mut self.strip_generator,
-            fill_rule,
-            transform,
-            aliasing_threshold,
-        );
+        self.clip_state
+            .push_clip_path(path, &mut self.strip_generator, fill_rule, transform);
     }
 
     /// Push a rectangular clip path in viewport coordinates.
@@ -146,7 +142,12 @@ impl ViewportState {
             self.strip_generator.height(),
         ));
         // TODO: Use a pool of strip generators.
-        let filter_generator = StripGenerator::new(viewport.width(), viewport.height(), self.level);
+        let filter_generator = StripGenerator::new(
+            viewport.width(),
+            viewport.height(),
+            self.level,
+            self.aliasing_threshold,
+        );
         let parent_generator = core::mem::replace(&mut self.strip_generator, filter_generator);
         self.strip_generator_stack.push(parent_generator);
 

@@ -19,6 +19,8 @@ This release has an [MSRV][] of 1.89.
 ### Changed
 
 - Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing.
+- Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. ([#2121][] by [@LaurenzV][])
+- Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. Their methods take the paint and transform as arguments, `GlyphRunBuilder::new` takes the `Paint` of the run, `AtlasPaint` has been removed, and `AtlasCommand` records the paint and transform of each command. ([#2121][] by [@LaurenzV][])
 
 ### Fixed
 
@@ -134,6 +136,7 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#2049]: https://github.com/linebender/vello/pull/2049
 [#2050]: https://github.com/linebender/vello/pull/2050
 [#2102]: https://github.com/linebender/vello/pull/2102
+[#2121]: https://github.com/linebender/vello/pull/2121
 [#2127]: https://github.com/linebender/vello/pull/2127
 
 [Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.6.0...HEAD

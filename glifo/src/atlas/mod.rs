@@ -24,6 +24,6 @@ pub use cache::{
     AtlasConfig, GLYPH_PADDING, GlyphAtlas, GlyphCacheConfig, ImageCache, PendingBitmapUpload,
     PendingClearRect,
 };
-pub use commands::{AtlasCommand, AtlasCommandRecorder, AtlasPaint};
+pub use commands::{AtlasCommand, AtlasCommandRecorder};
 pub use key::GlyphCacheKey;
 pub use region::{AtlasSlot, RasterMetrics};
