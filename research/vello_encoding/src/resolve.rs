@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use bytemuck::{Pod, Zeroable};
+use peniko::color::{ColorSpaceTag, HueDirection};
 use peniko::{Extend, ImageData, InterpolationAlphaSpace};
 use std::ops::Range;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use super::{DrawTag, Encoding, PathTag, StreamOffsets, Style, Transform};
 
 use crate::glyph_cache::GlyphCache;
 use crate::image_cache::{ImageCache, Images};
-use crate::ramp_cache::{RampCache, Ramps};
+use crate::ramp_cache::{RampCache, RampInterpolation, Ramps};
 
 /// Layout of a packed encoding.
 #[derive(Clone, Copy, Debug, Default, Zeroable, Pod)]
@@ -423,9 +424,15 @@ impl Resolver {
                     stops,
                     extend,
                     interpolation_alpha_space,
+                    interpolation_color_space,
+                    hue_direction,
                 } => {
                     let ramp_id = self.ramp_cache.add(
-                        *interpolation_alpha_space,
+                        RampInterpolation {
+                            color_space: *interpolation_color_space,
+                            alpha_space: *interpolation_alpha_space,
+                            hue_direction: *hue_direction,
+                        },
                         &resources.color_stops[stops.clone()],
                     );
                     self.patches.push(ResolvedPatch::Ramp {
@@ -556,11 +563,16 @@ pub enum Patch {
         /// Byte offset to the ramp id in the draw data stream.
         draw_data_offset: usize,
         /// Range of the gradient stops in the resource set.
+        /// An empty range yields a transparent ramp, and a single stop yields a solid ramp.
         stops: Range<usize>,
         /// Extend mode for the gradient.
         extend: Extend,
         /// Interpolation alpha space for the gradient.
         interpolation_alpha_space: InterpolationAlphaSpace,
+        /// Color space for interpolating the stops.
+        interpolation_color_space: ColorSpaceTag,
+        /// Hue direction when interpolating in a cylindrical color space.
+        hue_direction: HueDirection,
     },
     /// Glyph run resource.
     GlyphRun {
@@ -681,6 +693,52 @@ mod tests {
         let mut encoding = Encoding::new();
         encoding.encode_image(&ImageBrush::new(image), 1.0);
         encoding
+    }
+
+    #[test]
+    fn singleton_ramp_patch_resolves_to_a_solid_ramp() {
+        use crate::DrawLinearGradient;
+        use peniko::ColorStop;
+        use peniko::color::palette::css;
+
+        let mut encoding = Encoding::new();
+        encoding.encode_linear_gradient(
+            DrawLinearGradient {
+                index: 0,
+                p0: [0.0, 0.0],
+                p1: [1.0, 0.0],
+            },
+            [
+                ColorStop {
+                    offset: 0.0,
+                    color: css::RED.into(),
+                },
+                ColorStop {
+                    offset: 1.0,
+                    color: css::BLUE.into(),
+                },
+            ]
+            .into_iter(),
+            1.0,
+            Extend::Pad,
+            InterpolationAlphaSpace::Premultiplied,
+        );
+        let Patch::Ramp {
+            stops,
+            interpolation_color_space,
+            ..
+        } = &mut encoding.resources.patches[0]
+        else {
+            panic!("expected a ramp patch");
+        };
+        *stops = 0..1;
+        *interpolation_color_space = ColorSpaceTag::LinearSrgb;
+
+        let mut resolver = Resolver::new();
+        let (_, ramps, _) = resolver.resolve(&encoding, &mut Vec::new());
+        let red = css::RED.premultiply().to_rgba8().to_u32();
+        assert_eq!(ramps.height, 1);
+        assert!(ramps.data.iter().all(|&sample| sample == red));
     }
 
     #[test]

@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Fixed
+
+- Gradients now honor their interpolation color space and hue direction. When constructing `vello_encoding::Patch::Ramp` directly, set `interpolation_color_space` and `hue_direction`. Use `ColorSpaceTag::Srgb` and `HueDirection::default()` to retain the previous behavior.
+
 ## [0.12.1][] - 2026-12-07
 
 This release has an [MSRV][] of 1.89.

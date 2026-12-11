@@ -397,6 +397,101 @@ fn test_gradient_color_alpha_unpremultiplied() {
         .assert_mean_less_than(0.001);
 }
 
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn gradient_interpolation_color_space() {
+    use vello::peniko::Fill;
+    use vello::peniko::color::ColorSpaceTag;
+
+    let gradient = Gradient::new_linear((0.0, 0.0), (62.0, 0.0))
+        .with_stops([palette::css::BLACK, palette::css::WHITE]);
+    let mut scene = Scene::new();
+    scene.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        &gradient,
+        None,
+        &Rect::new(0.0, 0.0, 64.0, 8.0),
+    );
+    let mut fragment = Scene::new();
+    fragment.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        &gradient.with_interpolation_cs(ColorSpaceTag::LinearSrgb),
+        None,
+        &Rect::new(0.0, 8.0, 64.0, 16.0),
+    );
+    scene.append(&fragment, None);
+
+    let params = TestParams::new("gradient_interpolation_color_space", 64, 16);
+    let image = vello_research_tests::render_then_debug_sync(&scene, &params).unwrap();
+    let pixels = image.data.as_ref().as_chunks::<4>().0;
+    // Linear intensity 0.5 encodes to about 188 in sRGB.
+    for (row, expected) in [(4, 128), (12, 188)] {
+        let pixel = pixels[row * 64 + 31];
+        assert!(
+            pixel[..3].iter().all(|value| value.abs_diff(expected) <= 2) && pixel[3] == 255,
+            "expected opaque gray {expected} at row {row}, got {pixel:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn gradient_pad_preserves_coincident_stops_at_both_ends() {
+    use palette::css::{BLUE, LIME, RED, YELLOW};
+    use vello::peniko::Fill;
+    use vello::peniko::color::ColorSpaceTag;
+
+    let gradient = Gradient::new_linear((8.0, 0.0), (48.0, 0.0))
+        .with_extend(Extend::Pad)
+        .with_stops([
+            (0.0, RED),
+            (0.0, BLUE),
+            (0.5, BLUE),
+            (0.5, LIME),
+            (1.0, LIME),
+            (1.0, YELLOW),
+        ]);
+    let mut scene = Scene::new();
+    let spaces = [ColorSpaceTag::Srgb, ColorSpaceTag::LinearSrgb];
+    for (index, color_space) in spaces.into_iter().enumerate() {
+        let y = index as f64 * 4.0;
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &gradient.clone().with_interpolation_cs(color_space),
+            None,
+            &Rect::new(0.0, y, 56.0, y + 4.0),
+        );
+    }
+    let params = TestParams::new(
+        "gradient_pad_preserves_coincident_stops_at_both_ends",
+        56,
+        8,
+    );
+    let image = vello_research_tests::render_then_debug_sync(&scene, &params).unwrap();
+    let pixels = image.data.as_ref().as_chunks::<4>().0;
+    for (index, color_space) in spaces.into_iter().enumerate() {
+        let y = index * 4 + 1;
+        for (x, color) in [
+            (2, RED),
+            (12, BLUE),
+            (27, BLUE),
+            (29, LIME),
+            (44, LIME),
+            (52, YELLOW),
+        ] {
+            let [r, g, b, a] = pixels[y * 56 + x];
+            assert_eq!(
+                vello::peniko::color::Rgba8 { r, g, b, a },
+                color.to_rgba8(),
+                "color at x={x} in {color_space:?}"
+            );
+        }
+    }
+}
+
 /// Test created from <https://github.com/linebender/vello/issues/680>
 fn many_bins(use_cpu: bool) {
     let mut scene = Scene::new();
