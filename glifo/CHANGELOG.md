@@ -22,7 +22,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. ([#2121][] by [@LaurenzV][])
 - Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. `DrawSink::fill` takes a `FillDraw` and replaces `set_transform`, `set_paint`, `set_paint_transform`, `fill_path` and `fill_rect`. `push_clip_layer` and `push_clip` take a `Clip` and a transform, `push_clip` replaces `push_clip_path` and `push_clip_rect`, and `pop_clip_path` has been renamed to `pop_clip`. `GlyphRenderer::stroke` takes a `StrokeDraw` and replaces `stroke_path`, and the state methods of `GlyphRenderer` have been removed. ([#2121][] by [@LaurenzV][])
 - Breaking change: `GlyphRunBuilder::new` takes the paint of the run as a `PaintRef` instead of its paint transform. `AtlasPaint` has been removed, `AtlasCommand` records the paint and transform of each command, and `AtlasCommand::PopClipPath` has been renamed to `PopClip`. ([#2121][] by [@LaurenzV][])
-- Breaking change: `DrawSink::push_blend_layer` has been renamed to `push_layer`, and `AtlasCommand::PushBlendLayer` to `PushLayer`.
+- Breaking change: `DrawSink` mirrors the COLR imaging model. `push_clip_layer` has been removed, `push_clip` and `pop_clip` are required, and `push_blend_layer` has been renamed to `push_layer`, with matching changes to `AtlasCommand`. ([#2166][] by [@LaurenzV][])
 
 ### Fixed
 
@@ -140,6 +140,7 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2127]: https://github.com/linebender/vello/pull/2127
+[#2166]: https://github.com/linebender/vello/pull/2166
 
 [Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.6.0...HEAD
 [0.6.0]: https://github.com/linebender/vello/compare/glifo-v0.5.0...glifo-v0.6.0

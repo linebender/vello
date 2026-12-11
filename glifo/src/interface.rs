@@ -15,32 +15,14 @@ use vello_common::paint::ImageSource;
 pub trait DrawSink {
     /// Fill a shape.
     fn fill(&mut self, draw: FillDraw<'_>);
-    // TODO: `push/pop_clip_layer` are only needed temporarily for Vello renderers so the impact of
-    // destructive blend modes can be limited to a smaller area. Once the limitation is lifted,
-    // we can remove this method and just use `push_clip` and `push_layer`.
-    /// Push a clip layer.
-    fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine);
-    /// Push a clip shape.
-    ///
-    /// This method _can_ be implemented in terms of `push_clip_layer` without losing correctness.
-    /// However, clients are allowed to choose a more efficient clipping implementation that
-    /// doesn't require pushing an isolated layer.
-    ///
-    /// When providing a custom implementation of this method, the `pop_clip` method also
-    /// needs to be overridden correspondingly.
-    fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
-        self.push_clip_layer(clip, transform);
-    }
-    /// Push a blend/compositing layer.
+    /// Push a clip path.
+    fn push_clip(&mut self, clip: Clip<'_>, transform: Affine);
+    /// Pop the most recent clip path.
+    fn pop_clip(&mut self);
+    /// Push an isolated layer that is composited with `blend_mode` when popped.
     fn push_layer(&mut self, blend_mode: BlendMode);
-    /// Pop the most recent clip or blend layer.
+    /// Pop the most recent layer.
     fn pop_layer(&mut self);
-    /// Pop the most recent clip shape.
-    ///
-    /// See the documentation for [`DrawSink::push_clip`].
-    fn pop_clip(&mut self) {
-        self.pop_layer();
-    }
     /// Width of the surface.
     fn width(&self) -> u16;
     /// Height of the surface.

@@ -381,14 +381,13 @@ impl DrawSink for GlyphTarget<'_> {
     }
 
     #[inline]
-    fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
-        let layer = Layer::default().with_clip(clip);
-        self.ctx.push_layer(layer, transform);
+    fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
+        self.ctx.push_clip(clip, transform);
     }
 
     #[inline]
-    fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
-        self.ctx.push_clip(clip, transform);
+    fn pop_clip(&mut self) {
+        self.ctx.pop_clip();
     }
 
     #[inline]
@@ -400,11 +399,6 @@ impl DrawSink for GlyphTarget<'_> {
     #[inline]
     fn pop_layer(&mut self) {
         self.ctx.pop_layer();
-    }
-
-    #[inline]
-    fn pop_clip(&mut self) {
-        self.ctx.pop_clip();
     }
 
     #[inline]

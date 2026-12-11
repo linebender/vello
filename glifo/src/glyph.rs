@@ -2009,12 +2009,6 @@ pub(crate) struct OutlinePath {
 }
 
 impl OutlinePath {
-    pub(crate) fn new() -> Self {
-        Self {
-            path: BezPath::new(),
-        }
-    }
-
     pub(crate) fn reuse(&mut self) {
         self.path.truncate(0);
     }
@@ -2588,7 +2582,9 @@ mod tests {
             }
         }
 
-        fn push_clip_layer(&mut self, _clip: Clip<'_>, _transform: Affine) {}
+        fn push_clip(&mut self, _clip: Clip<'_>, _transform: Affine) {}
+
+        fn pop_clip(&mut self) {}
 
         fn push_layer(&mut self, _blend_mode: BlendMode) {}
 
