@@ -472,6 +472,25 @@ fn filter_drop_shadow_offscreen_bottom_right(ctx: &mut impl Renderer) {
     ctx.pop_layer();
 }
 
+// Make sure drop shadows don't fade out at the top/left edge of the viewport.
+#[vello_test(skip_multithreaded, gpu_tolerance = 1, width = 100, height = 100)]
+fn filter_drop_shadow_offscreen_top_left(ctx: &mut impl Renderer) {
+    let filter = Filter::from_primitive(FilterPrimitive::DropShadow {
+        dx: -8.0,
+        dy: -8.0,
+        std_deviation: 2.0,
+        color: AlphaColor::from_rgba8(128, 128, 128, 255),
+        edge_mode: EdgeMode::None,
+    });
+
+    ctx.push_filter_layer(filter, Affine::IDENTITY);
+    ctx.fill(FillDraw::new(
+        Rect::new(-50.0, -50.0, 50.0, 50.0),
+        AlphaColor::from_rgba8(0, 0, 255, 128),
+    ));
+    ctx.pop_layer();
+}
+
 #[vello_test(skip_multithreaded, gpu_tolerance = 1)]
 fn filter_nested_offscreen_pulled_in(ctx: &mut impl Renderer) {
     ctx.push_filter_layer(
