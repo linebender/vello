@@ -665,7 +665,9 @@ mod tests {
         encoded
             .iter()
             .map(|paint| match paint {
-                EncodedPaint::Image(image) => encode_native_image_paint(image, 8, 8)
+                EncodedPaint::Image(image) => Some(image)
+                    .filter(|image| matches!(image.source, ImageSource::ExternalTexture { .. }))
+                    .and_then(|image| encode_native_image_paint(image, 8, 8))
                     .unwrap_or_else(|| GpuEncodedPaint::Image(GpuEncodedImage::zeroed())),
                 _ => unreachable!("draw tests only use image paints"),
             })

@@ -137,7 +137,8 @@ struct Config {
 // │   └── payload = [x, y] scene coordinates
 // │
 // ├── paint_type = 6 (PAINT_TYPE_NATIVE_IMAGE) - Native image sampling
-// │   ├── payload = [x, y] scene coordinates in vertex shader; image opacity in fragment shader
+// │   ├── payload = [x, y] scene coordinates in vertex shader; image opacity and flags in
+// │   │   fragment shader
 // │
 // ├── paint_type = 7 (PAINT_TYPE_WGPU_EXTERNAL_TEXTURE) - `wgpu::ExternalTexture` sampling
 // │   ├── payload = same as PAINT_TYPE_NATIVE_IMAGE
@@ -411,8 +412,11 @@ fn fs_main(
             case PAINT_TYPE_SOLID { final_color = unpack4x8unorm(payload); }
             case PAINT_TYPE_NATIVE_IMAGE {
                 final_color = sample_native_image_paint(
+                        encoded_paints_texture,
+                        config.encoded_paints_tex_width_bits,
                         external_texture_0,
                         external_sampler_0,
+                        paint_and_rect_flag,
                         payload,
                         sample_xy,
                     );

@@ -686,15 +686,30 @@ fn glyphs_transform_composition_rows_outline_hinted(ctx: &mut impl Renderer, ena
 
 // Next two tests require high tolerance on CPU likely due to having to use bicubic interpolation, since
 // we downscale a lot.
+//
+// On GPU, bitmap glyphs are filtered by the hardware, whose interpolation weights have limited
+// precision.
 
-#[vello_test(width = 210, height = 410, glyph, cpu_u8_tolerance = 3)]
+#[vello_test(
+    width = 210,
+    height = 410,
+    glyph,
+    cpu_u8_tolerance = 3,
+    gpu_tolerance = 1
+)]
 fn glyphs_transform_composition_rows_bitmap(ctx: &mut impl Renderer, enable_caching: bool) {
     render_transform_composition_rows(ctx, enable_caching, false, 100.0, BLACK, |font_size| {
         layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size)
     });
 }
 
-#[vello_test(width = 210, height = 410, glyph, cpu_u8_tolerance = 3)]
+#[vello_test(
+    width = 210,
+    height = 410,
+    glyph,
+    cpu_u8_tolerance = 3,
+    gpu_tolerance = 1
+)]
 fn glyphs_transform_composition_rows_bitmap_hinted(ctx: &mut impl Renderer, enable_caching: bool) {
     render_transform_composition_rows(ctx, enable_caching, true, 100.0, BLACK, |font_size| {
         layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size)
@@ -759,7 +774,14 @@ fn glyphs_small_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
-#[vello_test(width = 250, height = 70, glyph, cpu_u8_tolerance = 1)]
+// See `glyphs_transform_composition_rows_bitmap` for the GPU tolerance.
+#[vello_test(
+    width = 250,
+    height = 70,
+    glyph,
+    cpu_u8_tolerance = 1,
+    gpu_tolerance = 1
+)]
 fn glyphs_bitmap_noto(ctx: &mut impl Renderer, enable_caching: bool) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
@@ -1001,7 +1023,8 @@ fn glyphs_colr_twemoji_edge_aliasing(ctx: &mut impl Renderer, enable_caching: bo
         .unwrap();
 }
 
-#[vello_test(width = 250, height = 70, cpu_u8_tolerance = 1)]
+// See `glyphs_transform_composition_rows_bitmap` for the GPU tolerance.
+#[vello_test(width = 250, height = 70, cpu_u8_tolerance = 1, gpu_tolerance = 1)]
 fn glyphs_bitmap_noto_stroked(ctx: &mut impl Renderer) {
     let font_size: f32 = 50_f32;
     let (font, glyphs) = layout_glyphs_noto_cbtf("✅👀🎉🤠", font_size);
@@ -1055,6 +1078,65 @@ fn glyphs_bitmap_sbix_provided(ctx: &mut impl Renderer, enable_caching: bool) {
         include_bytes!("../../assets/sbix/sbix.ttf"),
         Some(&red_blue_swapped_image),
     );
+}
+
+/// Supplies an opaque blue image for the first PNG glyph of the sbix test font, and an opaque
+/// red one for every other glyph.
+fn solid_blue_or_red_image(request: &BitmapGlyphRequest<'_>) -> BitmapGlyphImage {
+    let size = Pixmap::from_png(Cursor::new(request.png_data)).unwrap();
+    let color = if request.key.glyph_id == 2 {
+        [0, 0, 255, 255]
+    } else {
+        [255, 0, 0, 255]
+    };
+    let pixels = color.repeat(usize::from(size.width()) * usize::from(size.height()));
+    BitmapGlyphImage::Ready(Arc::new(Pixmap::from_parts(
+        pixels,
+        size.width(),
+        size.height(),
+        PixelMetadata::default(),
+    )))
+}
+
+/// Each blue rectangle must stay purely blue and each red one purely red, fading only into the
+/// white background.
+///
+/// The glyph images are neighbors in the image atlas of the GPU renderer, and are drawn much
+/// smaller than their pixel size at fractional positions. A partially covered pixel at the edge
+/// of a glyph is then sampled several texels outside of the glyph's image, where the atlas holds
+/// transparent padding and then the other color.
+///
+/// The glyphs are not cached in the glyph atlas, because the CPU renderer doesn't confine cached
+/// glyphs to their atlas slot, so it can't provide the reference for them.
+#[vello_test(width = 120, height = 64)]
+fn glyphs_bitmap_downscaled_atlas_neighbors(ctx: &mut impl Renderer) {
+    let font = FontData::new(
+        Blob::new(Arc::new(include_bytes!("../../assets/sbix/sbix.ttf"))),
+        0,
+    );
+    ctx.set_paint(WHITE);
+    ctx.fill_rect(&Rect::new(0.0, 0.0, 120.0, 64.0));
+
+    let placements = [
+        (3.0_f32, 4.3),
+        (4.0, 14.25),
+        (5.0, 26.1),
+        (6.0, 40.4),
+        (8.0, 56.2),
+        (12.0, 76.35),
+        (16.0, 98.15),
+    ];
+    for (font_size, x) in placements {
+        for (id, baseline) in [(2, 30.3), (3, 61.6)] {
+            ctx.set_transform(Affine::translate((x, baseline)));
+            ctx.glyph_run(&font)
+                .font_size(font_size)
+                .hint(false)
+                .bitmap_provider(&solid_blue_or_red_image)
+                .fill_glyphs(iter::once(Glyph { id, x: 0.0, y: 0.0 }))
+                .unwrap();
+        }
+    }
 }
 
 fn draw_sbix_grid(ctx: &mut impl Renderer, enable_caching: bool, font_data: &'static [u8]) {

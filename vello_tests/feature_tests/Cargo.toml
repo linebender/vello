@@ -15,6 +15,7 @@ name = "features"
 path = "tests/features.rs"
 
 [dependencies]
+glifo = { workspace = true, features = ["png"] }
 vello_common = { workspace = true, features = ["std", "png", "probe"] }
 vello_gpu = { workspace = true, default-features = false, features = ["probe", "text"] }
 vello_test_support = { workspace = true }
@@ -23,6 +24,7 @@ vello_test_support = { workspace = true }
 vello_cpu = { version = "0.5.0", path = "../../vello_cpu", default-features = false, features = [
     "std",
     "f32_pipeline",
+    "text",
 ] }
 wgpu = { workspace = true, default-features = true, optional = true }
 pollster = { workspace = true, optional = true }

@@ -51,10 +51,12 @@ preprocessing and GPU rendering:
 - `blurred_rounded_rect` (enabled by default): Enables rendering of blurred
   rounded rectangles.
 - `full_image_support` (enabled by default): If this feature is disabled, only
-  external textures using `TextureRegion::Full` with nearest or bilinear
-  sampling and opacity are supported. Enabling this feature also adds support
-  for pixmap images, glyph atlas caching, bicubic sampling, cropped external
-  textures, and colored or alpha-mask tints.
+  external textures using `TextureRegion::Full` and pixmap images using
+  `Extend::Pad` are supported, with nearest or bilinear sampling and opacity.
+  This includes bitmap glyphs drawn without glyph atlas caching. Enabling
+  this feature also adds support for repeated and reflected pixmap images,
+  glyph atlas caching, bicubic sampling, cropped external textures, and
+  colored or alpha-mask tints.
 - `gradient_sweep` (enabled by default): Enables rendering of sweep gradients
 - `wgpu_external_texture` (enabled by default): Adds a WGSL `texture_external`
   binding when the wgpu device has `wgpu::Features::EXTERNAL_TEXTURE` enabled,

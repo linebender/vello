@@ -4774,6 +4774,7 @@ dependencies = [
 name = "vello_gpu_feature_tests"
 version = "0.0.0"
 dependencies = [
+ "glifo",
  "pollster",
  "vello_common",
  "vello_cpu",

@@ -1081,7 +1081,7 @@ fn assert_paint_supported(paint: &PaintType, tint: Option<Tint>) {
         ),
         PaintType::Image(image) => assert!(
             cfg!(feature = "full_image_support")
-                || crate::paint::supports_native_image(&image.image, image.sampler.quality, tint),
+                || crate::paint::supports_native_image(&image.image, &image.sampler, tint),
             "extended image sampling requires the `full_image_support` feature"
         ),
     }
@@ -1251,5 +1251,61 @@ mod tests {
             .unwrap();
 
         assert!(resources.glyph_resources.is_some());
+    }
+
+    #[cfg(not(feature = "full_image_support"))]
+    mod without_full_image_support {
+        use crate::Scene;
+        use alloc::sync::Arc;
+        use vello_common::kurbo::Rect;
+        use vello_common::paint::{Image, ImageSource, Tint, TintMode};
+        use vello_common::peniko::{Color, Extend, ImageQuality, ImageSampler};
+        use vello_common::pixmap::Pixmap;
+
+        fn pixmap_image(extend: Extend) -> Image {
+            Image {
+                image: ImageSource::Pixmap(Arc::new(Pixmap::new(4, 4))),
+                sampler: ImageSampler {
+                    x_extend: extend,
+                    y_extend: extend,
+                    quality: ImageQuality::Medium,
+                    alpha: 0.5,
+                },
+            }
+        }
+
+        #[test]
+        fn pad_extended_pixmaps_with_opacity_are_supported() {
+            let mut scene = Scene::new(10, 10);
+            scene.set_paint(pixmap_image(Extend::Pad));
+            scene.set_tint(Some(Tint {
+                color: Color::WHITE.with_alpha(0.5),
+                mode: TintMode::Multiply,
+            }));
+            scene.fill_rect(&Rect::new(0.0, 0.0, 8.0, 8.0));
+
+            assert_eq!(scene.encoded_paints.len(), 1);
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "extended image sampling requires the `full_image_support` feature"
+        )]
+        fn repeated_pixmaps_require_full_image_support() {
+            Scene::new(10, 10).set_paint(pixmap_image(Extend::Repeat));
+        }
+
+        #[test]
+        #[should_panic(
+            expected = "extended image sampling requires the `full_image_support` feature"
+        )]
+        fn alpha_mask_tinted_pixmaps_require_full_image_support() {
+            let mut scene = Scene::new(10, 10);
+            scene.set_paint(pixmap_image(Extend::Pad));
+            scene.set_tint(Some(Tint {
+                color: Color::BLACK,
+                mode: TintMode::AlphaMask,
+            }));
+        }
     }
 }
