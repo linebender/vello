@@ -40,8 +40,6 @@ import package::helpers::gradient::sample_radial_gradient;
 @if(gradient_sweep)
 import package::helpers::gradient::sample_sweep_gradient;
 import package::helpers::geometry::{pixel_to_ndc, quad_corner, rect_coverage};
-@if(full_image_support)
-import package::helpers::image::{get_image_transform, get_image_translate};
 import package::helpers::image::{
     get_native_image_opacity,
     get_native_image_transform,
@@ -201,6 +199,8 @@ struct VertexOutput {
     // Zero for normal strips.
     @interpolate(flat)
     @location(5) rect_frac: u32,
+    @interpolate(flat)
+    @location(6) view_offset: vec2<f32>,
     // Normalized device coordinates (NDC) for the current vertex
     @builtin(position) position: vec4<f32>,
 }
@@ -255,10 +255,11 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32, instance: StripInstance)
     }
     // Calculate the pixel coordinates of the current vertex within the strip.
     // Don't forget to apply the strip offset!
-    let pixel = vec2<f32>(
-            f32(i32(x0) + config.strip_offset_x) + x * f32(width),
-            f32(i32(y0) + config.strip_offset_y) + y * f32(height),
+    let origin = vec2<f32>(
+            f32(i32(x0) + config.strip_offset_x),
+            f32(i32(y0) + config.strip_offset_y),
         );
+    let pixel = origin + vec2<f32>(x * f32(width), y * f32(height));
     // Convert pixel coordinates to normalized device coordinates (NDC)
     // NDC ranges from -1 to 1, with (0,0) at the center of the viewport
     let ndc = pixel_to_ndc(pixel, vec2<f32>(f32(config.width), f32(config.height)));
@@ -293,34 +294,7 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32, instance: StripInstance)
                 out.payload = get_native_image_opacity(image_texel1);
             }
             @if(full_image_support)
-            case PAINT_TYPE_IMAGE {
-                let paint_tex_idx = instance.paint_and_rect_flag & PAINT_TEXTURE_INDEX_MASK;
-                let image_texel0 = load_encoded_paint_texel(
-                        encoded_paints_texture,
-                        config.encoded_paints_tex_width_bits,
-                        paint_tex_idx,
-                        0u,
-                    );
-                let image_texel1 = load_encoded_paint_texel(
-                        encoded_paints_texture,
-                        config.encoded_paints_tex_width_bits,
-                        paint_tex_idx,
-                        1u,
-                    );
-                let image_texel2 = load_encoded_paint_texel(
-                        encoded_paints_texture,
-                        config.encoded_paints_tex_width_bits,
-                        paint_tex_idx,
-                        2u,
-                    );
-                // Use view coordinates for image sampling (always in global view space)
-                let pos = vec2<f32>(
-                        f32(scene_strip.x) + x * f32(width),
-                        f32(scene_strip.y) + y * f32(height),
-                    );
-                out.sample_xy = get_image_translate(image_texel1, image_texel2)
-                    + get_image_transform(image_texel0, image_texel1) * pos;
-            }
+            case PAINT_TYPE_IMAGE { out.view_offset = origin - vec2<f32>(scene_strip); }
             case PAINT_TYPE_LINEAR_GRADIENT, PAINT_TYPE_RADIAL_GRADIENT {
                 out.sample_xy = get_gradient_sample_xy(
                         encoded_paints_texture,
@@ -357,7 +331,7 @@ fn vs_main(@builtin(vertex_index) in_vertex_index: u32, instance: StripInstance)
         }
     } else if color_source == COLOR_SOURCE_LAYER {
         let source = unpack_u16_pair(instance.payload);
-        out.sample_xy = vec2<f32>(f32(source.x) + x * f32(width), f32(source.y) + y * f32(height));
+        out.view_offset = origin - vec2<f32>(source);
     }
 
     let col_offset = select(f32(instance.col_idx_or_rect_frac), 0.0, is_rect);
@@ -392,6 +366,8 @@ fn fs_main(
     @location(4) payload: u32,
     @interpolate(flat)
     @location(5) rect_frac: u32,
+    @interpolate(flat)
+    @location(6) view_offset: vec2<f32>,
     @builtin(position) position: vec4<f32>,
 ) -> @location(0) vec4<f32> {
     var alpha = 1.0;
@@ -407,7 +383,7 @@ fn fs_main(
     if color_source == COLOR_SOURCE_PAYLOAD {
         let paint_type = (paint_and_rect_flag >> 26u) & 0x7u;
 
-        // in.payload encodes a color for PAINT_TYPE_SOLID or sample_xy for PAINT_TYPE_IMAGE or opacity for PAINT_TYPE_NATIVE_IMAGE
+        // in.payload encodes a color for PAINT_TYPE_SOLID or opacity for PAINT_TYPE_NATIVE_IMAGE
         switch paint_type {
             case PAINT_TYPE_SOLID { final_color = unpack4x8unorm(payload); }
             case PAINT_TYPE_NATIVE_IMAGE {
@@ -437,7 +413,7 @@ fn fs_main(
                         config.encoded_paints_tex_width_bits,
                         external_texture_0,
                         paint_and_rect_flag,
-                        sample_xy,
+                        position.xy - view_offset,
                     );
             }
             case PAINT_TYPE_LINEAR_GRADIENT {
@@ -481,7 +457,8 @@ fn fs_main(
         }
     } else if color_source == COLOR_SOURCE_LAYER {
         let layer_opacity = f32(paint_and_rect_flag & 0xffu) * (1.0 / 255.0);
-        final_color = layer_opacity * textureLoad(layer_input_texture, vec2<i32>(sample_xy), 0);
+        final_color = layer_opacity
+            * textureLoad(layer_input_texture, vec2<i32>(position.xy - view_offset), 0);
     } else {
         final_color = vec4<f32>(0.0);
     }
