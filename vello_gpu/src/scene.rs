@@ -424,6 +424,10 @@ impl Scene {
     ///
     /// See the explanation in the [clipping](https://github.com/linebender/vello/tree/main/vello_cpu/examples)
     /// example for how this method differs from clip layers.
+    ///
+    /// A rectangle that stays axis-aligned under `transform` and has no aliasing threshold is
+    /// intersected exactly, so clipping twice at the same fractional edge keeps that edge's
+    /// coverage. Other clips multiply their coverage.
     pub fn push_clip<'a>(&mut self, clip: impl Into<Clip<'a>>, transform: Affine) {
         let clip = clip.into();
         match clip.shape {
