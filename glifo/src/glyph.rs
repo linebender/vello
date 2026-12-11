@@ -2590,7 +2590,7 @@ mod tests {
 
         fn push_clip_layer(&mut self, _clip: Clip<'_>, _transform: Affine) {}
 
-        fn push_blend_layer(&mut self, _blend_mode: BlendMode) {}
+        fn push_layer(&mut self, _blend_mode: BlendMode) {}
 
         fn pop_layer(&mut self) {}
 

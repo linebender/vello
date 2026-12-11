@@ -41,7 +41,7 @@ pub enum AtlasCommand {
     /// Push a rectangular clip path.
     PushClipRect(Rect, Affine),
     /// Push a blend/compositing layer.
-    PushBlendLayer(BlendMode),
+    PushLayer(BlendMode),
     /// Pop the most recent clip or blend layer.
     PopLayer,
     /// Pop the most recent clip shape.
@@ -123,8 +123,8 @@ impl DrawSink for AtlasCommandRecorder {
     }
 
     #[inline]
-    fn push_blend_layer(&mut self, blend_mode: BlendMode) {
-        self.commands.push(AtlasCommand::PushBlendLayer(blend_mode));
+    fn push_layer(&mut self, blend_mode: BlendMode) {
+        self.commands.push(AtlasCommand::PushLayer(blend_mode));
     }
 
     #[inline]

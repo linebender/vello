@@ -292,7 +292,7 @@ fn render_uncached_colr_glyph(
         renderer.push_clip(Clip::new(glyph.area), outline_transform);
     }
     if blend_layer {
-        renderer.push_blend_layer(paint.blend_mode);
+        renderer.push_layer(paint.blend_mode);
     }
 
     // TODO: Maybe ColrPainter can be reused across glyphs?
@@ -677,7 +677,7 @@ pub fn replay_atlas_commands(commands: &mut Vec<AtlasCommand>, target: &mut impl
             AtlasCommand::PushClipLayer(c, t) => target.push_clip_layer(Clip::new(&*c), t),
             AtlasCommand::PushClipPath(c, t) => target.push_clip(Clip::new(&*c), t),
             AtlasCommand::PushClipRect(r, t) => target.push_clip(Clip::new(r), t),
-            AtlasCommand::PushBlendLayer(m) => target.push_blend_layer(m),
+            AtlasCommand::PushLayer(m) => target.push_layer(m),
             AtlasCommand::PopLayer => target.pop_layer(),
             AtlasCommand::PopClip => target.pop_clip(),
         }

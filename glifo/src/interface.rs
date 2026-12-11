@@ -17,7 +17,7 @@ pub trait DrawSink {
     fn fill(&mut self, draw: FillDraw<'_>);
     // TODO: `push/pop_clip_layer` are only needed temporarily for Vello renderers so the impact of
     // destructive blend modes can be limited to a smaller area. Once the limitation is lifted,
-    // we can remove this method and just use `push_clip` and `push_blend_layer`.
+    // we can remove this method and just use `push_clip` and `push_layer`.
     /// Push a clip layer.
     fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine);
     /// Push a clip shape.
@@ -32,7 +32,7 @@ pub trait DrawSink {
         self.push_clip_layer(clip, transform);
     }
     /// Push a blend/compositing layer.
-    fn push_blend_layer(&mut self, blend_mode: BlendMode);
+    fn push_layer(&mut self, blend_mode: BlendMode);
     /// Pop the most recent clip or blend layer.
     fn pop_layer(&mut self);
     /// Pop the most recent clip shape.

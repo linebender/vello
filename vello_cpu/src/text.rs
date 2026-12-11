@@ -392,7 +392,7 @@ impl DrawSink for GlyphTarget<'_> {
     }
 
     #[inline]
-    fn push_blend_layer(&mut self, blend_mode: BlendMode) {
+    fn push_layer(&mut self, blend_mode: BlendMode) {
         let layer = Layer::default().with_blend_mode(blend_mode);
         self.ctx.push_layer(layer, Affine::IDENTITY);
     }

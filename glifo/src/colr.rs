@@ -498,7 +498,7 @@ impl ColorPainter for ColrPainter<'_, '_> {
         let blend_mode = convert_composite_mode(composite_mode);
 
         if !self.skip_blend_layers {
-            self.painter.push_blend_layer(blend_mode);
+            self.painter.push_layer(blend_mode);
             self.stack.push(ColrStackEntry::BlendLayer);
         }
     }
