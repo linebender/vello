@@ -26,6 +26,7 @@ use vello_common::draw::{Clip, FillDraw, StrokeDraw};
 use vello_common::paint::{
     BrushRef, Image, ImageBrush, ImageSource, Paint, PaintRef, Tint, TintMode,
 };
+use vello_common::strip_generator::CoverageTransfer;
 
 pub(crate) fn context_color(paint: PaintRef<'_>) -> AlphaColor<Srgb> {
     match paint.brush {
@@ -70,6 +71,7 @@ pub(crate) fn fill_glyph(
                     glyph.scale,
                     transform,
                     paint_transform,
+                    glyph.coverage_transfer,
                 );
             }
             GlyphType::Bitmap(glyph) => {
@@ -108,6 +110,7 @@ pub(crate) fn fill_glyph(
                 glyph.scale,
                 transform,
                 paint_transform,
+                glyph.coverage_transfer,
             );
         }
         GlyphType::Bitmap(glyph) => {
@@ -222,10 +225,12 @@ fn fill_uncached_outline_glyph(
     scale: f64,
     outline_transform: Affine,
     paint_transform: Affine,
+    coverage_transfer: CoverageTransfer,
 ) {
     renderer.fill(
         FillDraw::new(path, paint.with_transform(paint_transform))
-            .with_transform(outline_transform.pre_scale(scale)),
+            .with_transform(outline_transform.pre_scale(scale))
+            .with_coverage_transfer(coverage_transfer),
     );
 }
 
@@ -373,6 +378,7 @@ fn render_outline_to_atlas(
     path: &Arc<BezPath>,
     scale: f64,
     subpixel_offset: f32,
+    coverage_transfer: CoverageTransfer,
     recorder: &mut AtlasCommandRecorder,
     atlas_slot: AtlasSlot,
     raster_metrics: RasterMetrics,
@@ -382,7 +388,11 @@ fn render_outline_to_atlas(
             atlas_slot.x as f64 - raster_metrics.bearing_x as f64 + subpixel_offset as f64,
             atlas_slot.y as f64 - raster_metrics.bearing_y as f64,
         ));
-    recorder.fill(FillDraw::new(&**path, BLACK).with_transform(outline_transform));
+    recorder.fill(
+        FillDraw::new(&**path, BLACK)
+            .with_transform(outline_transform)
+            .with_coverage_transfer(coverage_transfer),
+    );
 }
 
 /// Record COLR glyph draw commands into the atlas command recorder.
@@ -436,6 +446,7 @@ fn insert_and_render_outline(
     let raster_metrics = calculate_raster_metrics(&bounds);
 
     let subpixel_offset = subpixel_offset(cache_key.subpixel_x);
+    let coverage_transfer = cache_key.coverage_transfer;
 
     let Some((atlas_slot, recorder)) = glyph_atlas.insert(image_cache, cache_key, raster_metrics)
     else {
@@ -446,6 +457,7 @@ fn insert_and_render_outline(
         &glyph.path,
         glyph.scale,
         subpixel_offset,
+        coverage_transfer,
         recorder,
         atlas_slot,
         raster_metrics,
@@ -668,8 +680,12 @@ pub(crate) fn quality_for_skew(transform: &Affine) -> ImageQuality {
 pub fn replay_atlas_commands(commands: &mut Vec<AtlasCommand>, target: &mut impl DrawSink) {
     for cmd in commands.drain(..) {
         match cmd {
-            AtlasCommand::FillPath(p, paint, t) => {
-                target.fill(FillDraw::new(&*p, &paint).with_transform(t));
+            AtlasCommand::FillPath(p, paint, t, coverage_transfer) => {
+                target.fill(
+                    FillDraw::new(&*p, &paint)
+                        .with_transform(t)
+                        .with_coverage_transfer(coverage_transfer),
+                );
             }
             AtlasCommand::FillRect(r, paint, t) => {
                 target.fill(FillDraw::new(r, &paint).with_transform(t));

@@ -116,6 +116,7 @@ pub mod reexports {
         };
         pub use crate::pixmap::{PixelMetadata, Pixels, Pixmap};
         pub use crate::reset::ResetOptions;
+        pub use crate::strip_generator::CoverageTransfer;
         pub use crate::{color, kurbo, peniko};
         pub use fearless_simd::Level;
     }
