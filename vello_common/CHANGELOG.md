@@ -16,6 +16,7 @@ This release has an [MSRV][] of 1.89.
 
 - `Pixmap::from_parts` no longer panics when the capacity of `data` is not a multiple of 4. ([#2133][] by [@LaurenzV][])
 - Breaking change: `ClipState::push_root_viewport` takes the source padding of the filter layer instead of its source shift, and replaces the active clip with its bounds expanded by that padding. `ViewportState::push_root_viewport` and `ViewportState::pop_root_viewport` are replaced by `ViewportState::push_layer`, which also generates the layer's clip, and `ViewportState::pop_layer`. `ClipState::pop_root_viewport` no longer takes a strip generator. ([#2113][] by [@LaurenzV][])
+- Breaking change: In `ClipState`, and in a `ClipContext` made with the new `ClipContext::new_lazy`, rectangular clips pushed onto the viewport or onto another rectangular clip generate their strips lazily, for the tile rows of each path drawn through them. Their `PathDataRef` has empty strips and the rectangle in the new `lazy_rect` field, which `intersect` handles. `ClipContext::new` keeps the previous behavior. ([#1989][] by [@Thenewmanator15][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -328,6 +329,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [@nicoburns]: https://github.com/nicoburns
 [@taj-p]: https://github.com/taj-p
 [@theashraf]: https://github.com/theashraf
+[@Thenewmanator15]: https://github.com/Thenewmanator15
 [@tomcur]: https://github.com/tomcur
 [@tronical]: https://github.com/tronical
 [@upsuper]: https://github.com/upsuper
@@ -427,6 +429,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#1954]: https://github.com/linebender/vello/pull/1954
 [#1962]: https://github.com/linebender/vello/pull/1962
 [#1987]: https://github.com/linebender/vello/pull/1987
+[#1989]: https://github.com/linebender/vello/pull/1989
 [#1997]: https://github.com/linebender/vello/pull/1997
 [#2003]: https://github.com/linebender/vello/pull/2003
 [#2028]: https://github.com/linebender/vello/pull/2028
