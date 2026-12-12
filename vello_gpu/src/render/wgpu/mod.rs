@@ -426,17 +426,18 @@ impl Renderer {
     ) -> Result<(), RenderError> {
         self.resources.depth_cleared_this_frame = false;
         self.scene_preparer.gradient_cache.maintain();
+        let visible_scene = RectU16::visible_scene_bounds(
+            SizeU16::from_wh(scene.width(), scene.height()),
+            SizeU16::from_wh(render_size.width, render_size.height),
+            scene_offset,
+        );
         let current_allocations = self.current_allocations();
         let schedule = self.scene_preparer.prepare(
             scene,
             image_cache,
             pixmap_images,
             root_output_target,
-            RectU16::visible_scene_bounds(
-                scene.recorder.scene_size,
-                SizeU16::from_wh(render_size.width, render_size.height),
-                scene_offset,
-            ),
+            visible_scene,
             depth_view.is_some(),
             self.resources.texture_size,
             current_allocations,
@@ -478,6 +479,7 @@ impl Renderer {
             external_texture_bind_groups: HashMap::new(),
             scratch_buffers: &mut self.scene_preparer.scratch_buffers,
             root_load_op: wgpu::LoadOp::Load,
+            scene_scissor: visible_scene.map_or(RectU16::ZERO, |rect| rect.shift(scene_offset)),
         };
 
         ctx.init_root_clear(target_init, root_output_target);
