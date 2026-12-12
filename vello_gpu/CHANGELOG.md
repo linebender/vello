@@ -14,7 +14,7 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images.
+- Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. When a pixmap doesn't fit into the atlas, the pixmaps and then the cached glyphs that the scene doesn't draw are evicted to make room, and rendering fails with `RenderError::PixmapAtlasAllocation` if it doesn't fit even then. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images.
 - Pixmap images that use pad extend, nearest or bilinear sampling, and no tint other than opacity are sampled with the GPU's texture sampler, and no longer require the `full_image_support` feature. This includes bitmap glyphs drawn without glyph atlas caching.
 
 ### Changed
@@ -31,6 +31,8 @@ This release has an [MSRV][] of 1.89.
 
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
+- A render that fails after writing the scene's glyphs into the glyph atlas now ages the glyph cache like any other render, so that glyphs cached by a render that failed can be evicted once later renders no longer draw them. ([#2156][] by [@AdrianEddy][])
+- Rendering a scene keeps the cached glyphs that it draws in the glyph atlas, so that a scene encoded once and rendered every frame no longer fails with `RenderError::MissingAtlasEntry`, or draws other glyphs, after 65 to 128 renders. A scene that draws a glyph that is no longer cached now also fails with `RenderError::MissingAtlasEntry` when a pixmap took its slot. ([#2156][] by [@AdrianEddy][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -531,6 +533,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2113]: https://github.com/linebender/vello/pull/2113
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2150]: https://github.com/linebender/vello/pull/2150
+[#2156]: https://github.com/linebender/vello/pull/2156
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

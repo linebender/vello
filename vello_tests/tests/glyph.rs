@@ -785,6 +785,26 @@ fn glyphs_small_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
+/// A scene encoded once keeps its cached glyphs however often it is rendered.
+#[vello_test(width = 300, height = 70)]
+fn glyphs_cached_in_a_scene_rendered_many_times(ctx: &mut impl Renderer) {
+    let font_size = 50.0;
+    let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
+
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
+        .font_size(font_size)
+        .atlas_cache(true)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+    ctx.flush();
+    // Twice as many renders as a glyph that no scene uses stays cached for.
+    let config = glifo::GlyphCacheConfig::default();
+    for _ in 0..2 * (config.max_entry_age + config.eviction_frequency) {
+        ctx.render();
+    }
+}
+
 // See `glyphs_transform_composition_rows_bitmap` for the GPU tolerance.
 #[vello_test(
     width = 250,
