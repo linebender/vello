@@ -4,7 +4,7 @@
 //! The clear pass.
 
 use crate::render::wgpu::RenderTargetConfig;
-use crate::render::wgpu::passes::RendererContext;
+use crate::render::wgpu::passes::{RendererContext, draw_quads};
 use crate::{ClearSettings, render::common::GpuClearInstance, target::DrawPassTarget};
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::geometry::RectU16;
@@ -119,18 +119,13 @@ impl RendererContext<'_> {
     pub(crate) fn clear_pass_inner(&mut self, target: DrawPassTarget, settings: ClearSettings<'_>) {
         let color = settings.clear_color();
 
-        let view = match target {
-            DrawPassTarget::Root(_) => self.view,
-            DrawPassTarget::Layer(target) => self.resources.layer_view(target),
+        let (view, scissors) = match target {
+            DrawPassTarget::Root(_) => (self.view, self.root_scissors),
+            DrawPassTarget::Layer(target) => (self.resources.layer_view(target), None),
         };
-        let rects = match settings {
-            ClearSettings::Viewport { .. } => {
-                Self::clear_full_target(self.encoder, view, clear_color(color));
-
-                return;
-            }
-            ClearSettings::Rects { rects, .. } => rects,
-        };
+        if scissors.is_some_and(<[RectU16]>::is_empty) {
+            return;
+        }
 
         let (target_size, pipeline) = match target {
             DrawPassTarget::Root(_) => (
@@ -149,6 +144,10 @@ impl RendererContext<'_> {
             }
         };
         let bounds = RectU16::new(0, 0, target_size[0], target_size[1]);
+        let rects = match settings {
+            ClearSettings::Viewport { .. } => core::slice::from_ref(&bounds),
+            ClearSettings::Rects { rects, .. } => rects,
+        };
         let target_size = target_size.map(u32::from);
         let color = color.premultiply().to_rgba8().to_u32();
         self.scratch_buffers.clear_instances.clear();
@@ -194,9 +193,10 @@ impl RendererContext<'_> {
         });
         render_pass.set_pipeline(pipeline);
         render_pass.set_vertex_buffer(0, clear_buffer.slice(..));
-        render_pass.draw(
-            0..4,
+        draw_quads(
+            &mut render_pass,
             0..u32::try_from(self.scratch_buffers.clear_instances.len()).unwrap(),
+            scissors,
         );
     }
 }
