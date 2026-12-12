@@ -194,7 +194,7 @@ pub use render::{
 #[cfg(feature = "text")]
 pub use glifo::Glyph;
 #[cfg(feature = "text")]
-pub use glifo::HintCacheConfig;
+pub use glifo::{GlyphMaintenance, HintCacheConfig};
 #[cfg(feature = "text")]
 pub use text::{CpuGlyphRunBackend, GlyphRunBuilder};
 #[cfg(feature = "text")]
