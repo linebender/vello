@@ -3,8 +3,11 @@
 Compares the supported elements of the common probe scene against PNG references on WGPU
 and WebGL, with depth buffering enabled.
 
-`run.sh` tests five combinations: no optional shader features, each feature alone, and all
-features together.
+`run.sh` tests six combinations: no optional shader features, each feature alone, and all
+features together. Native runs also check that the color matrix pass is in the filter shader
+only with `filter_color_matrix` and that using a color matrix without it panics; these checks
+rely on `run.sh` building this crate on its own, since a workspace build gives `vello_gpu`
+every shader feature.
 
 ```sh
 bash vello_tests/feature_tests/run.sh --features wgpu

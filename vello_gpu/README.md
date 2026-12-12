@@ -50,6 +50,7 @@ preprocessing and GPU rendering:
   features.
 - `blurred_rounded_rect` (enabled by default): Enables rendering of blurred
   rounded rectangles.
+- `filter_color_matrix` (enabled by default): Enables color matrix filters.
 - `full_image_support` (enabled by default): If this feature is disabled, only
   external textures using `TextureRegion::Full` and pixmap images using
   `Extend::Pad` are supported, with nearest or bilinear sampling and opacity.

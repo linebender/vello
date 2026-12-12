@@ -9,6 +9,7 @@ use crate::util::pack_u16_pair;
 use alloc::vec::Vec;
 use bytemuck::{Pod, Zeroable};
 use core::ops::Range;
+use vello_common::filter::color_matrix::ColorMatrix;
 use vello_common::filter::drop_shadow::DropShadow;
 use vello_common::filter::flood::Flood;
 use vello_common::filter::gaussian_blur::{
@@ -34,30 +35,28 @@ pub(crate) const FILTER_ATLAS_PADDING: u16 = MAX_KERNEL_SIZE as u16 / 2;
 
 // Since we store in RGBA32 texture.
 const BYTES_PER_TEXEL: usize = 16;
-const FILTER_SIZE_BYTES: usize = 64;
-const FILTER_SIZE_U32: usize = FILTER_SIZE_BYTES / 4;
 const COMPOSITE_ORIGINAL_SHIFT: u32 = 13;
 const COMPOSITE_ORIGINAL_MASK: u32 = 1 << COMPOSITE_ORIGINAL_SHIFT;
 
 const _: () = assert!(
-    size_of::<GpuFilterData>() == FILTER_SIZE_BYTES,
-    "memory size of filters need to match"
+    size_of::<GpuOffset>() == BYTES_PER_TEXEL,
+    "offset filters must span one texel"
 );
 const _: () = assert!(
-    size_of::<GpuOffset>() == FILTER_SIZE_BYTES,
-    "memory size of filters need to match"
+    size_of::<GpuFlood>() == BYTES_PER_TEXEL,
+    "flood filters must span one texel"
 );
 const _: () = assert!(
-    size_of::<GpuFlood>() == FILTER_SIZE_BYTES,
-    "memory size of filters need to match"
+    size_of::<GpuDropShadow>() == 4 * BYTES_PER_TEXEL,
+    "the vertical blur pass loads four texels of drop shadows too"
 );
 const _: () = assert!(
-    size_of::<GpuDropShadow>() == FILTER_SIZE_BYTES,
-    "memory size of filters need to match"
+    size_of::<GpuGaussianBlur>() == 4 * BYTES_PER_TEXEL,
+    "gaussian blur filters must span four texels"
 );
 const _: () = assert!(
-    size_of::<GpuGaussianBlur>() == FILTER_SIZE_BYTES,
-    "memory size of filters need to match"
+    size_of::<GpuColorMatrix>() == 6 * BYTES_PER_TEXEL,
+    "color matrix filters must span six texels"
 );
 
 pub(crate) mod filter_type {
@@ -65,6 +64,7 @@ pub(crate) mod filter_type {
     pub(crate) const FLOOD: u32 = 1;
     pub(crate) const GAUSSIAN_BLUR: u32 = 2;
     pub(crate) const DROP_SHADOW: u32 = 3;
+    pub(crate) const COLOR_MATRIX: u32 = 4;
 }
 
 pub(crate) mod edge_mode {
@@ -88,6 +88,7 @@ pub(crate) mod pass_kind {
     pub(crate) const DOWNSCALE_Y: u32 = 10;
     pub(crate) const UPSCALE_X: u32 = 11;
     pub(crate) const UPSCALE_Y: u32 = 12;
+    pub(crate) const COLOR_MATRIX: u32 = 13;
 }
 
 pub(crate) fn edge_mode_to_gpu(mode: EdgeMode) -> u32 {
@@ -204,18 +205,13 @@ impl LinearKernel {
     }
 }
 
-// Currently, we assume that each filter struct has the same size so we can cast them into
-// the type-erased type and assume uniform offsets. It might be worth exploring variable offsets
-// (as is done for encoded paints) in the future, but it doesn't seem to be worth it for filters
-// specifically since it's uncommon to have more than a few dozen filters in a single scene.
-
 #[repr(C, align(16))]
 #[derive(Debug, Clone, Copy, PartialEq, Zeroable, Pod)]
 pub(crate) struct GpuOffset {
     pub header: u32,
     pub dx: f32,
     pub dy: f32,
-    pub _padding: [u32; 13],
+    pub _padding: [u32; 1],
 }
 
 impl From<&Offset> for GpuOffset {
@@ -224,7 +220,7 @@ impl From<&Offset> for GpuOffset {
             header: pack_header(filter_type::OFFSET),
             dx: offset.dx,
             dy: offset.dy,
-            _padding: [0; 13],
+            _padding: [0; 1],
         }
     }
 }
@@ -234,7 +230,7 @@ impl From<&Offset> for GpuOffset {
 pub(crate) struct GpuFlood {
     pub header: u32,
     pub color: u32,
-    pub _padding: [u32; 14],
+    pub _padding: [u32; 2],
 }
 
 impl From<&Flood> for GpuFlood {
@@ -242,7 +238,7 @@ impl From<&Flood> for GpuFlood {
         Self {
             header: pack_header(filter_type::FLOOD),
             color: flood.color.premultiply().to_rgba8().to_u32(),
-            _padding: [0; 14],
+            _padding: [0; 2],
         }
     }
 }
@@ -340,44 +336,59 @@ impl From<&DropShadow> for GpuDropShadow {
 }
 
 #[repr(C, align(16))]
-#[derive(Debug, Clone, Copy, Zeroable, Pod)]
-pub(crate) struct GpuFilterData {
-    data: [u32; FILTER_SIZE_U32],
+#[derive(Debug, Clone, Copy, PartialEq, Zeroable, Pod)]
+pub(crate) struct GpuColorMatrix {
+    pub header: u32,
+    pub _padding: [u32; 3],
+    /// The weights of the input channels, one output channel per texel.
+    pub weights: [[f32; 4]; 4],
+    pub offsets: [f32; 4],
 }
 
-impl GpuFilterData {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "filter size is a small constant"
-    )]
-    pub(crate) const SIZE_TEXELS: u32 = size_of::<Self>().div_ceil(BYTES_PER_TEXEL) as u32;
+impl From<&ColorMatrix> for GpuColorMatrix {
+    fn from(color_matrix: &ColorMatrix) -> Self {
+        let matrix = &color_matrix.matrix;
 
+        Self {
+            header: pack_header(filter_type::COLOR_MATRIX),
+            _padding: [0; 3],
+            weights: core::array::from_fn(|row| core::array::from_fn(|col| matrix[row * 5 + col])),
+            offsets: core::array::from_fn(|row| matrix[row * 5 + 4]),
+        }
+    }
+}
+
+/// The packed header that every encoded filter starts with, see `filter.wesl` for its layout.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GpuFilterHeader(u32);
+
+impl GpuFilterHeader {
     pub(crate) fn filter_type(&self) -> u32 {
-        self.data[0] & 0x1F
+        self.0 & 0x1F
     }
 
     /// Returns the number of decimation levels along the x-axis encoded in the header.
     pub(crate) fn n_decimations_x(&self) -> usize {
-        ((self.data[0] >> 7) & 0xF) as usize
+        ((self.0 >> 7) & 0xF) as usize
     }
 
     /// Returns the number of decimation levels along the y-axis encoded in the header.
     pub(crate) fn n_decimations_y(&self) -> usize {
-        ((self.data[0] >> 14) & 0xF) as usize
+        ((self.0 >> 14) & 0xF) as usize
     }
 
     /// Whether the x-axis kernel has taps besides its center, i.e. blurs at all.
     fn blurs_x(&self) -> bool {
-        (self.data[0] >> 11) & 0x3 != 0
+        (self.0 >> 11) & 0x3 != 0
     }
 
     /// Whether the y-axis kernel has taps besides its center, i.e. blurs at all.
     fn blurs_y(&self) -> bool {
-        (self.data[0] >> 18) & 0x3 != 0
+        (self.0 >> 18) & 0x3 != 0
     }
 
     pub(crate) fn composite_original(&self) -> bool {
-        self.data[0] & COMPOSITE_ORIGINAL_MASK != 0
+        self.0 & COMPOSITE_ORIGINAL_MASK != 0
     }
 
     pub(crate) fn needs_copy_pass(&self) -> bool {
@@ -387,29 +398,14 @@ impl GpuFilterData {
     }
 }
 
+/// An encoded filter, which starts with its packed header.
 trait CastToFilterData: Pod {}
 
 impl CastToFilterData for GpuOffset {}
 impl CastToFilterData for GpuFlood {}
 impl CastToFilterData for GpuGaussianBlur {}
 impl CastToFilterData for GpuDropShadow {}
-
-impl<T: CastToFilterData> From<T> for GpuFilterData {
-    fn from(filter: T) -> Self {
-        bytemuck::cast(filter)
-    }
-}
-
-impl From<&PreparedFilter> for GpuFilterData {
-    fn from(filter: &PreparedFilter) -> Self {
-        match filter {
-            PreparedFilter::Offset(f) => GpuOffset::from(f).into(),
-            PreparedFilter::Flood(f) => GpuFlood::from(f).into(),
-            PreparedFilter::GaussianBlur(f) => GpuGaussianBlur::from(f).into(),
-            PreparedFilter::DropShadow(f) => GpuDropShadow::from(f).into(),
-        }
-    }
-}
+impl CastToFilterData for GpuColorMatrix {}
 
 /// Per-instance data for one filter pass.
 #[repr(C)]
@@ -439,8 +435,10 @@ pub(crate) struct FilterInstanceData {
 #[derive(Debug, Default)]
 pub(crate) struct FilterContext {
     /// The encoded data for each filter used in the current scene that will be uploaded to the
-    /// filter data texture.
-    filters: Vec<GpuFilterData>,
+    /// filter data texture, packed back to back.
+    data: Vec<[u32; 4]>,
+    /// The texel offset of each encoded primitive in `data`, and its header.
+    primitives: Vec<(u32, GpuFilterHeader)>,
 }
 
 /// The filter-execution plan for a batch of scheduled filters, with run `k` of each filter in
@@ -480,11 +478,11 @@ impl FilterPassPlan {
                 let mut builder =
                     FilterPassBuilder::new(filter.textures, texture_size, self.phase_mut(phase));
 
-                for (filter_data_offset, filter_data) in context.primitives(run) {
-                    if filter_data.needs_copy_pass() {
+                for (filter_data_offset, header) in context.primitives(run) {
+                    if header.needs_copy_pass() {
                         builder.push_copy_to_scratch_pass();
                     }
-                    builder.emit_primitive(filter_data_offset, filter_data);
+                    builder.emit_primitive(filter_data_offset, header);
                 }
 
                 builder.ensure_result_in_original();
@@ -564,10 +562,10 @@ impl<'a> FilterPassBuilder<'a> {
         }
     }
 
-    fn emit_primitive(&mut self, filter_data_offset: u32, filter_data: &GpuFilterData) {
+    fn emit_primitive(&mut self, filter_data_offset: u32, header: GpuFilterHeader) {
         self.filter_data_offset = filter_data_offset;
 
-        match filter_data.filter_type() {
+        match header.filter_type() {
             filter_type::OFFSET => {
                 self.emit(pass_kind::OFFSET);
             }
@@ -575,16 +573,19 @@ impl<'a> FilterPassBuilder<'a> {
                 self.emit(pass_kind::FLOOD);
             }
             filter_type::GAUSSIAN_BLUR => {
-                self.emit_blur_sequence(filter_data);
+                self.emit_blur_sequence(header);
             }
             filter_type::DROP_SHADOW => {
                 self.emit(pass_kind::OFFSET);
-                self.emit_blur_sequence(filter_data);
-                if filter_data.composite_original() {
+                self.emit_blur_sequence(header);
+                if header.composite_original() {
                     self.emit(pass_kind::COMPOSITE_DROP_SHADOW);
                 } else {
                     self.emit(pass_kind::COLORIZE);
                 }
+            }
+            filter_type::COLOR_MATRIX => {
+                self.emit(pass_kind::COLOR_MATRIX);
             }
             _ => unreachable!("unsupported filter type was encoded"),
         }
@@ -637,7 +638,7 @@ impl<'a> FilterPassBuilder<'a> {
 
     /// Apply the passes of a blur: the per-axis decimation levels, one convolution per
     /// axis that blurs, and the matching upscales.
-    fn emit_blur_sequence(&mut self, filter: &GpuFilterData) {
+    fn emit_blur_sequence(&mut self, filter: GpuFilterHeader) {
         // TODO: From my experiments, it would very much be worth it to add a
         // UPSCALE_4x and DOWNSCALE_4x pass, since unlike the CPU we can use bilinear
         // filtering for sampling and therefore don't need as many samples, and can reduce
@@ -698,44 +699,59 @@ impl<'a> FilterPassBuilder<'a> {
 
 impl FilterContext {
     pub(crate) fn clear(&mut self) {
-        self.filters.clear();
+        self.data.clear();
+        self.primitives.clear();
     }
 
     pub(crate) fn push(&mut self, filter_data: &FilterData) -> Range<usize> {
-        let start = self.filters.len();
-        self.filters.extend(
-            PreparedFilter::chain(&filter_data.filter, &filter_data.transform)
-                .map(|prepared| GpuFilterData::from(&prepared)),
-        );
-        start..self.filters.len()
+        let start = self.primitives.len();
+        for prepared in PreparedFilter::chain(&filter_data.filter, &filter_data.transform) {
+            self.push_primitive(&prepared);
+        }
+        start..self.primitives.len()
     }
 
     #[cfg(test)]
-    pub(crate) fn push_data(&mut self, data: &[GpuFilterData]) -> Range<usize> {
-        let start = self.filters.len();
-        self.filters.extend_from_slice(data);
-        start..self.filters.len()
+    pub(crate) fn push_data(&mut self, data: &[PreparedFilter]) -> Range<usize> {
+        let start = self.primitives.len();
+        for prepared in data {
+            self.push_primitive(prepared);
+        }
+        start..self.primitives.len()
     }
 
-    /// Texel offset and encoded parameters of each primitive in the range.
+    fn push_primitive(&mut self, filter: &PreparedFilter) {
+        match filter {
+            PreparedFilter::Offset(f) => self.encode(&GpuOffset::from(f)),
+            PreparedFilter::Flood(f) => self.encode(&GpuFlood::from(f)),
+            PreparedFilter::GaussianBlur(f) => self.encode(&GpuGaussianBlur::from(f)),
+            PreparedFilter::DropShadow(f) => self.encode(&GpuDropShadow::from(f)),
+            PreparedFilter::ColorMatrix(f) => self.encode(&GpuColorMatrix::from(f)),
+        }
+    }
+
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "filter count won't exceed u32"
+        reason = "the filter data texture holds fewer than 2^32 texels"
     )]
+    fn encode<T: CastToFilterData>(&mut self, filter: &T) {
+        let texels: &[[u32; 4]] = bytemuck::cast_slice(core::slice::from_ref(filter));
+        self.primitives
+            .push((self.data.len() as u32, GpuFilterHeader(texels[0][0])));
+        self.data.extend_from_slice(texels);
+    }
+
+    /// Texel offset and header of each primitive in the range.
     pub(crate) fn primitives(
         &self,
         primitives: Range<usize>,
-    ) -> impl Iterator<Item = (u32, &GpuFilterData)> {
-        primitives
-            .clone()
-            .map(|index| index as u32 * GpuFilterData::SIZE_TEXELS)
-            .zip(&self.filters[primitives])
+    ) -> impl Iterator<Item = (u32, GpuFilterHeader)> {
+        self.primitives[primitives].iter().copied()
     }
 
     pub(crate) fn needs_copy_pass(&self, primitives: Range<usize>) -> bool {
-        self.filters[primitives]
-            .iter()
-            .any(GpuFilterData::needs_copy_pass)
+        self.primitives(primitives)
+            .any(|(_, header)| header.needs_copy_pass())
     }
 
     /// Split the primitives before each later primitive that needs a copy pass.
@@ -745,20 +761,20 @@ impl FilterContext {
     ) -> impl Iterator<Item = Range<usize>> + '_ {
         core::iter::from_fn(move || {
             let start = primitives.next()?;
-            primitives.start += self.filters[primitives.clone()]
-                .iter()
-                .position(GpuFilterData::needs_copy_pass)
+            primitives.start += self
+                .primitives(primitives.clone())
+                .position(|(_, header)| header.needs_copy_pass())
                 .unwrap_or(primitives.len());
             Some(start..primitives.start)
         })
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.filters.is_empty()
+        self.data.is_empty()
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(&self.filters)
+        bytemuck::cast_slice(&self.data)
     }
 }
 
@@ -769,6 +785,7 @@ mod tests {
     use crate::target::{LayerTextureId, TextureParity, TextureRegion};
     use vello_common::color::AlphaColor;
     use vello_common::filter::gaussian_blur::{compute_gaussian_kernel, plan_decimated_blur};
+    use vello_common::filter_effects::matrices;
 
     fn region(parity: TextureParity) -> TextureRegion {
         TextureRegion {
@@ -777,7 +794,7 @@ mod tests {
         }
     }
 
-    fn filter_op(context: &mut FilterContext, primitives: &[GpuFilterData]) -> FilterOp {
+    fn filter_op(context: &mut FilterContext, primitives: &[PreparedFilter]) -> FilterOp {
         FilterOp {
             textures: FilterTextureRegions::new(
                 region(TextureParity::Odd),
@@ -787,51 +804,54 @@ mod tests {
         }
     }
 
-    fn plan_for(ops: &[&[GpuFilterData]]) -> FilterPassPlan {
+    fn plan_for(ops: &[&[PreparedFilter]]) -> (FilterPassPlan, FilterContext) {
         let mut plan = FilterPassPlan::default();
-        init_plan(&mut plan, ops);
-        plan
+        let context = init_plan(&mut plan, ops);
+        (plan, context)
     }
 
-    fn init_plan(plan: &mut FilterPassPlan, ops: &[&[GpuFilterData]]) {
+    fn init_plan(plan: &mut FilterPassPlan, ops: &[&[PreparedFilter]]) -> FilterContext {
         let mut context = FilterContext::default();
         let ops: Vec<_> = ops
             .iter()
             .map(|primitives| filter_op(&mut context, primitives))
             .collect();
         plan.init(ops, &context, SizeU16::new(64));
+        context
     }
 
-    fn gpu_offset() -> GpuFilterData {
-        GpuOffset::from(&Offset::new(1.0, 2.0)).into()
+    fn gpu_offset() -> PreparedFilter {
+        PreparedFilter::Offset(Offset::new(1.0, 2.0))
     }
 
-    fn gpu_flood() -> GpuFilterData {
-        GpuFlood::from(&Flood::new(AlphaColor::new([0.2, 0.4, 0.6, 0.8]))).into()
+    fn gpu_flood() -> PreparedFilter {
+        PreparedFilter::Flood(Flood::new(AlphaColor::new([0.2, 0.4, 0.6, 0.8])))
     }
 
-    fn gpu_blur(std_deviation: f32) -> GpuFilterData {
+    fn gpu_blur(std_deviation: f32) -> PreparedFilter {
         gpu_anisotropic_blur(std_deviation, std_deviation)
     }
 
-    fn gpu_anisotropic_blur(std_deviation_x: f32, std_deviation_y: f32) -> GpuFilterData {
-        GpuGaussianBlur::from(&GaussianBlur::new(
+    fn gpu_anisotropic_blur(std_deviation_x: f32, std_deviation_y: f32) -> PreparedFilter {
+        PreparedFilter::GaussianBlur(GaussianBlur::new(
             std_deviation_x,
             std_deviation_y,
             EdgeMode::None,
         ))
-        .into()
     }
 
-    fn gpu_shadow() -> GpuFilterData {
-        GpuDropShadow::from(&DropShadow::new(
+    fn gpu_shadow() -> PreparedFilter {
+        PreparedFilter::DropShadow(DropShadow::new(
             3.0,
             -4.0,
             8.0,
             EdgeMode::None,
             AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
         ))
-        .into()
+    }
+
+    fn gpu_color_matrix() -> PreparedFilter {
+        PreparedFilter::ColorMatrix(ColorMatrix::new(matrices::SEPIA))
     }
 
     fn single_phase(plan: &FilterPassPlan) -> &FilterPhase {
@@ -839,14 +859,22 @@ mod tests {
         &plan.phases()[0]
     }
 
-    fn step_layout(phase: &FilterPhase) -> Vec<Vec<(u32, u32)>> {
+    /// The index of the primitive and the kind of each pass, grouped by step.
+    fn step_layout(context: &FilterContext, phase: &FilterPhase) -> Vec<Vec<(usize, u32)>> {
+        let primitive = |data_offset| {
+            context
+                .primitives
+                .iter()
+                .position(|&(offset, _)| offset == data_offset)
+                .unwrap()
+        };
         phase
             .steps()
             .map(|step| {
                 step.iter()
                     .map(|instance| {
                         (
-                            instance.filter_data_offset / GpuFilterData::SIZE_TEXELS,
+                            primitive(instance.filter_data_offset),
                             instance.filter_pass_kind,
                         )
                     })
@@ -857,10 +885,10 @@ mod tests {
 
     #[test]
     fn pass_batching() {
-        let plan = plan_for(&[&[gpu_offset()], &[gpu_blur(8.0)], &[gpu_shadow()]]);
+        let (plan, context) = plan_for(&[&[gpu_offset()], &[gpu_blur(8.0)], &[gpu_shadow()]]);
 
         assert_eq!(
-            step_layout(single_phase(&plan)),
+            step_layout(&context, single_phase(&plan)),
             alloc::vec![
                 alloc::vec![
                     (0, pass_kind::OFFSET),
@@ -886,10 +914,10 @@ mod tests {
     /// temporary region, so a copy brings the result back.
     #[test]
     fn single_axis_blur_passes() {
-        let plan = plan_for(&[&[gpu_anisotropic_blur(8.0, 0.0)]]);
+        let (plan, context) = plan_for(&[&[gpu_anisotropic_blur(8.0, 0.0)]]);
 
         assert_eq!(
-            step_layout(single_phase(&plan)),
+            step_layout(&context, single_phase(&plan)),
             [
                 alloc::vec![(0, pass_kind::DOWNSCALE_X)],
                 alloc::vec![(0, pass_kind::DOWNSCALE_X)],
@@ -904,10 +932,10 @@ mod tests {
     /// Mixed deviations share the finest levels and then decimate the larger axis alone.
     #[test]
     fn mixed_axis_blur_passes() {
-        let plan = plan_for(&[&[gpu_anisotropic_blur(3.0, 8.0)]]);
+        let (plan, context) = plan_for(&[&[gpu_anisotropic_blur(3.0, 8.0)]]);
 
         assert_eq!(
-            step_layout(single_phase(&plan)),
+            step_layout(&context, single_phase(&plan)),
             [
                 alloc::vec![(0, pass_kind::DOWNSCALE)],
                 alloc::vec![(0, pass_kind::DOWNSCALE_Y)],
@@ -921,14 +949,14 @@ mod tests {
 
     #[test]
     fn plan_reinit() {
-        let mut plan = plan_for(&[&[gpu_shadow(), gpu_offset(), gpu_shadow()]]);
+        let (mut plan, _) = plan_for(&[&[gpu_shadow(), gpu_offset(), gpu_shadow()]]);
         assert_eq!(plan.phases().len(), 2);
 
-        init_plan(&mut plan, &[&[gpu_offset()]]);
+        let context = init_plan(&mut plan, &[&[gpu_offset()]]);
 
         assert!(single_phase(&plan).copy_pass().is_none());
         assert_eq!(
-            step_layout(single_phase(&plan)),
+            step_layout(&context, single_phase(&plan)),
             [
                 alloc::vec![(0, pass_kind::OFFSET)],
                 alloc::vec![(0, pass_kind::COPY)],
@@ -938,24 +966,32 @@ mod tests {
 
     #[test]
     fn single_pass_filters_finish_in_original() {
-        let plan = plan_for(&[&[gpu_offset()], &[gpu_flood()]]);
+        let (plan, context) = plan_for(&[&[gpu_offset()], &[gpu_flood()], &[gpu_color_matrix()]]);
 
         assert!(single_phase(&plan).copy_pass().is_none());
         assert_eq!(
-            step_layout(single_phase(&plan)),
+            step_layout(&context, single_phase(&plan)),
             [
-                alloc::vec![(0, pass_kind::OFFSET), (1, pass_kind::FLOOD)],
-                alloc::vec![(0, pass_kind::COPY), (1, pass_kind::COPY)],
+                alloc::vec![
+                    (0, pass_kind::OFFSET),
+                    (1, pass_kind::FLOOD),
+                    (2, pass_kind::COLOR_MATRIX),
+                ],
+                alloc::vec![
+                    (0, pass_kind::COPY),
+                    (1, pass_kind::COPY),
+                    (2, pass_kind::COPY),
+                ],
             ]
         );
     }
 
     #[test]
     fn chain_copies_result_back_once() {
-        let plan = plan_for(&[&[gpu_offset(), gpu_flood(), gpu_offset()]]);
+        let (plan, context) = plan_for(&[&[gpu_offset(), gpu_flood(), gpu_offset()]]);
 
         assert_eq!(
-            step_layout(single_phase(&plan)),
+            step_layout(&context, single_phase(&plan)),
             [
                 alloc::vec![(0, pass_kind::OFFSET)],
                 alloc::vec![(1, pass_kind::FLOOD)],
@@ -967,11 +1003,11 @@ mod tests {
 
     #[test]
     fn chain_copies_input_of_leading_drop_shadow() {
-        let plan = plan_for(&[&[gpu_shadow(), gpu_offset()]]);
+        let (plan, context) = plan_for(&[&[gpu_shadow(), gpu_offset()]]);
 
         assert_eq!(single_phase(&plan).copy_pass().map(<[_]>::len), Some(1));
         assert_eq!(
-            step_layout(single_phase(&plan)),
+            step_layout(&context, single_phase(&plan)),
             [
                 alloc::vec![(0, pass_kind::OFFSET)],
                 alloc::vec![(0, pass_kind::DOWNSCALE)],
@@ -989,14 +1025,14 @@ mod tests {
 
     #[test]
     fn later_drop_shadows_start_new_phases() {
-        let plan = plan_for(&[&[gpu_offset(), gpu_shadow()], &[gpu_blur(8.0)]]);
+        let (plan, context) = plan_for(&[&[gpu_offset(), gpu_shadow()], &[gpu_blur(8.0)]]);
         let [first, second] = plan.phases() else {
             panic!("expected two phases");
         };
 
         assert!(first.copy_pass().is_none());
         assert_eq!(
-            step_layout(first),
+            step_layout(&context, first),
             [
                 alloc::vec![(0, pass_kind::OFFSET), (2, pass_kind::DOWNSCALE)],
                 alloc::vec![(0, pass_kind::COPY), (2, pass_kind::DOWNSCALE)],
@@ -1008,7 +1044,7 @@ mod tests {
         );
         assert_eq!(second.copy_pass().map(<[_]>::len), Some(1));
         assert_eq!(
-            step_layout(second),
+            step_layout(&context, second),
             [
                 alloc::vec![(1, pass_kind::OFFSET)],
                 alloc::vec![(1, pass_kind::DOWNSCALE)],
@@ -1035,6 +1071,36 @@ mod tests {
     }
 
     #[test]
+    fn filters_are_packed_back_to_back() {
+        let mut context = FilterContext::default();
+        let primitives = context.push_data(&[
+            gpu_offset(),
+            gpu_blur(2.0),
+            gpu_shadow(),
+            gpu_color_matrix(),
+            gpu_flood(),
+        ]);
+
+        let offsets: Vec<_> = context
+            .primitives(primitives)
+            .map(|(offset, _)| offset)
+            .collect();
+        assert_eq!(offsets, [0, 1, 5, 9, 15]);
+        assert_eq!(context.as_bytes().len(), 16 * BYTES_PER_TEXEL);
+
+        let read = |offset: u32| &context.as_bytes()[offset as usize * BYTES_PER_TEXEL..];
+        let shadow: GpuDropShadow =
+            bytemuck::pod_read_unaligned(&read(5)[..size_of::<GpuDropShadow>()]);
+        assert_eq!(shadow.header & 0x1F, filter_type::DROP_SHADOW);
+        assert_eq!((shadow.dx, shadow.dy), (3.0, -4.0));
+        let color_matrix: GpuColorMatrix =
+            bytemuck::pod_read_unaligned(&read(9)[..size_of::<GpuColorMatrix>()]);
+        assert_eq!(color_matrix.header & 0x1F, filter_type::COLOR_MATRIX);
+        let flood: GpuFlood = bytemuck::pod_read_unaligned(&read(15)[..size_of::<GpuFlood>()]);
+        assert_eq!(flood.header & 0x1F, filter_type::FLOOD);
+    }
+
+    #[test]
     fn test_offset_conversion() {
         let offset = Offset::new(10.5, -20.3);
         let gpu_offset = GpuOffset::from(&offset);
@@ -1044,13 +1110,32 @@ mod tests {
         assert_eq!(gpu_offset.dy, -20.3);
     }
 
+    #[test]
+    fn test_color_matrix_conversion() {
+        let matrix = core::array::from_fn(|i| i as f32);
+        let gpu_color_matrix = GpuColorMatrix::from(&ColorMatrix::new(matrix));
+
+        assert_eq!(gpu_color_matrix.header & 0x1F, filter_type::COLOR_MATRIX);
+        assert_eq!(
+            gpu_color_matrix.weights,
+            [
+                [0.0, 1.0, 2.0, 3.0],
+                [5.0, 6.0, 7.0, 8.0],
+                [10.0, 11.0, 12.0, 13.0],
+                [15.0, 16.0, 17.0, 18.0],
+            ]
+        );
+        assert_eq!(gpu_color_matrix.offsets, [4.0, 9.0, 14.0, 19.0]);
+    }
+
     fn check_round_trip<T>(gpu: T, expected_type: u32)
     where
-        T: Into<GpuFilterData> + Copy + PartialEq + core::fmt::Debug + Pod,
+        T: CastToFilterData + PartialEq + core::fmt::Debug,
     {
-        let erased: GpuFilterData = gpu.into();
-        assert_eq!(erased.filter_type(), expected_type);
-        assert_eq!(bytemuck::cast::<_, T>(erased), gpu);
+        let mut context = FilterContext::default();
+        context.encode(&gpu);
+        assert_eq!(context.primitives[0].1.filter_type(), expected_type);
+        assert_eq!(bytemuck::pod_read_unaligned::<T>(context.as_bytes()), gpu);
     }
 
     #[test]
@@ -1085,6 +1170,14 @@ mod tests {
                 AlphaColor::new([0.0, 0.0, 0.0, 1.0]),
             )),
             filter_type::DROP_SHADOW,
+        );
+    }
+
+    #[test]
+    fn test_color_matrix_round_trip() {
+        check_round_trip(
+            GpuColorMatrix::from(&ColorMatrix::new(matrices::SEPIA)),
+            filter_type::COLOR_MATRIX,
         );
     }
 
