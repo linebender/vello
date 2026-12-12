@@ -256,7 +256,7 @@ pub(crate) struct GpuResources {
     pub(crate) encoded_paints_texture: DataTexture<BoundTexture>,
     /// Texture for gradient lookup table
     pub(crate) gradient_texture: DataTexture<BoundTexture>,
-    /// Texture holding serialized `GpuFilterData` for all filter layers.
+    /// Texture holding the encoded parameters of all filter primitives.
     pub(crate) filter_data_texture: DataTexture<BoundTexture>,
     /// Intermediate texture size.
     pub(crate) texture_size: SizeU16,
