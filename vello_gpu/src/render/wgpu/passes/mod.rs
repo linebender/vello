@@ -9,7 +9,7 @@ pub(crate) mod copy;
 pub(crate) mod filter;
 pub(crate) mod strip;
 
-use crate::draw::{ExternalTextureBindings, ExternalTextureRun};
+use crate::draw::ExternalTextureRun;
 use crate::render::wgpu::RenderTargetConfig;
 use crate::render::wgpu::bindings::TextureBindings;
 use crate::render::wgpu::passes::blend::BlendPipeline;
@@ -31,11 +31,10 @@ use crate::{
     },
 };
 use core::fmt::Debug;
-use hashbrown::HashMap;
 use vello_common::color::AlphaColor;
 use vello_common::geometry::{RectU16, SizeU16};
 use wgpu::{
-    BindGroup, BindGroupLayout, ColorTargetState, ColorWrites, CommandEncoder, Device,
+    BindGroupLayout, ColorTargetState, ColorWrites, CommandEncoder, Device,
     PipelineCompilationOptions, RenderPipeline, TextureView,
 };
 
@@ -168,7 +167,6 @@ pub(crate) struct RendererContext<'a> {
     pub(crate) view: &'a TextureView,
     pub(crate) depth_view: Option<&'a TextureView>,
     pub(crate) texture_bindings: &'a TextureBindings,
-    pub(crate) external_texture_bind_groups: HashMap<ExternalTextureBindings, BindGroup>,
     pub(crate) scratch_buffers: &'a mut ScratchBuffers,
     pub(crate) root_load_op: wgpu::LoadOp<wgpu::Color>,
 }
