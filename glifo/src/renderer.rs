@@ -276,23 +276,10 @@ fn render_uncached_colr_glyph(
     outline_transform: Affine,
     outline_cache: &mut OutlineCacheSession<'_>,
 ) {
-    // Two reasons why we wrap COLR glyphs in a clip layer:
-    // 1) We need a layer to make sure they are isolated and don't blend into the main surface (unless
-    // the glyph is guaranteed to only use default blending, in which case we don't need this).
-    // Otherwise, blend modes that are part of the glyph could affect already drawn contents.
-    // 2) We do the clipping as a temporary measure to allow the Vello renderers to get a bounding box
-    // of the glyph, necessary to keep the cost of blending operations with
-    // destructive blend modes to a minimum.
-
+    renderer.push_clip(Clip::new(glyph.area), outline_transform);
     let blend_layer = paint.blend_mode != BlendMode::default();
-    let clip_layer = glyph.has_non_default_blend && !blend_layer;
-    if clip_layer {
-        renderer.push_clip_layer(Clip::new(glyph.area), outline_transform);
-    } else {
-        renderer.push_clip(Clip::new(glyph.area), outline_transform);
-    }
     if blend_layer {
-        renderer.push_blend_layer(paint.blend_mode);
+        renderer.push_layer(paint.blend_mode);
     }
 
     // TODO: Maybe ColrPainter can be reused across glyphs?
@@ -307,11 +294,7 @@ fn render_uncached_colr_glyph(
     if blend_layer {
         renderer.pop_layer();
     }
-    if clip_layer {
-        renderer.pop_layer();
-    } else {
-        renderer.pop_clip();
-    }
+    renderer.pop_clip();
 }
 
 /// Render a cached glyph from the atlas.
@@ -394,24 +377,13 @@ fn render_colr_to_atlas(
     outline_cache: &mut OutlineCacheSession<'_>,
 ) {
     let transform = Affine::translate((atlas_slot.x as f64, atlas_slot.y as f64));
-    // See the comment in `render_uncached_colr_glyph` for why we wrap COLR glyphs
-    // in a clip layer.
-    if glyph.has_non_default_blend {
-        recorder.push_clip_layer(Clip::new(glyph.area), transform);
-    } else {
-        recorder.push_clip(Clip::new(glyph.area), transform);
-    }
+    recorder.push_clip(Clip::new(glyph.area), transform);
 
     // TODO: Maybe ColrPainter can be reused across glyphs?
     let mut colr_painter =
         ColrPainter::new(glyph, context_color, transform, recorder, outline_cache);
     colr_painter.paint();
-
-    if glyph.has_non_default_blend {
-        recorder.pop_layer();
-    } else {
-        recorder.pop_clip();
-    }
+    recorder.pop_clip();
 }
 
 /// Insert an outline glyph into the atlas and render it from there.
@@ -674,10 +646,9 @@ pub fn replay_atlas_commands(commands: &mut Vec<AtlasCommand>, target: &mut impl
             AtlasCommand::FillRect(r, paint, t) => {
                 target.fill(FillDraw::new(r, &paint).with_transform(t));
             }
-            AtlasCommand::PushClipLayer(c, t) => target.push_clip_layer(Clip::new(&*c), t),
             AtlasCommand::PushClipPath(c, t) => target.push_clip(Clip::new(&*c), t),
             AtlasCommand::PushClipRect(r, t) => target.push_clip(Clip::new(r), t),
-            AtlasCommand::PushBlendLayer(m) => target.push_blend_layer(m),
+            AtlasCommand::PushLayer(m) => target.push_layer(m),
             AtlasCommand::PopLayer => target.pop_layer(),
             AtlasCommand::PopClip => target.pop_clip(),
         }

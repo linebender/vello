@@ -18,7 +18,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::DrawSink;
-use crate::kurbo::{Affine, BezPath, Rect, Shape};
+use crate::kurbo::{Affine, BezPath, Rect};
 use crate::peniko::{BlendMode, Fill};
 use vello_common::draw::{Clip, DrawShape, FillDraw};
 use vello_common::paint::Paint;
@@ -34,17 +34,15 @@ pub enum AtlasCommand {
     FillPath(Arc<BezPath>, Paint, Affine),
     /// Fill a rectangle.
     FillRect(Rect, Paint, Affine),
-    /// Push a clip layer defined by a path.
-    PushClipLayer(Arc<BezPath>, Affine),
     /// Push a clip path.
     PushClipPath(Arc<BezPath>, Affine),
     /// Push a rectangular clip path.
     PushClipRect(Rect, Affine),
-    /// Push a blend/compositing layer.
-    PushBlendLayer(BlendMode),
-    /// Pop the most recent clip or blend layer.
+    /// Push a layer that is composited with the blend mode when popped.
+    PushLayer(BlendMode),
+    /// Pop the most recent layer.
     PopLayer,
-    /// Pop the most recent clip shape.
+    /// Pop the most recent clip path.
     PopClip,
 }
 
@@ -102,17 +100,6 @@ impl DrawSink for AtlasCommandRecorder {
     }
 
     #[inline]
-    fn push_clip_layer(&mut self, clip: Clip<'_>, transform: Affine) {
-        debug_assert_default_clip(&clip);
-        let path = match clip.shape {
-            DrawShape::Rect(rect) => rect.to_path(0.1),
-            DrawShape::Path(path) => path.clone(),
-        };
-        self.commands
-            .push(AtlasCommand::PushClipLayer(Arc::new(path), transform));
-    }
-
-    #[inline]
     fn push_clip(&mut self, clip: Clip<'_>, transform: Affine) {
         debug_assert_default_clip(&clip);
         let command = match clip.shape {
@@ -123,18 +110,18 @@ impl DrawSink for AtlasCommandRecorder {
     }
 
     #[inline]
-    fn push_blend_layer(&mut self, blend_mode: BlendMode) {
-        self.commands.push(AtlasCommand::PushBlendLayer(blend_mode));
+    fn pop_clip(&mut self) {
+        self.commands.push(AtlasCommand::PopClip);
+    }
+
+    #[inline]
+    fn push_layer(&mut self, blend_mode: BlendMode) {
+        self.commands.push(AtlasCommand::PushLayer(blend_mode));
     }
 
     #[inline]
     fn pop_layer(&mut self) {
         self.commands.push(AtlasCommand::PopLayer);
-    }
-
-    #[inline]
-    fn pop_clip(&mut self) {
-        self.commands.push(AtlasCommand::PopClip);
     }
 
     #[inline]
