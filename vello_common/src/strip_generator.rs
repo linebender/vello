@@ -12,6 +12,7 @@ use crate::peniko::Fill;
 use crate::strip::Strip;
 use crate::tile::Tiles;
 use crate::{flatten, rect, strip};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::Range;
 use peniko::kurbo::StrokeCtx;
@@ -77,6 +78,105 @@ impl StripStorage {
     }
 }
 
+/// A curve applied to the coverage of a filled path before it is clipped.
+///
+/// Set it on a fill with [`FillDraw::with_coverage_transfer`], and on the filled outline glyphs of
+/// a run with glifo's `GlyphRunBuilder::coverage_transfer`.
+///
+/// Coverage `a` becomes `a + a(1 - a)(weight + sharpness · (2a - 1))`, clamped to `[0, 1]`, so
+/// empty and fully covered pixels keep their coverage. A positive sharpness steepens edges around
+/// `a = 0.5` (`1.0` gives a smoothstep) and a negative one softens them. A positive weight thickens
+/// the shape and a negative one thins it. The curve acts on coverage in device pixels, so its
+/// effect does not scale with the transform.
+///
+/// Sharpness is clamped to `[-1, 2]` and weight to `[-1.5, 1.5]`, which keeps the curve monotonic.
+/// Both are stored in steps of 1/256, and `NaN` is treated as `0`.
+///
+/// [`FillDraw::with_coverage_transfer`]: crate::draw::FillDraw::with_coverage_transfer
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CoverageTransfer {
+    sharpness: i16,
+    weight: i16,
+}
+
+impl CoverageTransfer {
+    /// The transfer that leaves coverage unchanged.
+    pub const IDENTITY: Self = Self {
+        sharpness: 0,
+        weight: 0,
+    };
+
+    /// Create a coverage transfer from its sharpness and weight.
+    pub const fn new(sharpness: f32, weight: f32) -> Self {
+        Self {
+            sharpness: to_fixed(sharpness, -1.0, 2.0),
+            weight: to_fixed(weight, -1.5, 1.5),
+        }
+    }
+
+    fn apply(self, alphas: &mut [u8]) {
+        let sharpness = f32::from(self.sharpness) / 256.0;
+        let weight = f32::from(self.weight) / 256.0;
+        for alpha in alphas {
+            let coverage = f32::from(*alpha);
+            // `255 · a(1 - a)` for the normalized coverage `a`, exactly zero at 0 and 255.
+            let edge = coverage * (255.0 - coverage) * (1.0 / 255.0);
+            let shift = weight + sharpness * (2.0 * coverage - 255.0) * (1.0 / 255.0);
+            *alpha = ((coverage + edge * shift).clamp(0.0, 255.0) + 0.5) as u8;
+        }
+    }
+}
+
+/// Every coverage value mapped through the last transfer a strip generator applied, so that
+/// applying it is a table lookup.
+///
+/// The table is allocated on the first transfer, so a generator that never applies one allocates
+/// and initializes nothing, and stays small to move.
+#[derive(Debug, Default)]
+struct CoverageTable {
+    mapped: Option<Box<(CoverageTransfer, [u8; 256])>>,
+}
+
+impl CoverageTable {
+    /// Map `alphas` through `transfer`, which is not the identity.
+    // Out of line, so that the fill path around its call stays small.
+    #[inline(never)]
+    fn map(&mut self, transfer: CoverageTransfer, alphas: &mut [u8]) {
+        if alphas.is_empty() {
+            // A culled path leaves the table as it is.
+            return;
+        }
+        let (_, values) = &mut **match &mut self.mapped {
+            Some(mapped) if mapped.0 == transfer => mapped,
+            mapped => {
+                let mut values = core::array::from_fn(|i| i as u8);
+                transfer.apply(&mut values);
+                match mapped {
+                    // A new transfer reuses the allocation of the previous one.
+                    Some(previous) => {
+                        **previous = (transfer, values);
+                        previous
+                    }
+                    None => mapped.insert(Box::new((transfer, values))),
+                }
+            }
+        };
+        for alpha in alphas {
+            *alpha = values[usize::from(*alpha)];
+        }
+    }
+}
+
+const fn to_fixed(value: f32, min: f32, max: f32) -> i16 {
+    let scaled = value.clamp(min, max) as f64 * 256.0;
+    // The cast rounds toward zero and maps `NaN` to zero.
+    (if scaled < 0.0 {
+        scaled - 0.5
+    } else {
+        scaled + 0.5
+    }) as i16
+}
+
 /// An object for easily generating strips for a filled/stroked path.
 #[derive(Debug)]
 pub struct StripGenerator {
@@ -86,6 +186,7 @@ pub struct StripGenerator {
     stroke_ctx: StrokeCtx,
     temp_storage: StripStorage,
     tiles: Tiles,
+    coverage_table: CoverageTable,
     width: u16,
     height: u16,
 }
@@ -100,6 +201,7 @@ impl StripGenerator {
             flatten_ctx: FlattenCtx::default(),
             stroke_ctx: StrokeCtx::default(),
             temp_storage: StripStorage::default(),
+            coverage_table: CoverageTable::default(),
             width,
             height,
         }
@@ -117,13 +219,15 @@ impl StripGenerator {
         self.height
     }
 
-    /// Generate the strips for a filled path.
+    /// Generate the strips for a filled path, mapping its coverage through `coverage_transfer`
+    /// before it is clipped.
     pub fn generate_filled_path(
         &mut self,
         path: impl IntoIterator<Item = PathEl>,
         fill_rule: Fill,
         transform: Affine,
         aliasing_threshold: Option<u8>,
+        coverage_transfer: CoverageTransfer,
         strip_storage: &mut StripStorage,
         clip_path: Option<PathDataRef<'_>>,
     ) {
@@ -139,7 +243,13 @@ impl StripGenerator {
             cull_bbox,
         );
 
-        self.generate_with_clip(aliasing_threshold, strip_storage, fill_rule, clip_path);
+        self.generate_with_clip(
+            aliasing_threshold,
+            coverage_transfer,
+            strip_storage,
+            fill_rule,
+            clip_path,
+        );
     }
 
     /// Generate the strips for a stroked path.
@@ -165,12 +275,19 @@ impl StripGenerator {
             &mut self.stroke_ctx,
             cull_bbox,
         );
-        self.generate_with_clip(aliasing_threshold, strip_storage, Fill::NonZero, clip_path);
+        self.generate_with_clip(
+            aliasing_threshold,
+            CoverageTransfer::IDENTITY,
+            strip_storage,
+            Fill::NonZero,
+            clip_path,
+        );
     }
 
     fn generate_with_clip(
         &mut self,
         aliasing_threshold: Option<u8>,
+        coverage_transfer: CoverageTransfer,
         strip_storage: &mut StripStorage,
         fill_rule: Fill,
         clip_path: Option<PathDataRef<'_>>,
@@ -183,23 +300,40 @@ impl StripGenerator {
         let level = self.level;
         let tiles = &self.tiles;
         let line_buf = &self.line_buf;
-        render_with_clip(
-            level,
-            &mut self.temp_storage,
-            strip_storage,
-            clip_path,
-            |strips, alphas| {
-                strip::render(
-                    level,
-                    tiles,
-                    strips,
-                    alphas,
-                    fill_rule,
-                    aliasing_threshold,
-                    line_buf,
-                );
-            },
-        );
+        let render = |strips: &mut Vec<Strip>, alphas: &mut Vec<u8>| {
+            strip::render(
+                level,
+                tiles,
+                strips,
+                alphas,
+                fill_rule,
+                aliasing_threshold,
+                line_buf,
+            );
+        };
+        // A fill without a transfer only pays for this check.
+        if coverage_transfer == CoverageTransfer::IDENTITY {
+            render_with_clip(
+                level,
+                &mut self.temp_storage,
+                strip_storage,
+                clip_path,
+                render,
+            );
+        } else {
+            let coverage_table = &mut self.coverage_table;
+            render_with_clip(
+                level,
+                &mut self.temp_storage,
+                strip_storage,
+                clip_path,
+                |strips, alphas| {
+                    let alphas_start = alphas.len();
+                    render(strips, alphas);
+                    coverage_table.map(coverage_transfer, &mut alphas[alphas_start..]);
+                },
+            );
+        }
     }
 
     /// Generate the clip of a layer: its clip path, or the whole viewport if it has none,
@@ -218,6 +352,7 @@ impl StripGenerator {
                     fill_rule,
                     transform,
                     aliasing_threshold,
+                    CoverageTransfer::IDENTITY,
                     strip_storage,
                     active_clip.map(|clip| clip.path),
                 ),
@@ -332,11 +467,14 @@ fn render_with_clip(
 #[cfg(test)]
 mod tests {
     use alloc::format;
+    use alloc::vec::Vec;
 
+    use crate::clip::{PathDataRef, intersect};
     use crate::fearless_simd::Level;
-    use crate::kurbo::{Affine, Rect, Shape};
+    use crate::geometry::RectU16;
+    use crate::kurbo::{Affine, Circle, PathEl, Rect, Shape, Stroke};
     use crate::peniko::Fill;
-    use crate::strip_generator::{StripGenerator, StripStorage};
+    use crate::strip_generator::{CoverageTransfer, GenerationMode, StripGenerator, StripStorage};
 
     #[test]
     fn reset() {
@@ -349,6 +487,7 @@ mod tests {
             Fill::NonZero,
             Affine::IDENTITY,
             None,
+            CoverageTransfer::IDENTITY,
             &mut storage,
             None,
         );
@@ -375,6 +514,7 @@ mod tests {
             Fill::NonZero,
             Affine::IDENTITY,
             None,
+            CoverageTransfer::IDENTITY,
             &mut storage_path,
             None,
         );
@@ -485,5 +625,196 @@ mod tests {
     #[test]
     fn rect_inverted_both_axes() {
         assert_rect_fast_eq_path(Rect::new(18.0, 18.0, 2.0, 2.0), "inverted_both_axes");
+    }
+
+    /// The documented curve, evaluated in `f64` for parameters given in steps of 1/256.
+    ///
+    /// The `f32` evaluation is within one level of this for every transfer, and equal to it for
+    /// the transfers tested here.
+    fn reference_transfer(sharpness: i16, weight: i16, coverage: u8) -> u8 {
+        let s = f64::from(sharpness) / 256.0;
+        let w = f64::from(weight) / 256.0;
+        let a = f64::from(coverage) / 255.0;
+        let t = a + a * (1.0 - a) * (w + s * (2.0 * a - 1.0));
+        ((t * 255.0).clamp(0.0, 255.0) + 0.5) as u8
+    }
+
+    fn transferred(transfer: CoverageTransfer, alphas: &[u8]) -> Vec<u8> {
+        let mut alphas = alphas.to_vec();
+        transfer.apply(&mut alphas);
+        alphas
+    }
+
+    #[test]
+    fn coverage_transfer_matches_curve() {
+        let all: Vec<u8> = (0..=u8::MAX).collect();
+        assert_eq!(transferred(CoverageTransfer::IDENTITY, &all), all);
+
+        // The last four are the corners of the parameter range.
+        for (sharpness, weight) in [
+            (256, 0),
+            (154, 0),
+            (-115, -198),
+            (-96, 199),
+            (0, 128),
+            (0, -128),
+            (512, 384),
+            (-256, -384),
+            (512, -384),
+            (-256, 384),
+        ] {
+            let transfer =
+                CoverageTransfer::new(f32::from(sharpness) / 256.0, f32::from(weight) / 256.0);
+            let expected: Vec<u8> = all
+                .iter()
+                .map(|&a| reference_transfer(sharpness, weight, a))
+                .collect();
+            assert_eq!(
+                transferred(transfer, &all),
+                expected,
+                "sharpness {sharpness}/256, weight {weight}/256"
+            );
+        }
+    }
+
+    #[test]
+    fn coverage_transfer_parameters() {
+        const HALF: CoverageTransfer = CoverageTransfer::new(0.5, 0.25);
+        assert_eq!(HALF, CoverageTransfer::new(0.5001, 0.2499));
+        assert_ne!(HALF, CoverageTransfer::new(0.5 + 1.0 / 256.0, 0.25));
+        assert_eq!(
+            CoverageTransfer::new(5.0, -7.0),
+            CoverageTransfer::new(2.0, -1.5)
+        );
+        assert_eq!(
+            CoverageTransfer::new(-5.0, 7.0),
+            CoverageTransfer::new(-1.0, 1.5)
+        );
+        assert_eq!(
+            CoverageTransfer::new(f32::INFINITY, f32::NEG_INFINITY),
+            CoverageTransfer::new(2.0, -1.5)
+        );
+        assert_eq!(
+            CoverageTransfer::new(f32::NAN, f32::NAN),
+            CoverageTransfer::IDENTITY
+        );
+        assert_eq!(CoverageTransfer::new(-0.0, 0.0), CoverageTransfer::IDENTITY);
+        // Rounds to the nearest step, ties away from zero.
+        assert_eq!(
+            CoverageTransfer::new(0.0, f32::from_bits(0x3aff_ffff)),
+            CoverageTransfer::IDENTITY
+        );
+        assert_ne!(
+            CoverageTransfer::new(0.0, 1.0 / 512.0),
+            CoverageTransfer::IDENTITY
+        );
+    }
+
+    fn transfer_test_path() -> impl Iterator<Item = PathEl> {
+        Circle::new((20.3, 18.7), 13.4).path_elements(0.1)
+    }
+
+    #[test]
+    fn coverage_transfer_maps_only_new_alphas() {
+        let a = CoverageTransfer::new(0.8, 0.2);
+        let b = CoverageTransfer::new(-0.4, 0.6);
+        let transfers = [CoverageTransfer::IDENTITY, a, b, a];
+        let mut generator = StripGenerator::new(40, 40, Level::baseline());
+        let mut storage = StripStorage::new(GenerationMode::Append);
+
+        for transfer in transfers {
+            generator.generate_filled_path(
+                transfer_test_path(),
+                Fill::NonZero,
+                Affine::IDENTITY,
+                None,
+                transfer,
+                &mut storage,
+                None,
+            );
+        }
+
+        let linear = &storage.alphas[..storage.alphas.len() / transfers.len()];
+        assert_ne!(transferred(a, linear), transferred(b, linear));
+        for (alphas, transfer) in storage.alphas.chunks(linear.len()).zip(transfers) {
+            assert_eq!(alphas, transferred(transfer, linear));
+        }
+
+        // A stroke after a transferred fill keeps its own coverage.
+        let stroke = |generator: &mut StripGenerator| {
+            let mut storage = StripStorage::default();
+            generator.generate_stroked_path(
+                transfer_test_path(),
+                &Stroke::new(1.5),
+                Affine::IDENTITY,
+                None,
+                &mut storage,
+                None,
+            );
+            storage
+        };
+        assert_eq!(
+            stroke(&mut generator),
+            stroke(&mut StripGenerator::new(40, 40, Level::baseline()))
+        );
+    }
+
+    #[test]
+    fn coverage_transfer_applies_before_clipping() {
+        let level = Level::baseline();
+        let transfer = CoverageTransfer::new(0.8, 0.2);
+        let mut generator = StripGenerator::new(40, 40, level);
+
+        let mut clip = StripStorage::default();
+        generator.generate_filled_path(
+            Circle::new((26.6, 22.2), 11.3).path_elements(0.1),
+            Fill::NonZero,
+            Affine::IDENTITY,
+            None,
+            CoverageTransfer::IDENTITY,
+            &mut clip,
+            None,
+        );
+        let clip = PathDataRef {
+            strips: &clip.strips,
+            alphas: &clip.alphas,
+            bbox: RectU16::new(0, 0, 40, 40),
+        };
+        let generate = |generator: &mut StripGenerator, transfer, clip| {
+            let mut storage = StripStorage::default();
+            generator.generate_filled_path(
+                transfer_test_path(),
+                Fill::NonZero,
+                Affine::IDENTITY,
+                None,
+                transfer,
+                &mut storage,
+                clip,
+            );
+            storage
+        };
+        let clip_storage = |path: &StripStorage| {
+            let path = PathDataRef {
+                strips: &path.strips,
+                alphas: &path.alphas,
+                bbox: RectU16::new(0, 0, u16::MAX, u16::MAX),
+            };
+            let mut clipped = StripStorage::default();
+            intersect(level, clip, path, &mut clipped);
+            clipped
+        };
+
+        let clipped = generate(&mut generator, transfer, Some(clip));
+        let expected = clip_storage(&generate(&mut generator, transfer, None));
+        assert_eq!(clipped, expected);
+        assert_ne!(
+            clipped,
+            generate(&mut generator, CoverageTransfer::IDENTITY, Some(clip))
+        );
+
+        let mut transferred_after_clipping =
+            clip_storage(&generate(&mut generator, CoverageTransfer::IDENTITY, None));
+        transfer.apply(&mut transferred_after_clipping.alphas);
+        assert_ne!(clipped.alphas, transferred_after_clipping.alphas);
     }
 }

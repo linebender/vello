@@ -15,6 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself, and it can answer with `BitmapGlyphImage::Pending` to have the glyph drawn again once the image is ready.
+- `GlyphRunBuilder::coverage_transfer`, which maps the coverage of filled outline glyphs through a `CoverageTransfer` (re-exported from `vello_common`). Each distinct transfer is cached separately. ([#2165][] by [@AdrianEddy][])
 
 ### Changed
 
@@ -22,6 +23,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. ([#2121][] by [@LaurenzV][])
 - Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. `DrawSink::fill` takes a `FillDraw` and replaces `set_transform`, `set_paint`, `set_paint_transform`, `fill_path` and `fill_rect`. `push_clip_layer` and `push_clip` take a `Clip` and a transform, `push_clip` replaces `push_clip_path` and `push_clip_rect`, and `pop_clip_path` has been renamed to `pop_clip`. `GlyphRenderer::stroke` takes a `StrokeDraw` and replaces `stroke_path`, and the state methods of `GlyphRenderer` have been removed. ([#2121][] by [@LaurenzV][])
 - Breaking change: `GlyphRunBuilder::new` takes the paint of the run as a `PaintRef` instead of its paint transform. `AtlasPaint` has been removed, `AtlasCommand` records the paint and transform of each command, and `AtlasCommand::PopClipPath` has been renamed to `PopClip`. ([#2121][] by [@LaurenzV][])
+- Breaking change: `AtlasCommand::FillPath` has the `CoverageTransfer` of the fill, and `GlyphCacheKey` has a `coverage_transfer` field. `AtlasCommandRecorder` records a rectangle with a transfer other than the identity as a `FillPath`. ([#2165][] by [@AdrianEddy][])
 
 ### Fixed
 
@@ -113,6 +115,7 @@ The first release of Glifo!
 
 Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@conor-93][], [@grebmeg][], [@jrmoulton][], [@LaurenzV][], [@nicoburns][], [@oscargus][], [@taj-p][], and [@xStrom][].
 
+[@AdrianEddy]: https://github.com/AdrianEddy
 [@conor-93]: https://github.com/conor-93
 [@grebmeg]: https://github.com/grebmeg
 [@jrmoulton]: https://github.com/jrmoulton
@@ -139,6 +142,7 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2127]: https://github.com/linebender/vello/pull/2127
+[#2165]: https://github.com/linebender/vello/pull/2165
 
 [Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.6.0...HEAD
 [0.6.0]: https://github.com/linebender/vello/compare/glifo-v0.5.0...glifo-v0.6.0

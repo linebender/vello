@@ -31,6 +31,7 @@ use vello_common::paint::{BrushRef, ImageId, ImageResolver, PaintHandle, PaintRe
 use vello_common::peniko::Fill;
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::reset::ResetOptions;
+use vello_common::strip_generator::CoverageTransfer;
 use vello_common::util::into_fast_path_rect;
 
 /// Persistent resources required by Vello CPU for rendering.
@@ -255,16 +256,18 @@ impl RenderContext {
 
         match draw.shape {
             DrawShape::Rect(rect) => {
-                // Fast path: Use optimized rect filling if we have no skew in the path transform
-                // and anti-aliasing is enabled.
+                // Fast path: Use optimized rect filling if we have no skew in the path transform,
+                // anti-aliasing is enabled and the coverage is not transferred, which only path
+                // rendering does.
                 // TODO: Maybe also support no anti-aliasing in the fast path
-                if let Some(transformed_rect) =
-                    into_fast_path_rect(rect, &transform, draw.aliasing_threshold)
+                if draw.coverage_transfer == CoverageTransfer::IDENTITY
+                    && let Some(transformed_rect) =
+                        into_fast_path_rect(rect, &transform, draw.aliasing_threshold)
                 {
                     self.dispatcher
                         .fill_rect_fast(&transformed_rect, encoded, blend_mode, mask);
                 } else {
-                    // Fall back to path-based rendering for rotated/skewed transforms.
+                    // Fall back to path-based rendering.
                     self.rect_to_temp_path(&rect);
                     self.dispatcher.fill_path(
                         &self.temp_path,
@@ -273,6 +276,7 @@ impl RenderContext {
                         encoded,
                         blend_mode,
                         draw.aliasing_threshold,
+                        draw.coverage_transfer,
                         mask,
                     );
                 }
@@ -285,6 +289,7 @@ impl RenderContext {
                     encoded,
                     blend_mode,
                     draw.aliasing_threshold,
+                    draw.coverage_transfer,
                     mask,
                 );
             }
@@ -352,6 +357,7 @@ impl RenderContext {
             encoded,
             draw.blend_mode,
             None,
+            CoverageTransfer::IDENTITY,
             draw.mask.map(OwnedMask::from),
         );
     }
@@ -654,7 +660,8 @@ mod tests {
     #[cfg(feature = "text")]
     use crate::peniko::{Blob, FontData};
     use crate::{
-        FillDraw, Layer, RasterizerSettings, RenderContext, ResetOptions, Resources, TargetInit,
+        CoverageTransfer, FillDraw, Layer, RasterizerSettings, RenderContext, ResetOptions,
+        Resources, TargetInit,
     };
     #[cfg(feature = "text")]
     use alloc::sync::Arc;
@@ -716,6 +723,57 @@ mod tests {
         ctx.push_layer(layer, Affine::IDENTITY);
         ctx.pop_layer();
         ctx.flush();
+    }
+
+    fn render_fill(draw: FillDraw<'_>, num_threads: u16) -> Pixmap {
+        let mut ctx = RenderContext::new_with(
+            30,
+            20,
+            crate::RenderSettings {
+                num_threads,
+                ..Default::default()
+            },
+        );
+        ctx.fill(draw);
+        ctx.flush();
+        let mut pixmap = Pixmap::new(30, 20);
+        ctx.render(&mut pixmap, &mut Resources::new());
+        pixmap
+    }
+
+    fn rect_with_coverage_transfer_matches_path(num_threads: u16) {
+        let rect = Rect::new(2.3, 2.6, 27.7, 17.2);
+        let path = rect.to_path(0.1);
+        let transfer = CoverageTransfer::new(0.0, 1.5);
+
+        let filled_rect = render_fill(
+            FillDraw::new(rect, BLACK).with_coverage_transfer(transfer),
+            num_threads,
+        );
+        let filled_path = render_fill(
+            FillDraw::new(&path, BLACK).with_coverage_transfer(transfer),
+            num_threads,
+        );
+        let untransferred_path = render_fill(FillDraw::new(&path, BLACK), num_threads);
+        assert_eq!(
+            filled_rect.data_as_u8_slice(),
+            filled_path.data_as_u8_slice()
+        );
+        assert_ne!(
+            filled_path.data_as_u8_slice(),
+            untransferred_path.data_as_u8_slice()
+        );
+    }
+
+    #[test]
+    fn rect_with_coverage_transfer_is_filled_as_path() {
+        rect_with_coverage_transfer_matches_path(0);
+    }
+
+    #[cfg(feature = "multithreading")]
+    #[test]
+    fn multithreaded_rect_with_coverage_transfer_is_filled_as_path() {
+        rect_with_coverage_transfer_matches_path(2);
     }
 
     fn pop_outer_clip_inside_layer(num_threads: u16) {
