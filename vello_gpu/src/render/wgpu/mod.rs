@@ -244,14 +244,25 @@ impl Renderer {
     ///
     /// Pixmap images drawn by the scene are uploaded into the renderer's image atlas, and stay
     /// there until they haven't been drawn for a number of renders, or the atlas is full and the
-    /// scene doesn't draw them. This returns [`RenderError::PixmapAtlasAllocation`] if one doesn't
-    /// fit. Prefer external textures where possible: pixmaps are uploaded again for every new
+    /// scene doesn't draw them. If that doesn't make enough room, cached glyphs that the scene
+    /// doesn't draw are evicted too, the least recently used first; scenes that draw them must be
+    /// encoded again. This returns [`RenderError::PixmapAtlasAllocation`] if a pixmap doesn't fit
+    /// even then, and retrying the same scene evicts the glyphs of other scenes again each time.
+    /// Prefer external textures where possible: pixmaps are uploaded again for every new
     /// `Arc<Pixmap>`, must each fit into a single atlas page, and are only sampled by the texture
     /// hardware when they use pad extend. With other extend modes, they are sampled in the shader
     /// and require the `full_image_support` feature.
     ///
-    /// The commands are recorded into `encoder`, which must be submitted to the renderer's queue.
-    /// If this is not done, subsequent calls to `render` might produce invalid rendering.
+    /// Rendering a scene keeps the cached glyphs that it draws in the glyph atlas, as encoding it
+    /// does. Glyphs that no scene has drawn for a number of renders are evicted, and a render that
+    /// fails after writing the scene's glyphs into the atlas counts as a render too. Rendering a
+    /// scene that draws an evicted glyph returns [`RenderError::MissingAtlasEntry`], or draws another
+    /// glyph that took its place; such a scene must be encoded again.
+    ///
+    /// The commands are recorded into `encoder`, which must be submitted to the renderer's queue
+    /// before the next call to `render`: a later render may clear and reuse the atlas slots of
+    /// the pixmaps and cached glyphs that this scene draws. If this is not done, subsequent calls
+    /// to `render` might produce invalid rendering.
     ///
     /// [`TextureId`]: vello_common::TextureId
     pub fn render(
@@ -289,7 +300,7 @@ impl Renderer {
             )?;
         }
 
-        resources.upload_pixmaps(
+        let mut result = resources.upload_pixmaps(
             self,
             &scene.encoded_paints,
             |renderer, atlas_id, offset, width, height| {
@@ -303,22 +314,26 @@ impl Renderer {
 
                 Ok(())
             },
-        )?;
-
-        let result = self.render_scene(
-            scene,
-            encoder,
-            &target.size(),
-            target.view,
-            target.depth_view,
-            &resources.image_cache,
-            Some(&resources.pixmap_images),
-            options.target_init,
-            RootTarget::UserSurface,
-            texture_bindings,
-            options.offset,
         );
 
+        if result.is_ok() {
+            result = self.render_scene(
+                scene,
+                encoder,
+                &target.size(),
+                target.view,
+                target.depth_view,
+                &resources.image_cache,
+                Some(&resources.pixmap_images),
+                options.target_init,
+                RootTarget::UserSurface,
+                texture_bindings,
+                options.offset,
+            );
+        }
+
+        // The glyph cache ages on a render that fails here too. Otherwise the glyphs that a failing
+        // scene cached would never become old enough to be evicted.
         #[cfg(feature = "text")]
         resources.after_render(self, |renderer, rect| {
             clear_atlas_region(renderer, rect);
