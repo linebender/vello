@@ -1,10 +1,12 @@
 // Copyright 2026 the Vello Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Shared helpers for reading packed strip alpha values.
+//! Shared helpers for reading the packed alpha values of strips and rect strips.
 //!
 //! Alpha textures store 16 1-byte alpha values per texel, with each color
 //! channel packing the 4 alpha values of a single strip column.
+
+import package::helpers::util::unpack_u16_pair;
 
 fn sample_strip_alpha(
     alphas_texture: texture_2d<u32>,
@@ -46,4 +48,21 @@ fn unpack_alphas_from_channel(rgba: vec4<u32>, channel_index: u32) -> u32 {
         // Fallback, should never happen
         default { return rgba.x; }
     }
+}
+
+// Returns the alpha of the pixel at `tex_coord` in a rect strip whose packed size is
+// `rect_size_packed`.
+//
+// `edge_alphas` holds the alphas of the left column, top row, right column and bottom row, from
+// the low byte up. A corner pixel gets the product of its column and row alpha, rounded.
+fn rect_alpha(rect_size_packed: u32, edge_alphas: u32, tex_coord: vec2<f32>) -> f32 {
+    let alphas = unpack4x8unorm(edge_alphas);
+    let size = vec2<f32>(unpack_u16_pair(rect_size_packed));
+    // `tex_coord` is at the centre of a pixel.
+    var edge = select(vec2(1.0), alphas.zw, tex_coord > size - 1.0);
+    edge = select(edge, alphas.xy, tex_coord < vec2(1.0));
+    // round(column * row / 255) / 255, converted the way `sample_strip_alpha` converts strip
+    // alphas. The rounding is exact: the product is at least 1/510 away from a tie, far more than
+    // its float error.
+    return floor(edge.x * edge.y * 255.0 + 0.5) * (1.0 / 255.0);
 }

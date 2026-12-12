@@ -308,6 +308,19 @@ fn filled_unaligned_rect(ctx: &mut impl Renderer) {
     ctx.fill(FillDraw::new(rect, REBECCA_PURPLE.with_alpha(0.5)));
 }
 
+#[vello_test(width = 48, height = 48, gpu_no_depth)]
+fn filled_rect_fractional_edges(ctx: &mut impl Renderer) {
+    // Edges less than half an alpha step inside the pixel grid.
+    for (x, y) in [(1.0, 1.0), (4.0, 1.0), (1.0, 4.0), (4.0, 4.0)] {
+        let rect = Rect::new(x + 0.0019, y + 0.0019, x + 0.9981, y + 0.9981);
+        ctx.fill(FillDraw::new(rect, BLACK));
+    }
+    ctx.fill(FillDraw::new(Rect::new(8.25, 1.5, 14.875, 6.125), BLACK));
+    ctx.fill(FillDraw::new(Rect::new(17.3, 1.0, 17.7, 6.625), BLACK));
+    // Large enough to be split into five parts.
+    ctx.fill(FillDraw::new(Rect::new(3.125, 9.5, 44.625, 45.75), BLACK));
+}
+
 #[vello_test(width = 30, height = 30)]
 fn filled_transformed_rect_1(ctx: &mut impl Renderer) {
     let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
