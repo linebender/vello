@@ -22,6 +22,7 @@ use crate::kurbo::{Affine, BezPath, Rect, Shape};
 use crate::peniko::{BlendMode, Fill};
 use vello_common::draw::{Clip, DrawShape, FillDraw};
 use vello_common::paint::Paint;
+use vello_common::strip_generator::CoverageTransfer;
 
 /// A single draw command recorded for deferred atlas rendering.
 ///
@@ -30,9 +31,12 @@ use vello_common::paint::Paint;
 /// [`DrawSink`]: crate::interface::DrawSink
 #[derive(Clone, Debug)]
 pub enum AtlasCommand {
-    /// Fill a path.
-    FillPath(Arc<BezPath>, Paint, Affine),
+    /// Fill a path, mapping its coverage through a transfer.
+    FillPath(Arc<BezPath>, Paint, Affine, CoverageTransfer),
     /// Fill a rectangle.
+    ///
+    /// [`AtlasCommandRecorder`] records a rectangle whose coverage transfer is not the identity as
+    /// a [`FillPath`](Self::FillPath).
     FillRect(Rect, Paint, Affine),
     /// Push a clip layer defined by a path.
     PushClipLayer(Arc<BezPath>, Affine),
@@ -91,12 +95,21 @@ impl DrawSink for AtlasCommandRecorder {
             "atlas commands only support anti-aliased non-zero fills"
         );
         let command = match draw.shape {
-            DrawShape::Rect(rect) => {
+            DrawShape::Rect(rect) if draw.coverage_transfer == CoverageTransfer::IDENTITY => {
                 AtlasCommand::FillRect(rect, draw.paint.into(), draw.transform)
             }
-            DrawShape::Path(path) => {
-                AtlasCommand::FillPath(Arc::new(path.clone()), draw.paint.into(), draw.transform)
-            }
+            DrawShape::Rect(rect) => AtlasCommand::FillPath(
+                Arc::new(rect.to_path(0.1)),
+                draw.paint.into(),
+                draw.transform,
+                draw.coverage_transfer,
+            ),
+            DrawShape::Path(path) => AtlasCommand::FillPath(
+                Arc::new(path.clone()),
+                draw.paint.into(),
+                draw.transform,
+                draw.coverage_transfer,
+            ),
         };
         self.commands.push(command);
     }
@@ -164,4 +177,94 @@ fn debug_assert_default_clip(clip: &Clip<'_>) {
         clip.fill_rule == Fill::NonZero && clip.aliasing_threshold.is_none(),
         "atlas commands only support anti-aliased non-zero clips"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AtlasCommandRecorder;
+    use crate::DrawSink;
+    use crate::kurbo::{Affine, Rect, Shape};
+    use crate::peniko::BlendMode;
+    use crate::peniko::color::palette::css::BLACK;
+    use crate::renderer::replay_atlas_commands;
+    use vello_common::draw::{Clip, DrawShape, FillDraw};
+    use vello_common::fearless_simd::Level;
+    use vello_common::strip_generator::{CoverageTransfer, StripGenerator, StripStorage};
+
+    const SIZE: u16 = 32;
+
+    /// Generates the strips of each fill, as a renderer would.
+    struct StripSink {
+        generator: StripGenerator,
+        storage: StripStorage,
+    }
+
+    impl StripSink {
+        fn new() -> Self {
+            Self {
+                generator: StripGenerator::new(SIZE, SIZE, Level::baseline()),
+                storage: StripStorage::default(),
+            }
+        }
+    }
+
+    impl DrawSink for StripSink {
+        fn fill(&mut self, draw: FillDraw<'_>) {
+            let path = match draw.shape {
+                DrawShape::Rect(rect) => rect.to_path(0.1),
+                DrawShape::Path(path) => path.clone(),
+            };
+            self.generator.generate_filled_path(
+                &path,
+                draw.fill_rule,
+                draw.transform,
+                draw.aliasing_threshold,
+                draw.coverage_transfer,
+                &mut self.storage,
+                None,
+            );
+        }
+
+        fn push_clip_layer(&mut self, _clip: Clip<'_>, _transform: Affine) {
+            unreachable!("only fills are recorded");
+        }
+
+        fn push_blend_layer(&mut self, _blend_mode: BlendMode) {
+            unreachable!("only fills are recorded");
+        }
+
+        fn pop_layer(&mut self) {
+            unreachable!("only fills are recorded");
+        }
+
+        fn width(&self) -> u16 {
+            SIZE
+        }
+
+        fn height(&self) -> u16 {
+            SIZE
+        }
+    }
+
+    // glifo never records a rect with a transfer, but any caller of the public `DrawSink` can.
+    // Unlike the options `fill` debug-asserts against, that input is supported, so its conversion
+    // into a path must also hold with debug assertions off.
+    #[test]
+    fn rect_with_coverage_transfer_replays_with_it() {
+        let draw = FillDraw::new(Rect::new(2.3, 2.6, 27.7, 17.2), BLACK)
+            .with_transform(Affine::translate((1.5, 0.25)))
+            .with_coverage_transfer(CoverageTransfer::new(0.0, 1.5));
+        let mut recorder = AtlasCommandRecorder::new(0, SIZE, SIZE);
+        recorder.fill(draw);
+
+        let mut replayed = StripSink::new();
+        replay_atlas_commands(&mut recorder.commands, &mut replayed);
+        let mut direct = StripSink::new();
+        direct.fill(draw);
+        let mut untransferred = StripSink::new();
+        untransferred.fill(draw.with_coverage_transfer(CoverageTransfer::IDENTITY));
+
+        assert_eq!(replayed.storage, direct.storage);
+        assert_ne!(replayed.storage.alphas, untransferred.storage.alphas);
+    }
 }

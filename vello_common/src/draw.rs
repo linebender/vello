@@ -8,6 +8,7 @@ use crate::filter_effects::Filter;
 use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::mask::Mask;
 use crate::paint::PaintRef;
+use crate::strip_generator::CoverageTransfer;
 use peniko::{BlendMode, Fill};
 
 /// The geometry of a draw operation or clip.
@@ -82,6 +83,11 @@ pub struct FillDraw<'a> {
     pub fill_rule: Fill,
     /// Disables anti-aliasing, painting only pixels whose coverage is at least this threshold.
     pub aliasing_threshold: Option<u8>,
+    /// Maps the coverage of the shape before it is clipped.
+    ///
+    /// It has no effect with an aliasing threshold, which leaves every pixel either uncovered or
+    /// fully covered. A rectangle with a transfer other than the identity is filled as a path.
+    pub coverage_transfer: CoverageTransfer,
     /// A mask applied to the draw.
     ///
     /// Vello GPU doesn't support masks and panics if one is set.
@@ -89,7 +95,8 @@ pub struct FillDraw<'a> {
 }
 
 impl<'a> FillDraw<'a> {
-    /// Fill `shape` with `paint`, using the identity transform and the non-zero fill rule.
+    /// Fill `shape` with `paint`, using the identity transform, the non-zero fill rule and the
+    /// identity coverage transfer.
     pub fn new(shape: impl Into<DrawShape<'a>>, paint: impl Into<PaintRef<'a>>) -> Self {
         Self {
             shape: shape.into(),
@@ -97,6 +104,7 @@ impl<'a> FillDraw<'a> {
             transform: Affine::IDENTITY,
             fill_rule: Fill::NonZero,
             aliasing_threshold: None,
+            coverage_transfer: CoverageTransfer::IDENTITY,
             mask: None,
         }
     }
@@ -119,6 +127,15 @@ impl<'a> FillDraw<'a> {
     #[must_use]
     pub fn with_aliasing_threshold(mut self, threshold: u8) -> Self {
         self.aliasing_threshold = Some(threshold);
+        self
+    }
+
+    /// Map the coverage of the shape through `transfer` before it is clipped.
+    ///
+    /// See [`coverage_transfer`](Self::coverage_transfer).
+    #[must_use]
+    pub fn with_coverage_transfer(mut self, transfer: CoverageTransfer) -> Self {
+        self.coverage_transfer = transfer;
         self
     }
 

@@ -29,7 +29,9 @@ use vello_common::peniko::{BlendMode, Fill, GradientKind};
 use vello_common::record::{CommandRecorder, Drawable, LayerProps};
 use vello_common::reset::ResetOptions;
 use vello_common::strip::Strip;
-use vello_common::strip_generator::{GenerationMode, StripGenerator, StripStorage};
+use vello_common::strip_generator::{
+    CoverageTransfer, GenerationMode, StripGenerator, StripStorage,
+};
 use vello_common::util::{RectExt, into_fast_path_rect, strip_bbox};
 use vello_common::viewport::ViewportState;
 
@@ -339,15 +341,20 @@ impl Scene {
     pub fn fill(&mut self, draw: FillDraw<'_>) {
         assert!(draw.mask.is_none(), "Vello GPU doesn't support masks");
         match draw.shape {
-            DrawShape::Rect(rect) => {
-                self.fill_rect(&rect, draw.paint, draw.transform, draw.aliasing_threshold);
-            }
+            DrawShape::Rect(rect) => self.fill_rect(
+                &rect,
+                draw.paint,
+                draw.transform,
+                draw.aliasing_threshold,
+                draw.coverage_transfer,
+            ),
             DrawShape::Path(path) => self.fill_path(
                 path,
                 draw.fill_rule,
                 draw.paint,
                 draw.transform,
                 draw.aliasing_threshold,
+                draw.coverage_transfer,
             ),
         }
     }
@@ -387,6 +394,7 @@ impl Scene {
         paint: PaintRef<'_>,
         transform: Affine,
         aliasing_threshold: Option<u8>,
+        coverage_transfer: CoverageTransfer,
     ) {
         assert_paint_supported(paint.brush);
         let transform = self.path_transform(transform);
@@ -395,7 +403,14 @@ impl Scene {
         };
 
         self.with_optional_blend_layer(paint.blend_mode, |ctx| {
-            ctx.fill_path_with(path, transform, fill, encoded, aliasing_threshold);
+            ctx.fill_path_with(
+                path,
+                transform,
+                fill,
+                encoded,
+                aliasing_threshold,
+                coverage_transfer,
+            );
         });
     }
 
@@ -407,6 +422,7 @@ impl Scene {
         fill_rule: Fill,
         paint: PaintHandle,
         aliasing_threshold: Option<u8>,
+        coverage_transfer: CoverageTransfer,
     ) {
         self.record_generated_path(paint, |strip_generator, strip_storage, clip_path| {
             strip_generator.generate_filled_path(
@@ -414,6 +430,7 @@ impl Scene {
                 fill_rule,
                 transform,
                 aliasing_threshold,
+                coverage_transfer,
                 strip_storage,
                 clip_path.map(|clip| clip.path),
             );
@@ -503,6 +520,7 @@ impl Scene {
         paint: PaintRef<'_>,
         transform: Affine,
         aliasing_threshold: Option<u8>,
+        coverage_transfer: CoverageTransfer,
     ) {
         assert_paint_supported(paint.brush);
         let transform = self.path_transform(transform);
@@ -514,16 +532,21 @@ impl Scene {
             return;
         };
 
+        // Only path rendering transfers coverage.
+        let fast_path = coverage_transfer == CoverageTransfer::IDENTITY;
         self.with_optional_blend_layer(paint.blend_mode, |ctx| {
-            if let Some(bounds) = ctx.fast_rect_bounds(rect, transform, aliasing_threshold) {
+            if fast_path
+                && let Some(bounds) = ctx.fast_rect_bounds(rect, transform, aliasing_threshold)
+            {
                 ctx.recorder
                     .push_draw(RecordedDraw::new_rect(bounds, encoded), &[]);
 
                 return;
             }
 
-            if let Some(transformed_rect) =
-                into_fast_path_rect(*rect, &transform, aliasing_threshold)
+            if fast_path
+                && let Some(transformed_rect) =
+                    into_fast_path_rect(*rect, &transform, aliasing_threshold)
             {
                 ctx.record_generated_path(encoded, |strip_generator, strip_storage, clip_path| {
                     strip_generator.generate_filled_rect_fast(
@@ -540,6 +563,7 @@ impl Scene {
                     Fill::NonZero,
                     encoded,
                     aliasing_threshold,
+                    coverage_transfer,
                 );
             }
         });
@@ -617,7 +641,14 @@ impl Scene {
 
         self.with_optional_blend_layer(draw.blend_mode, |ctx| {
             if let Some(path) = draw.path {
-                ctx.fill_path_with(path, transform, draw.fill_rule, encoded, None);
+                ctx.fill_path_with(
+                    path,
+                    transform,
+                    draw.fill_rule,
+                    encoded,
+                    None,
+                    CoverageTransfer::IDENTITY,
+                );
                 return;
             }
 
@@ -644,6 +675,7 @@ impl Scene {
                     Fill::NonZero,
                     encoded,
                     None,
+                    CoverageTransfer::IDENTITY,
                 );
             }
         });
@@ -831,7 +863,8 @@ fn assert_paint_supported(paint: BrushRef<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{FillDraw, Layer, RecordedDraw, ResetOptions, Scene};
+    use super::{DrawShape, FillDraw, Layer, RecordedDraw, ResetOptions, Scene};
+    use crate::CoverageTransfer;
     #[cfg(all(feature = "text", feature = "full_image_support"))]
     use crate::resources::Resources;
     #[cfg(all(feature = "text", feature = "full_image_support"))]
@@ -840,7 +873,7 @@ mod tests {
     use glifo::Glyph;
     use vello_common::TextureId;
     use vello_common::geometry::RectU16;
-    use vello_common::kurbo::{Affine, BezPath, Rect};
+    use vello_common::kurbo::{Affine, BezPath, Circle, Rect, Shape};
     use vello_common::paint::{Image, ImageSource, PaintHandle, PremulColor, TextureRegion};
     use vello_common::peniko::ImageSampler;
     use vello_common::peniko::color::palette::css::{BLACK, BLUE};
@@ -891,6 +924,66 @@ mod tests {
         };
         assert_eq!(rect.rect, Rect::new(20.5, 20.25, 50.5, 60.75));
         assert!(scene.strip_storage.borrow().strips.is_empty());
+    }
+
+    fn fill_in_clip(
+        shape: DrawShape<'_>,
+        clip: Option<DrawShape<'_>>,
+        coverage_transfer: CoverageTransfer,
+    ) -> Scene {
+        let mut scene = Scene::new(100, 100);
+        if let Some(clip) = clip {
+            scene.push_clip(clip, Affine::IDENTITY);
+        }
+        scene.fill(FillDraw::new(shape, BLACK).with_coverage_transfer(coverage_transfer));
+        scene
+    }
+
+    #[test]
+    fn rect_with_coverage_transfer_is_filled_as_path() {
+        let rect = Rect::new(10.3, 20.6, 70.7, 69.2);
+        let path = rect.to_path(0.1);
+        let circle = Circle::new((45.0, 45.0), 38.0).to_path(0.1);
+        let transfer = CoverageTransfer::new(0.0, 1.5);
+
+        // Without a transfer, the rectangle is recorded as a quad without a clip and inside an
+        // axis-aligned clip, and gets its strips from `generate_filled_rect_fast` inside a path
+        // clip.
+        for (clip, quad_without_transfer) in [
+            (None, true),
+            (
+                Some(DrawShape::Rect(Rect::new(0.0, 0.0, 50.5, 100.0))),
+                true,
+            ),
+            (Some(DrawShape::Path(&circle)), false),
+        ] {
+            let untransferred = fill_in_clip(rect.into(), clip, CoverageTransfer::IDENTITY);
+            assert_eq!(
+                matches!(
+                    untransferred.recorder.draws.as_slice(),
+                    [RecordedDraw::Rect(_)]
+                ),
+                quad_without_transfer
+            );
+
+            let filled_rect = fill_in_clip(rect.into(), clip, transfer);
+            let filled_path = fill_in_clip((&path).into(), clip, transfer);
+            assert!(matches!(
+                filled_rect.recorder.draws.as_slice(),
+                [RecordedDraw::Path(_)]
+            ));
+            assert_eq!(
+                *filled_rect.strip_storage.borrow(),
+                *filled_path.strip_storage.borrow()
+            );
+            assert_ne!(
+                filled_rect.strip_storage.borrow().alphas,
+                fill_in_clip((&path).into(), clip, CoverageTransfer::IDENTITY)
+                    .strip_storage
+                    .borrow()
+                    .alphas
+            );
+        }
     }
 
     #[test]
