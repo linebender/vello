@@ -578,7 +578,13 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             .atlas_cacher
             .config()
             .is_some_and(|config| draw_props.font_size <= config.max_cached_font_size);
-        let outline_cache_enabled = colr_bitmap_cache_enabled
+        // Outline and COLR atlas entries are rasterized for an upright run at its font size, and
+        // their cache keys hold no transform, so only runs drawn upright at that size may use
+        // them: those whose scale was absorbed into the font size, leaving an identity linear
+        // part, which every glyph of the run shares.
+        let [a, b, c, d, _, _] = draw_props.effective_transform.as_coeffs();
+        let colr_cache_enabled = colr_bitmap_cache_enabled && [a, b, c, d] == [1.0, 0.0, 0.0, 1.0];
+        let outline_cache_enabled = colr_cache_enabled
             // Due to the various parameters that would need to be considered in the cache key,
             // we never cache stroked outlines for now. For COLR and bitmap, this doesn't matter
             // because they are always filled anyway.
@@ -669,7 +675,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
                 // COLR glyphs are never hinted and have no sub-pixel offset;
                 // context_color is part of the key because it affects painted layers.
-                let cache_key = colr_bitmap_cache_enabled.then(|| GlyphCacheKey {
+                let cache_key = colr_cache_enabled.then(|| GlyphCacheKey {
                     font_id: font_info.id,
                     font_index: font_info.index,
                     glyph_id: glyph.id,
