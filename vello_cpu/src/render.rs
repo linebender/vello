@@ -10,7 +10,7 @@ use crate::dispatch::multi_threaded::MultiThreadedDispatcher;
 #[cfg(feature = "text")]
 use crate::text::{GlyphAtlasResources, GlyphRunBuilder};
 #[cfg(feature = "text")]
-use glifo::{AtlasConfig, GlyphPrepCache, HintCacheConfig};
+use glifo::{AtlasConfig, GlyphMaintenance, GlyphPrepCache, HintCacheConfig};
 
 use crate::dispatch::single_threaded::SingleThreadedDispatcher;
 use crate::kurbo::{PathEl, Point};
@@ -18,13 +18,13 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use hashbrown::HashMap;
 use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
+use vello_common::image_cache::ImageCache;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::mask::OwnedMask;
 use vello_common::paint::{BrushRef, ImageId, ImageResolver, PaintHandle, PaintRef};
@@ -38,7 +38,6 @@ use vello_common::util::into_fast_path_rect;
 /// You should create one such instance per renderer.
 #[derive(Debug, Default)]
 pub struct Resources {
-    pub(crate) image_registry: ImageRegistry,
     #[cfg(feature = "text")]
     pub(crate) glyph_prep_cache: GlyphPrepCache,
     // Will be initialized lazily on first use.
@@ -46,6 +45,11 @@ pub struct Resources {
     pub(crate) glyph_resources: Option<GlyphAtlasResources>,
     #[cfg(feature = "text")]
     pub(crate) memory_settings: MemorySettings,
+    #[cfg(feature = "text")]
+    pub(crate) glyph_maintenance: GlyphMaintenance,
+    /// Whether a render happened since the last glyph cache maintenance pass.
+    #[cfg(feature = "text")]
+    pub(crate) rendered_since_glyph_maintenance: bool,
 }
 
 /// Settings controlling how much memory the [`Resources`] use.
@@ -91,17 +95,48 @@ impl Resources {
         self
     }
 
-    pub(crate) fn before_render(&mut self, render_mode: RenderMode) {
+    /// Set when these resources run glyph cache maintenance. The default is
+    /// [`GlyphMaintenance::PerRender`]; with [`GlyphMaintenance::Explicit`], call
+    /// [`Resources::maintain_glyphs`] once per frame.
+    #[cfg(feature = "text")]
+    #[must_use]
+    pub fn with_glyph_maintenance(mut self, glyph_maintenance: GlyphMaintenance) -> Self {
+        self.glyph_maintenance = glyph_maintenance;
+        self
+    }
+
+    pub(crate) fn before_render(
+        &mut self,
+        render_mode: RenderMode,
+        encoded_paints: &[EncodedPaint],
+    ) {
         #[cfg(feature = "text")]
-        self.prepare_glyph_cache(render_mode);
+        self.prepare_glyph_cache(render_mode, encoded_paints);
 
         #[cfg(not(feature = "text"))]
-        let _ = render_mode;
+        let _ = (render_mode, encoded_paints);
     }
 
     pub(crate) fn after_render(&mut self) {
         #[cfg(feature = "text")]
-        self.maintain_glyph_cache();
+        self.after_glyph_render();
+    }
+
+    /// The images that the `ImageSource::Atlas` paints of scenes rendered with these resources
+    /// name.
+    pub(crate) fn image_registry(&self) -> ImageRegistry<'_> {
+        #[cfg(feature = "text")]
+        if let Some(glyph_resources) = &self.glyph_resources {
+            return ImageRegistry {
+                glyph_atlas: Some(GlyphAtlasImages {
+                    image_cache: &glyph_resources.image_cache,
+                    pages: &glyph_resources.pixmaps,
+                    evicted_entry: &glyph_resources.evicted_entry,
+                }),
+            };
+        }
+
+        ImageRegistry::default()
     }
 }
 
@@ -539,6 +574,11 @@ impl RenderContext {
     ///    scene, then anything that exceeds the pixmap boundaries is simply cut off. This can be useful
     ///    if for some reason you only want to rasterize a small cut-out of the original scene.
     ///    Negative offsets cut off the top/left in the same way.
+    ///
+    /// Rendering keeps the cached glyphs that the context draws in the glyph atlas of `resources`,
+    /// as encoding them does. Glyphs that no context has drawn for a number of glyph cache
+    /// maintenance passes (one per render by default) are evicted; a context that draws evicted
+    /// glyphs draws nothing, or parts of other glyphs, in their place until it is encoded again.
     pub fn render_with<'a>(
         &self,
         target: impl Into<PixmapMut<'a>>,
@@ -551,7 +591,7 @@ impl RenderContext {
             "some layers haven't been popped yet"
         );
 
-        resources.before_render(settings.render_mode);
+        resources.before_render(settings.render_mode, &self.encoded_paints);
         let mut target = target.into();
         let target_fully_covered = settings.offset == (0, 0)
             && self.width >= target.width()
@@ -592,13 +632,8 @@ impl RenderContext {
             self.height,
             settings,
             &self.encoded_paints,
-            &resources.image_registry,
+            &resources.image_registry(),
         );
-        // TODO: We need to figure something out here API-wise. At the moment, the user can
-        // theoretically rasterize the same `RenderContext` multiple times without resetting in-between.
-        // However, if glyph caching is enabled, this method call could now evict that were previously
-        // assumed to exist in `RenderContext`, meaning that if the user rasterizes the same `RenderContext`
-        // again without resetting it, some of the cached glyphs might be stale and not exist anymore.
         resources.after_render();
     }
 
@@ -625,27 +660,32 @@ impl RenderContext {
 
 /// Registry that maps opaque [`ImageId`]s to [`Pixmap`] data.
 ///
-/// Used by [`RenderContext`] to resolve `ImageSource::Atlas` at rasterization time.
+/// Used by [`RenderContext`] to resolve `ImageSource::Atlas` at rasterization time. Such a paint
+/// names the glyph atlas entry of a cached glyph, which resolves to the atlas page it is in.
 #[derive(Debug, Default)]
-pub(crate) struct ImageRegistry {
-    images: HashMap<u32, Arc<Pixmap>>,
+pub(crate) struct ImageRegistry<'a> {
+    /// `None` before the first glyph is cached.
+    glyph_atlas: Option<GlyphAtlasImages<'a>>,
 }
 
-impl ImageRegistry {
-    #[cfg(feature = "text")]
-    pub(crate) fn register_atlas_page(&mut self, page_index: u32, pixmap: Arc<Pixmap>) {
-        self.images.insert(page_index, pixmap);
-    }
-
-    #[cfg(feature = "text")]
-    pub(crate) fn destroy_atlas_page(&mut self, page_index: u32) -> bool {
-        self.images.remove(&page_index).is_some()
-    }
+/// The images of the glyph atlas.
+#[derive(Clone, Copy, Debug)]
+struct GlyphAtlasImages<'a> {
+    /// Maps an atlas entry to its page.
+    image_cache: &'a ImageCache,
+    pages: &'a [Arc<Pixmap>],
+    /// Drawn for an entry that is no longer in the atlas.
+    evicted_entry: &'a Arc<Pixmap>,
 }
 
-impl ImageResolver for ImageRegistry {
+impl ImageResolver for ImageRegistry<'_> {
     fn resolve(&self, id: ImageId) -> Option<Arc<Pixmap>> {
-        self.images.get(&id.as_u32()).cloned()
+        let glyph_atlas = self.glyph_atlas?;
+        let page = match glyph_atlas.image_cache.get(id) {
+            Some(entry) => glyph_atlas.pages.get(entry.atlas_id.as_u32() as usize)?,
+            None => glyph_atlas.evicted_entry,
+        };
+        Some(Arc::clone(page))
     }
 }
 
@@ -661,6 +701,8 @@ mod tests {
     use alloc::vec;
     #[cfg(feature = "text")]
     use glifo::Glyph;
+    #[cfg(feature = "text")]
+    use glifo::GlyphMaintenance;
     use vello_common::color::PremulRgba8;
     use vello_common::color::palette::css::{BLACK, BLUE, RED};
     use vello_common::kurbo::{Affine, Rect, Shape};
@@ -1202,6 +1244,49 @@ mod tests {
 
     #[cfg(feature = "text")]
     #[test]
+    fn cached_glyphs_evicted_after_encoding_draw_nothing() {
+        use crate::RenderSettings;
+
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 44,
+            x: 10.0,
+            y: 60.0,
+        }];
+
+        // The thread count only has an effect with the `multithreading` feature.
+        for num_threads in [0, 2] {
+            let settings = RenderSettings {
+                num_threads,
+                ..RenderSettings::default()
+            };
+            let mut resources = Resources::new();
+            let mut stale = RenderContext::new_with(100, 100, settings);
+            stale
+                .glyph_run(&mut resources, &font, BLACK, Affine::IDENTITY, None)
+                .font_size(50.0)
+                .atlas_cache(true)
+                .fill_glyphs(glyphs.into_iter())
+                .unwrap();
+            stale.flush();
+
+            // Renders of another context age the glyph out of the atlas.
+            let mut empty = RenderContext::new_with(100, 100, settings);
+            empty.flush();
+            let mut target = Pixmap::new(100, 100);
+            for _ in 0..256 {
+                empty.render(&mut target, &mut resources);
+            }
+
+            stale.render(&mut target, &mut resources);
+            assert!(target.data_as_u8_slice().iter().all(|&byte| byte == 0));
+        }
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
     fn memory_settings_set_glyph_atlas_page_size() {
         use crate::{AtlasConfig, HintCacheConfig, MemorySettings};
 
@@ -1344,5 +1429,66 @@ mod tests {
         assert!(painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
         ready.set(true);
         assert!(!painted_sbix_pixels(&font, &mut resources, true, &provider).is_empty());
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn explicit_glyph_maintenance() {
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyphs = [Glyph {
+            id: 44,
+            x: 10.0,
+            y: 60.0,
+        }];
+        let draw_glyphs = |resources: &mut Resources| {
+            let mut ctx = RenderContext::new(100, 100);
+            ctx.glyph_run(resources, &font, BLACK, Affine::IDENTITY, None)
+                .font_size(50.0)
+                .atlas_cache(true)
+                .fill_glyphs(glyphs.into_iter())
+                .unwrap();
+            ctx.flush();
+            ctx
+        };
+        let cached_glyphs = |resources: &Resources| {
+            resources
+                .glyph_resources
+                .as_ref()
+                .unwrap()
+                .glyph_atlas
+                .len()
+        };
+
+        let mut expected = Pixmap::new(100, 100);
+        let mut reference_resources = Resources::new();
+        draw_glyphs(&mut reference_resources).render(&mut expected, &mut reference_resources);
+        assert!(expected.data_as_u8_slice().iter().any(|&byte| byte != 0));
+
+        let mut resources = Resources::new().with_glyph_maintenance(GlyphMaintenance::Explicit);
+        let ctx = draw_glyphs(&mut resources);
+        let mut empty = RenderContext::new(100, 100);
+        empty.flush();
+
+        // The scene is rendered for the first time after many renders of another one.
+        let mut target = Pixmap::new(100, 100);
+        for _ in 0..200 {
+            empty.render(&mut target, &mut resources);
+        }
+        ctx.render(&mut target, &mut resources);
+        assert_eq!(target.data_as_u8_slice(), expected.data_as_u8_slice());
+
+        // Only the first pass follows a render.
+        for _ in 0..200 {
+            resources.maintain_glyphs();
+        }
+        assert_eq!(cached_glyphs(&resources), 1);
+
+        for _ in 0..128 {
+            empty.render(&mut target, &mut resources);
+            resources.maintain_glyphs();
+        }
+        assert_eq!(cached_glyphs(&resources), 0);
     }
 }

@@ -16,6 +16,7 @@ This release has an [MSRV][] of 1.89.
 
 - `Resources::with_memory_settings`, `MemorySettings` and re-exports of `AtlasConfig` and `AllocationStrategy`, which set the page size and page count of the glyph atlas, matching `MemorySettings::glyph_atlas_config` in Vello GPU. Previously, each page was always 4096×4096. ([#2138][] by [@grebmeg][])
 - Masks that cover only part of the target, placed with `MaskRef::with_offset`. Nothing of the masked content is painted outside of the mask. ([#2068][] by [@yhay81][])
+- `Resources::with_glyph_maintenance` and `Resources::maintain_glyphs`, to age the glyph caches once per frame instead of after every render, and a re-export of `GlyphMaintenance`. ([#1788][] by [@AdrianEddy][])
 
 ### Changed
 
@@ -33,6 +34,7 @@ This release has an [MSRV][] of 1.89.
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Masks inside filter layers are no longer sampled in the coordinates of the filter layer, which misplaced them. ([#2004][] by [@Haven-King][])
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative or NaN `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
+- Rendering a render context keeps the cached glyphs that it draws in the glyph atlas, so that one encoded once and rendered every frame no longer draws them blank after 65 to 128 renders. ([#2156][] by [@AdrianEddy][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -313,6 +315,7 @@ This is the initial release. No changelog was kept for this release.
 
 See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10) release.
 
+[@AdrianEddy]: https://github.com/AdrianEddy
 [@DJMcNab]: https://github.com/DJMcNab
 [@b0nes164]: https://github.com/b0nes164
 [@grebmeg]: https://github.com/grebmeg
@@ -387,6 +390,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#1760]: https://github.com/linebender/vello/pull/1760
 [#1763]: https://github.com/linebender/vello/pull/1763
 [#1787]: https://github.com/linebender/vello/pull/1787
+[#1788]: https://github.com/linebender/vello/pull/1788
 [#1803]: https://github.com/linebender/vello/pull/1803
 [#1845]: https://github.com/linebender/vello/pull/1845
 [#1853]: https://github.com/linebender/vello/pull/1853
@@ -432,6 +436,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2138]: https://github.com/linebender/vello/pull/2138
 [#2150]: https://github.com/linebender/vello/pull/2150
+[#2156]: https://github.com/linebender/vello/pull/2156
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

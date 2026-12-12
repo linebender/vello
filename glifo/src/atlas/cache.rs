@@ -48,12 +48,16 @@ const EMPTY_VAR_MAP: FixedHashMap<VarKey, FixedHashMap<GlyphCacheKey, GlyphCache
 /// native bilinear sampling in the GPU renderer.
 pub const GLYPH_PADDING: u16 = 1;
 
+/// The serial in `GlyphAtlas::entry_serials` for an image id that isn't the slot of a cached
+/// glyph.
+const EVICTED: u64 = u64::MAX;
+
 /// Configuration for glyph cache behavior.
 #[derive(Clone, Debug)]
 pub struct GlyphCacheConfig {
-    /// Maximum age (in frames) before an unused entry is evicted.
+    /// Maximum age (in maintenance passes) before an unused entry is evicted.
     pub max_entry_age: u64,
-    /// How often (in frames) to run the eviction pass.
+    /// How often (in maintenance passes) to evict unused entries.
     pub eviction_frequency: u64,
     /// Maximum font size (in ppem) that will be cached. Glyphs rendered at
     /// sizes above this threshold are drawn directly each frame, since very
@@ -69,6 +73,29 @@ impl Default for GlyphCacheConfig {
             max_cached_font_size: 128.0,
         }
     }
+}
+
+/// When a renderer runs glyph cache maintenance.
+///
+/// A maintenance pass ([`GlyphAtlas::maintain`] and [`GlyphPrepCache::maintain`]) ages the caches
+/// by one step. Every [`GlyphCacheConfig::eviction_frequency`] passes, the atlas evicts the glyphs
+/// that no scene has used for more than [`GlyphCacheConfig::max_entry_age`] passes; the outline
+/// cache prunes by its own limits. Encoding or rendering a scene that draws a glyph uses it.
+///
+/// [`GlyphPrepCache::maintain`]: crate::GlyphPrepCache::maintain
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum GlyphMaintenance {
+    /// Run a pass at the end of every render.
+    ///
+    /// A scene that is rendered once per frame can lose its glyphs when the frame renders
+    /// [`GlyphCacheConfig::max_entry_age`] or more other scenes.
+    #[default]
+    PerRender,
+    /// Run a pass only when the renderer's resources are asked to, usually once per frame.
+    ///
+    /// Nothing is evicted from the glyph atlas or the outline cache if that never happens; the
+    /// hinting cache keeps its own size limit.
+    Explicit,
 }
 
 /// A bitmap glyph pixmap awaiting GPU upload.
@@ -129,6 +156,10 @@ pub struct GlyphAtlas {
     last_eviction_serial: u64,
     /// Total cached glyph count (across all maps).
     entry_count: usize,
+    /// The serial in which each cached glyph was last used, indexed by the image id of its atlas
+    /// slot. [`EVICTED`] for ids that aren't the slot of a cached glyph, which in an image cache
+    /// shared with other images includes theirs.
+    entry_serials: Vec<u64>,
     /// Bitmap glyphs awaiting GPU upload.
     pending_uploads: Vec<PendingBitmapUpload>,
     /// Atlas regions that must be cleared to transparent before compositing.
@@ -158,6 +189,7 @@ impl GlyphAtlas {
             serial: 0,
             last_eviction_serial: 0,
             entry_count: 0,
+            entry_serials: Vec::new(),
             pending_uploads: Vec::new(),
             pending_clear_rects: Vec::new(),
             pending_atlas_commands: SmallVec::new(),
@@ -190,9 +222,9 @@ impl GlyphAtlas {
             }
         };
 
-        match entries.get_mut(key) {
+        match entries.get(key) {
             Some(entry) => {
-                entry.serial = serial;
+                self.entry_serials[entry.atlas_slot.image_id.as_u32() as usize] = serial;
                 self.cache_hits += 1;
                 Some(entry.atlas_slot)
             }
@@ -203,7 +235,25 @@ impl GlyphAtlas {
         }
     }
 
+    /// Mark the cached glyph in the atlas slot `image_id` as used, as looking it up does, and
+    /// return whether there is one.
+    ///
+    /// Renderers call this for every cached glyph a scene draws when they render it, so that a
+    /// scene keeps its glyphs while it is rendered, however long ago it was encoded.
+    pub fn mark_used(&mut self, image_id: ImageId) -> bool {
+        match self.entry_serials.get_mut(image_id.as_u32() as usize) {
+            Some(serial) if *serial != EVICTED => {
+                *serial = self.serial;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Allocate atlas space and insert a cache entry.
+    ///
+    /// The glyph must not be cached already (look it up with [`get`](Self::get) first): its old
+    /// entry's atlas slot would never be freed. Debug builds panic if it is.
     ///
     /// Returns the allocated [`AtlasSlot`] on success.
     #[expect(
@@ -238,10 +288,13 @@ impl GlyphAtlas {
             bearing_y: raster_metrics.bearing_y,
         };
 
-        let entry = GlyphCacheEntry {
-            atlas_slot,
-            serial: self.serial,
-        };
+        let index = image_id.as_u32() as usize;
+        if self.entry_serials.len() <= index {
+            self.entry_serials.resize(index + 1, EVICTED);
+        }
+        self.entry_serials[index] = self.serial;
+
+        let entry = GlyphCacheEntry { atlas_slot };
 
         let entries = if key.var_coords.is_empty() {
             &mut self.static_entries
@@ -256,13 +309,16 @@ impl GlyphAtlas {
             }
         };
 
-        entries.insert(key, entry);
+        let previous = entries.insert(key, entry);
+        debug_assert!(previous.is_none(), "the glyph is already cached");
         self.entry_count += 1;
 
         Some(atlas_slot)
     }
 
     /// Allocate atlas space, insert a cache entry, and return the page recorder.
+    ///
+    /// As for [`insert_entry`](Self::insert_entry), the glyph must not be cached already.
     pub fn insert(
         &mut self,
         image_cache: &mut ImageCache,
@@ -340,6 +396,9 @@ impl GlyphAtlas {
     }
 
     /// Advance the frame counter and potentially evict old entries.
+    ///
+    /// An entry is used in a frame when it is looked up while a scene is encoded, or marked with
+    /// [`mark_used`](Self::mark_used) while one is rendered.
     pub fn maintain(&mut self, image_cache: &mut ImageCache) {
         self.tick();
         let frames_since_eviction = self.serial - self.last_eviction_serial;
@@ -367,11 +426,14 @@ impl GlyphAtlas {
         let serial = self.serial;
         let max_entry_age = self.eviction_config.max_entry_age;
         let entry_count = &mut self.entry_count;
+        let entry_serials = &mut self.entry_serials;
         let pending_clear_rects = &mut self.pending_clear_rects;
 
         let mut should_retain = |entry: &GlyphCacheEntry| -> bool {
-            let age = serial - entry.serial;
+            let entry_serial = &mut entry_serials[entry.atlas_slot.image_id.as_u32() as usize];
+            let age = serial - *entry_serial;
             if age > max_entry_age {
+                *entry_serial = EVICTED;
                 image_cache.deallocate(entry.atlas_slot.image_id);
                 *entry_count = entry_count.saturating_sub(1);
                 push_clear_rect_for_slot(pending_clear_rects, &entry.atlas_slot);
@@ -396,6 +458,7 @@ impl GlyphAtlas {
         self.serial = 0;
         self.last_eviction_serial = 0;
         self.entry_count = 0;
+        self.entry_serials.clear();
         self.pending_uploads.clear();
         self.pending_clear_rects.clear();
         self.pending_atlas_commands.clear();
@@ -617,12 +680,11 @@ impl Debug for GlyphAtlas {
     }
 }
 
-/// Internal cache entry storing atlas slot and access time.
+/// Internal cache entry storing the atlas slot. The time it was last used is in
+/// `GlyphAtlas::entry_serials`.
 struct GlyphCacheEntry {
     /// Atlas slot information for blitting.
     atlas_slot: AtlasSlot,
-    /// Frame serial when last accessed (for LRU eviction).
-    serial: u64,
 }
 
 /// Key for variable font caches (owned version).
@@ -641,5 +703,77 @@ impl hashbrown::Equivalent<VarKey> for VarLookupKey<'_> {
 impl From<VarLookupKey<'_>> for VarKey {
     fn from(key: VarLookupKey<'_>) -> Self {
         Self::from_slice(key.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AtlasConfig, GlyphAtlas, ImageCache};
+    use crate::FontEmbolden;
+    use crate::atlas::key::{GlyphCacheKey, pack_color};
+    use crate::atlas::region::RasterMetrics;
+    use crate::color::palette::css::BLACK;
+    use vello_common::paint::ImageId;
+
+    fn key(glyph_id: u32) -> GlyphCacheKey {
+        GlyphCacheKey::new(
+            1,
+            0,
+            glyph_id,
+            16.0,
+            false,
+            0.0,
+            BLACK,
+            pack_color(BLACK),
+            FontEmbolden::default(),
+            &[],
+        )
+    }
+
+    /// Insert an 8×8 glyph and return its image id.
+    fn insert(atlas: &mut GlyphAtlas, image_cache: &mut ImageCache, glyph_id: u32) -> ImageId {
+        let metrics = RasterMetrics {
+            width: 8,
+            height: 8,
+            bearing_x: 0,
+            bearing_y: 0,
+        };
+        atlas
+            .insert_entry(image_cache, key(glyph_id), metrics)
+            .unwrap()
+            .image_id
+    }
+
+    #[test]
+    fn glyphs_marked_as_used_stay_cached() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let marked = insert(&mut atlas, &mut image_cache, 1);
+        let unmarked = insert(&mut atlas, &mut image_cache, 2);
+
+        for _ in 0..4 * atlas.config().max_entry_age {
+            assert!(atlas.mark_used(marked));
+            atlas.maintain(&mut image_cache);
+        }
+
+        assert!(atlas.get(&key(1)).is_some());
+        assert!(atlas.get(&key(2)).is_none());
+        assert!(image_cache.get(unmarked).is_none());
+        assert_eq!(atlas.drain_pending_clear_rects().count(), 1);
+    }
+
+    #[test]
+    fn only_cached_glyphs_can_be_marked_as_used() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let evicted = insert(&mut atlas, &mut image_cache, 1);
+        for _ in 0..4 * atlas.config().max_entry_age {
+            atlas.maintain(&mut image_cache);
+        }
+        // Another image takes the evicted glyph's slot.
+        assert_eq!(image_cache.allocate(8, 8, 0).unwrap(), evicted);
+
+        assert!(!atlas.mark_used(evicted));
+        assert!(!atlas.mark_used(ImageId::new(evicted.as_u32() + 1)));
     }
 }

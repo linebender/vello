@@ -11,7 +11,10 @@ use crate::util::{
     layout_glyphs_noto_cbtf, layout_glyphs_noto_colr, layout_glyphs_roboto,
     layout_glyphs_twemoji_colr, stops_blue_green_red_yellow,
 };
-use glifo::{BitmapGlyphImage, BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph};
+use glifo::{
+    BitmapGlyphImage, BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph,
+    GlyphMaintenance,
+};
 use std::f64::consts::FRAC_PI_4;
 use std::io::Cursor;
 use std::iter;
@@ -27,6 +30,7 @@ use vello_common::peniko::{
 };
 use vello_common::pixmap::{PixelMetadata, Pixmap};
 use vello_dev_macros::vello_test;
+use vello_gpu::AtlasConfig;
 
 fn render_transform_composition_rows(
     ctx: &mut impl Renderer,
@@ -785,6 +789,26 @@ fn glyphs_small_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
+/// A scene encoded once keeps its cached glyphs however often it is rendered.
+#[vello_test(width = 300, height = 70)]
+fn glyphs_cached_in_a_scene_rendered_many_times(ctx: &mut impl Renderer) {
+    let font_size = 50.0;
+    let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
+
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
+        .font_size(font_size)
+        .atlas_cache(true)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+    ctx.flush();
+    // Twice as many renders as a glyph that no scene uses stays cached for.
+    let config = glifo::GlyphCacheConfig::default();
+    for _ in 0..2 * (config.max_entry_age + config.eviction_frequency) {
+        ctx.render();
+    }
+}
+
 // See `glyphs_transform_composition_rows_bitmap` for the GPU tolerance.
 #[vello_test(
     width = 250,
@@ -1429,4 +1453,198 @@ fn glyphs_decoration_vertical_offsets(ctx: &mut impl Renderer, enable_caching: b
         .atlas_cache(enable_caching)
         .hint(false)
         .render_decoration(glyphs.into_iter(), 0.0..=x_end, baseline_y, -2.0, 2.0, 1.5);
+}
+
+/// The render whose cache maintenance first evicts a glyph that was cached before the first
+/// render and not used by a scene encoded or rendered since.
+fn first_evicting_render() -> u64 {
+    let config = glifo::GlyphCacheConfig::default();
+    (config.max_entry_age / config.eviction_frequency + 1) * config.eviction_frequency
+}
+
+fn fill_cached_glyphs(
+    ctx: &mut impl Renderer,
+    transform: Affine,
+    font: &FontData,
+    font_size: f32,
+    glyphs: impl Iterator<Item = Glyph> + Clone,
+) {
+    ctx.glyph_run(font, REBECCA_PURPLE, transform)
+        .font_size(font_size)
+        .atlas_cache(true)
+        .fill_glyphs(glyphs)
+        .unwrap();
+}
+
+/// Glyphs cached into the atlas space of glyphs evicted by the previous render.
+#[vello_test(width = 300, height = 70)]
+fn glyphs_cached_into_evicted_space(ctx: &mut impl Renderer) {
+    let font_size = 50.0;
+    let (font, evicted) = layout_glyphs_roboto("Hello, world!", font_size);
+    let (_, replacements) = layout_glyphs_roboto("Quick vibes", font_size);
+    let transform = Affine::translate((0., f64::from(font_size)));
+
+    fill_cached_glyphs(ctx, transform, &font, font_size, evicted.into_iter());
+    ctx.flush();
+    ctx.render();
+    // Renders of an empty scene, the last of which evicts the glyphs.
+    ctx.reset();
+    for _ in 1..first_evicting_render() {
+        ctx.render();
+    }
+
+    ctx.reset();
+    fill_cached_glyphs(ctx, transform, &font, font_size, replacements.into_iter());
+    ctx.flush();
+    // This render writes the replacements into the atlas; the snapshot's render checks that they
+    // are still there.
+    ctx.render();
+}
+
+/// Like `glyphs_cached_into_evicted_space`, with the glyphs spread over several small atlas pages
+/// and the evicted ones interleaved with glyphs that stay cached.
+///
+/// One f32 pixel may differ by a step: the replacements take the freed slots in the order the eviction
+/// freed them, which is the glyph cache's hash order and changes with the font's blob id.
+#[vello_test(width = 300, height = 100, cpu_diff_pixels = 1)]
+fn glyphs_cached_into_evicted_space_on_several_pages(ctx: &mut impl Renderer) {
+    ctx.set_glyph_atlas_config(AtlasConfig {
+        atlas_size: (128, 64),
+        ..AtlasConfig::default()
+    });
+    let font_size = 36.0;
+    let (font, line) = layout_glyphs_roboto("ABCDEFGHIJKLM", font_size);
+    let (_, replacements) = layout_glyphs_roboto("nopqrstuvwxyz", font_size);
+    let kept = || line.iter().copied().step_by(2);
+    let line_transform = Affine::translate((4., 40.));
+
+    fill_cached_glyphs(ctx, line_transform, &font, font_size, line.iter().copied());
+    ctx.flush();
+    ctx.render();
+    for _ in 1..first_evicting_render() {
+        ctx.reset();
+        fill_cached_glyphs(ctx, line_transform, &font, font_size, kept());
+        ctx.flush();
+        ctx.render();
+    }
+
+    ctx.reset();
+    fill_cached_glyphs(ctx, line_transform, &font, font_size, kept());
+    fill_cached_glyphs(
+        ctx,
+        Affine::translate((4., 85.)),
+        &font,
+        font_size,
+        replacements.into_iter(),
+    );
+    ctx.flush();
+    ctx.render();
+}
+
+/// With explicit maintenance, renders don't age the glyph caches, so a scene rendered once per
+/// frame keeps its glyphs however many other scenes the frame renders.
+#[vello_test(width = 300, height = 70)]
+fn glyphs_explicit_maintenance(ctx: &mut impl Renderer) {
+    ctx.set_glyph_maintenance(GlyphMaintenance::Explicit);
+    let font_size = 50.0;
+    let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
+    let transform = Affine::translate((0., f64::from(font_size)));
+
+    fill_cached_glyphs(ctx, transform, &font, font_size, glyphs.into_iter());
+    ctx.flush();
+    ctx.render();
+    assert!(
+        ctx.snapshot()
+            .data_as_u8_slice()
+            .iter()
+            .any(|&byte| byte != 255),
+        "the first render draws the glyphs"
+    );
+    ctx.maintain_glyphs();
+    // Frames that render the scene once, between enough renders of another scene to evict its
+    // glyphs if every render ran a maintenance pass.
+    for _ in 0..2 {
+        for _ in 1..first_evicting_render() {
+            ctx.render_empty_scene();
+        }
+        ctx.maintain_glyphs();
+        ctx.render();
+    }
+}
+
+/// Maintenance passes with no render in between don't evict glyphs that no render has written to
+/// the atlas yet.
+#[vello_test(width = 300, height = 70, cpu_u8_tolerance = 1, gpu_tolerance = 1)]
+fn glyphs_explicit_maintenance_without_renders(ctx: &mut impl Renderer) {
+    ctx.set_glyph_maintenance(GlyphMaintenance::Explicit);
+    ctx.render();
+
+    let font_size = 40.0;
+    let (font, glyphs) = layout_glyphs_roboto("Hello", font_size);
+    let (emoji_font, emoji) = layout_glyphs_noto_cbtf("✅", font_size);
+    let transform = Affine::translate((0., 50.));
+    // Cached by a scene that is never rendered.
+    fill_cached_glyphs(ctx, transform, &font, font_size, glyphs.into_iter());
+    fill_cached_glyphs(
+        ctx,
+        transform,
+        &emoji_font,
+        font_size,
+        emoji.clone().into_iter(),
+    );
+    ctx.reset();
+    for _ in 0..2 * first_evicting_render() {
+        ctx.maintain_glyphs();
+    }
+
+    let (_, replacements) = layout_glyphs_roboto("Quick vibes", font_size);
+    fill_cached_glyphs(ctx, transform, &font, font_size, replacements.into_iter());
+    fill_cached_glyphs(
+        ctx,
+        Affine::translate((240., 50.)),
+        &emoji_font,
+        font_size,
+        emoji.into_iter(),
+    );
+}
+
+/// Explicit maintenance passes evict glyphs, and glyphs cached into their space draw as they do
+/// on an empty atlas.
+#[vello_test(width = 300, height = 70)]
+fn glyphs_explicit_maintenance_reuses_evicted_space(ctx: &mut impl Renderer) {
+    ctx.set_glyph_maintenance(GlyphMaintenance::Explicit);
+    let font_size = 50.0;
+    let (font, evicted) = layout_glyphs_roboto("Hello, world!", font_size);
+    let (_, replacements) = layout_glyphs_roboto("Quick vibes", font_size);
+    let transform = Affine::translate((0., f64::from(font_size)));
+
+    fill_cached_glyphs(ctx, transform, &font, font_size, evicted.into_iter());
+    ctx.flush();
+    ctx.render();
+    ctx.maintain_glyphs();
+    ctx.reset();
+    for _ in 1..first_evicting_render() {
+        ctx.render();
+        ctx.maintain_glyphs();
+    }
+
+    fill_cached_glyphs(ctx, transform, &font, font_size, replacements.into_iter());
+}
+
+/// With explicit maintenance, a frame can render several scenes that cache new glyphs, with no
+/// maintenance pass in between.
+#[vello_test(width = 300, height = 70)]
+fn glyphs_explicit_maintenance_several_renders_per_frame(ctx: &mut impl Renderer) {
+    ctx.set_glyph_maintenance(GlyphMaintenance::Explicit);
+    let font_size = 50.0;
+    let (font, first) = layout_glyphs_roboto("Hello, world!", font_size);
+    let (_, second) = layout_glyphs_roboto("Quick vibes", font_size);
+    let transform = Affine::translate((0., f64::from(font_size)));
+
+    fill_cached_glyphs(ctx, transform, &font, font_size, first.into_iter());
+    ctx.flush();
+    ctx.render();
+
+    ctx.reset();
+    fill_cached_glyphs(ctx, transform, &font, font_size, second.into_iter());
 }

@@ -55,8 +55,6 @@ use crate::{
 };
 use alloc::vec::Vec;
 use atlas::write_pixmap_to_atlas;
-#[cfg(feature = "text")]
-use glifo::PendingClearRect;
 use passes::{WebGlPrograms, WebGlRendererContext};
 use resources::{WebGlResources, create_webgl_resources};
 use vello_common::color::{AlphaColor, Srgb};
@@ -183,8 +181,16 @@ impl WebGlRenderer {
     /// With other extend modes, they are sampled in the shader and require the
     /// `full_image_support` feature.
     ///
+    /// Rendering a scene keeps the cached glyphs that it draws in the glyph atlas, as encoding it
+    /// does. Glyphs that no scene has drawn for a number of glyph cache maintenance passes (one per
+    /// render by default) are evicted, and a render that fails after writing the scene's glyphs
+    /// into the atlas counts as a render too. Rendering a scene that draws an evicted glyph returns
+    /// [`WebGlError::Render`] containing [`RenderError::MissingAtlasEntry`], or draws another glyph
+    /// that took its place; such a scene must be encoded again.
+    ///
     /// [`TextureId`]: vello_common::TextureId
     /// [`RenderError::MissingTextureBinding`]: crate::RenderError::MissingTextureBinding
+    /// [`RenderError::MissingAtlasEntry`]: crate::RenderError::MissingAtlasEntry
     /// [`RenderError::PixmapAtlasAllocation`]: crate::RenderError::PixmapAtlasAllocation
     pub fn render(
         &mut self,
@@ -194,6 +200,8 @@ impl WebGlRenderer {
         texture_bindings: &WebGlTextureBindings,
         options: WebGlRenderOptions,
     ) -> Result<(), WebGlError> {
+        #[cfg(feature = "text")]
+        self.clear_evicted_glyphs(resources);
         #[cfg(feature = "text")]
         resources.before_render(
             self,
@@ -216,7 +224,7 @@ impl WebGlRenderer {
             },
         )?;
 
-        resources.upload_pixmaps(
+        let mut result = resources.upload_pixmaps(
             self,
             &scene.encoded_paints,
             Self::clear_atlas_region,
@@ -224,27 +232,15 @@ impl WebGlRenderer {
                 let offset = image_cache.get(image_id).unwrap().offset;
                 renderer.write_to_atlas(image_cache, image_id, pixmap, offset)
             },
-        )?;
+        );
 
-        let render_size = target.size(&self.gl);
-        let target_init = TargetInit::Clear(ClearSettings::Viewport {
-            color: options.clear_color,
-        });
-        match target {
-            WebGlRenderTarget::DrawingBuffer => self.render_scene(
-                scene,
-                &resources.image_cache,
-                Some(&resources.pixmap_images),
-                &render_size,
-                target_init,
-                RootTarget::UserSurface,
-                texture_bindings,
-                None,
-                options.offset,
-                options.flip_y,
-            )?,
-            WebGlRenderTarget::Texture(target) => self.render_offscreen(target, |renderer| {
-                renderer.render_scene(
+        if result.is_ok() {
+            let render_size = target.size(&self.gl);
+            let target_init = TargetInit::Clear(ClearSettings::Viewport {
+                color: options.clear_color,
+            });
+            result = match target {
+                WebGlRenderTarget::DrawingBuffer => self.render_scene(
                     scene,
                     &resources.image_cache,
                     Some(&resources.pixmap_images),
@@ -252,19 +248,33 @@ impl WebGlRenderer {
                     target_init,
                     RootTarget::UserSurface,
                     texture_bindings,
-                    Some(&target.texture),
+                    None,
                     options.offset,
                     options.flip_y,
-                )
-            })?,
+                ),
+                WebGlRenderTarget::Texture(target) => self.render_offscreen(target, |renderer| {
+                    renderer.render_scene(
+                        scene,
+                        &resources.image_cache,
+                        Some(&resources.pixmap_images),
+                        &render_size,
+                        target_init,
+                        RootTarget::UserSurface,
+                        texture_bindings,
+                        Some(&target.texture),
+                        options.offset,
+                        options.flip_y,
+                    )
+                }),
+            };
         }
 
+        // The glyph cache ages on a render that fails here too. Otherwise the glyphs that a failing
+        // scene cached would never become old enough to be evicted.
         #[cfg(feature = "text")]
-        // TODO: We should sort the rectangles once by atlas
-        // page and then clear per atlas page instead of per rect.
-        resources.after_render(self, clear_atlas_region)?;
+        resources.after_render();
 
-        Ok(())
+        result
     }
 
     /// Render a `scene` directly into an atlas layer.
@@ -481,9 +491,13 @@ impl WebGlRenderer {
         width: u16,
         height: u16,
     ) -> Result<(), WebGlError> {
+        // A page without a texture has never been written to.
+        let Some(target) = self.resources.atlas_targets.get(atlas_id.as_u32() as usize) else {
+            return Ok(());
+        };
         self.gl.bind_framebuffer(
             WebGl2RenderingContext::FRAMEBUFFER,
-            Some(&self.resources.atlas_targets[atlas_id.as_u32() as usize].framebuffer),
+            Some(&target.framebuffer),
         );
 
         // Set viewport to match the atlas texture dimensions
@@ -506,21 +520,46 @@ impl WebGlRenderer {
 
         Ok(())
     }
-}
 
-#[cfg(feature = "text")]
-fn clear_atlas_region(
-    renderer: &mut WebGlRenderer,
-    rect: &PendingClearRect,
-) -> Result<(), WebGlError> {
-    // TODO: Similarly to wgpu, maybe this can be done in a more effective
-    // way?
-    renderer.clear_atlas_region(
-        AtlasId::new(rect.page_index),
-        [rect.x, rect.y],
-        rect.width,
-        rect.height,
-    )?;
+    /// Clear the atlas regions of the glyphs evicted since the previous render.
+    ///
+    /// Glyphs encoded since then may have been allocated into these regions, and this render
+    /// writes them into the atlas, so this must run first.
+    #[cfg(feature = "text")]
+    fn clear_evicted_glyphs(&mut self, resources: &mut Resources) {
+        let regions = &mut self.scene_preparer.scratch_buffers.evicted_glyph_regions;
+        regions.extend(resources.drain_evicted_glyph_regions());
+        if regions.is_empty() {
+            return;
+        }
+        regions.sort_unstable_by_key(|region| region.page_index);
 
-    Ok(())
+        self.gl.enable(WebGl2RenderingContext::SCISSOR_TEST);
+        self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
+        for page in regions.chunk_by(|a, b| a.page_index == b.page_index) {
+            // A page without a texture has never been written to.
+            let Some(target) = self
+                .resources
+                .atlas_targets
+                .get(page[0].page_index as usize)
+            else {
+                continue;
+            };
+            self.gl.bind_framebuffer(
+                WebGl2RenderingContext::FRAMEBUFFER,
+                Some(&target.framebuffer),
+            );
+            for region in page {
+                self.gl.scissor(
+                    i32::from(region.x),
+                    i32::from(region.y),
+                    i32::from(region.width),
+                    i32::from(region.height),
+                );
+                self.gl.clear(WebGl2RenderingContext::COLOR_BUFFER_BIT);
+            }
+        }
+        self.gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+        regions.clear();
+    }
 }

@@ -9,7 +9,7 @@ use crate::text::GlyphAtlasResources;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 #[cfg(feature = "text")]
-use glifo::{GlyphPrepCache, HintCacheConfig};
+use glifo::{GlyphMaintenance, GlyphPrepCache, HintCacheConfig};
 use hashbrown::HashMap;
 use vello_common::encode::EncodedPaint;
 use vello_common::image_cache::ImageCache;
@@ -28,12 +28,18 @@ pub struct Resources {
     pub(crate) glyph_prep_cache: GlyphPrepCache,
     #[cfg(feature = "text")]
     pub(crate) glyph_resources: Option<GlyphAtlasResources>,
+    #[cfg(feature = "text")]
+    pub(crate) glyph_maintenance: GlyphMaintenance,
+    /// Whether a render happened since the last glyph cache maintenance pass.
+    #[cfg(feature = "text")]
+    pub(crate) rendered_since_glyph_maintenance: bool,
 }
 
 impl Resources {
     pub(crate) fn new(
         glyph_atlas_config: AtlasConfig,
         #[cfg(feature = "text")] hint_cache_config: HintCacheConfig,
+        #[cfg(feature = "text")] glyph_maintenance: GlyphMaintenance,
     ) -> Self {
         Self {
             image_cache: ImageCache::new_with_config(glyph_atlas_config),
@@ -43,6 +49,10 @@ impl Resources {
             // Will be initialized lazily.
             #[cfg(feature = "text")]
             glyph_resources: None,
+            #[cfg(feature = "text")]
+            glyph_maintenance,
+            #[cfg(feature = "text")]
+            rendered_since_glyph_maintenance: false,
         }
     }
 
@@ -52,16 +62,22 @@ impl Resources {
             *self.image_cache.atlas_manager().config(),
             #[cfg(feature = "text")]
             *self.glyph_prep_cache.hint_cache_config(),
+            #[cfg(feature = "text")]
+            self.glyph_maintenance,
         );
     }
 
-    /// Make the pixmaps drawn with `encoded_paints` available in the image atlas.
+    /// Make the pixmaps drawn with `encoded_paints` available in the image atlas, and mark the
+    /// cached glyphs they draw as used.
     ///
     /// Pixmaps that are already in the atlas are not uploaded again, so scenes rendered in
     /// between, such as thumbnails, don't force a re-upload. The atlas slots of pixmaps that
     /// haven't been drawn for more than [`MAX_PIXMAP_AGE`] renders, or that aren't drawn by this
     /// scene when the atlas is full, are cleared with `clear` and freed, so the commands of the
     /// previous render must have been submitted already.
+    ///
+    /// Returns [`RenderError::MissingAtlasEntry`], without uploading anything, if a cached glyph
+    /// is no longer in the atlas: another image may have taken its slot.
     pub(crate) fn upload_pixmaps<T, E: From<RenderError>>(
         &mut self,
         backend: &mut T,
@@ -80,15 +96,48 @@ impl Resources {
         let pixmap_images = &mut self.pixmap_images;
         pixmap_images.serial += 1;
         let serial = pixmap_images.serial;
-        if !pixmap_images.entries.is_empty() {
-            for pixmap in drawn_pixmaps.clone() {
-                if let Some(entry) = pixmap_images.entries.get_mut(&PixmapImages::key(pixmap)) {
-                    entry.last_drawn = serial;
+        #[cfg(feature = "text")]
+        let mut glyph_atlas = self
+            .glyph_resources
+            .as_mut()
+            .map(|glyph_resources| &mut glyph_resources.glyph_atlas);
+        let mut missing_pixmaps = false;
+        #[cfg(feature = "text")]
+        let mut missing_glyph = None;
+        for paint in encoded_paints {
+            let EncodedPaint::Image(image) = paint else {
+                continue;
+            };
+            match &image.source {
+                ImageSource::Pixmap(pixmap) => {
+                    match pixmap_images.entries.get_mut(&PixmapImages::key(pixmap)) {
+                        Some(entry) => entry.last_drawn = serial,
+                        None => missing_pixmaps = true,
+                    }
                 }
+                #[cfg(feature = "text")]
+                ImageSource::Atlas(image_id) => {
+                    let cached = glyph_atlas
+                        .as_deref_mut()
+                        .is_some_and(|glyph_atlas| glyph_atlas.mark_used(*image_id));
+                    if !cached {
+                        missing_glyph.get_or_insert(*image_id);
+                    }
+                }
+                _ => {}
             }
+        }
+        if !pixmap_images.entries.is_empty() {
             pixmap_images.evict(&mut self.image_cache, backend, &mut clear, |entry| {
                 serial - entry.last_drawn > MAX_PIXMAP_AGE
             })?;
+        }
+        #[cfg(feature = "text")]
+        if let Some(image_id) = missing_glyph {
+            return Err(RenderError::MissingAtlasEntry(image_id).into());
+        }
+        if !missing_pixmaps {
+            return Ok(());
         }
 
         for pixmap in drawn_pixmaps {
@@ -222,6 +271,8 @@ mod tests {
             },
             #[cfg(feature = "text")]
             crate::HintCacheConfig::default(),
+            #[cfg(feature = "text")]
+            crate::GlyphMaintenance::default(),
         )
     }
 
@@ -254,6 +305,109 @@ mod tests {
                 Ok(())
             },
         )
+    }
+
+    /// Encode a scene that draws a cached glyph, and write the glyph into the atlas as a render
+    /// does before it uploads the scene's pixmaps. Returns the scene and the glyph's image id.
+    #[cfg(feature = "text")]
+    fn scene_drawing_a_glyph(resources: &mut Resources) -> (Scene, ImageId) {
+        use core::convert::Infallible;
+        use glifo::Glyph;
+        use vello_common::encode::EncodedPaint;
+        use vello_common::kurbo::Affine;
+        use vello_common::peniko::color::palette::css::BLACK;
+        use vello_common::peniko::{Blob, FontData};
+
+        const ROBOTO_FONT: &[u8] = include_bytes!("../../assets/roboto/Roboto-Regular.ttf");
+
+        let font = FontData::new(Blob::new(Arc::new(ROBOTO_FONT)), 0);
+        let glyph = Glyph {
+            id: 44,
+            x: 0.0,
+            y: 10.0,
+        };
+        let mut scene = Scene::new(10, 10);
+        scene
+            .glyph_run(resources, &font, BLACK, Affine::IDENTITY)
+            .font_size(10.0)
+            .atlas_cache(true)
+            .fill_glyphs(core::iter::once(glyph))
+            .unwrap();
+        resources
+            .before_render(
+                &mut (),
+                |_, _, _, _, _| Ok::<_, Infallible>(()),
+                |_, _, _, _, _| Ok(()),
+            )
+            .unwrap();
+        let image_id = scene
+            .encoded_paints
+            .iter()
+            .find_map(|paint| match paint {
+                EncodedPaint::Image(image) => match image.source {
+                    ImageSource::Atlas(image_id) => Some(image_id),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        (scene, image_id)
+    }
+
+    /// Run the glyph cache maintenance that ends a render.
+    #[cfg(feature = "text")]
+    fn age_glyphs(resources: &mut Resources) {
+        let glyph_resources = resources.glyph_resources.as_mut().unwrap();
+        glyph_resources.maintain(&mut resources.image_cache);
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn scene_drawing_a_glyph_whose_slot_now_holds_a_pixmap_fails() {
+        let mut resources = resources((64, 64));
+        let (glyph_scene, glyph_id) = scene_drawing_a_glyph(&mut resources);
+        let mut uploads = Uploads::default();
+        upload(&mut resources, &glyph_scene, &mut uploads).unwrap();
+        // Renders that don't draw the glyph, until it is evicted.
+        let config = glifo::GlyphCacheConfig::default();
+        for _ in 0..2 * (config.max_entry_age + config.eviction_frequency) {
+            age_glyphs(&mut resources);
+        }
+        let pixmap = Arc::new(Pixmap::new(4, 4));
+        upload(&mut resources, &scene_drawing(&[&pixmap]), &mut uploads).unwrap();
+        assert_eq!(resources.pixmap_images.image_id(&pixmap), Some(glyph_id));
+
+        let result = upload(&mut resources, &glyph_scene, &mut uploads);
+
+        assert!(matches!(result, Err(RenderError::MissingAtlasEntry(id)) if id == glyph_id));
+    }
+
+    #[cfg(feature = "text")]
+    #[test]
+    fn pixmaps_age_in_renders_that_fail_on_a_glyph_that_is_no_longer_cached() {
+        let mut resources = resources((64, 64));
+        let (glyph_scene, _) = scene_drawing_a_glyph(&mut resources);
+        let mut uploads = Uploads::default();
+        upload(&mut resources, &glyph_scene, &mut uploads).unwrap();
+        let config = glifo::GlyphCacheConfig::default();
+        for _ in 0..2 * (config.max_entry_age + config.eviction_frequency) {
+            age_glyphs(&mut resources);
+        }
+        let pixmap = Arc::new(Pixmap::new(4, 4));
+        upload(&mut resources, &scene_drawing(&[&pixmap]), &mut uploads).unwrap();
+        let slot = resources
+            .image_cache
+            .get(resources.pixmap_images.image_id(&pixmap).unwrap())
+            .unwrap();
+        let pixmap_region = (slot.atlas_id, slot.offset, 4, 4);
+
+        for _ in 0..=MAX_PIXMAP_AGE {
+            let result = upload(&mut resources, &glyph_scene, &mut uploads);
+            assert!(matches!(result, Err(RenderError::MissingAtlasEntry(_))));
+        }
+
+        assert_eq!(uploads.clears, [pixmap_region]);
+        assert!(resources.pixmap_images.image_id(&pixmap).is_none());
     }
 
     #[test]

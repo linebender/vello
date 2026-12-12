@@ -21,8 +21,8 @@ mod region;
 #[cfg(all(debug_assertions, feature = "std"))]
 pub use cache::GlyphCacheStats;
 pub use cache::{
-    AtlasConfig, GLYPH_PADDING, GlyphAtlas, GlyphCacheConfig, ImageCache, PendingBitmapUpload,
-    PendingClearRect,
+    AtlasConfig, GLYPH_PADDING, GlyphAtlas, GlyphCacheConfig, GlyphMaintenance, ImageCache,
+    PendingBitmapUpload, PendingClearRect,
 };
 pub use commands::{AtlasCommand, AtlasCommandRecorder};
 pub use key::GlyphCacheKey;

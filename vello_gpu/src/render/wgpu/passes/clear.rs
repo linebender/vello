@@ -6,6 +6,7 @@
 use crate::render::wgpu::RenderTargetConfig;
 use crate::render::wgpu::passes::RendererContext;
 use crate::{ClearSettings, render::common::GpuClearInstance, target::DrawPassTarget};
+use alloc::vec::Vec;
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::geometry::RectU16;
 use wgpu::{
@@ -148,58 +149,80 @@ impl RendererContext<'_> {
                 )
             }
         };
-        let bounds = RectU16::new(0, 0, target_size[0], target_size[1]);
-        let target_size = target_size.map(u32::from);
-        let color = color.premultiply().to_rgba8().to_u32();
-        self.scratch_buffers.clear_instances.clear();
-        self.scratch_buffers.clear_instances.extend(
-            rects
-                .iter()
-                .map(|rect| rect.intersect(bounds))
-                .filter(|rect| !rect.is_empty())
-                .map(|rect| GpuClearInstance {
-                    origin: [u32::from(rect.x0), u32::from(rect.y0)],
-                    size: [u32::from(rect.width()), u32::from(rect.height())],
-                    target_size,
-                    color,
-                }),
-        );
-
-        if self.scratch_buffers.clear_instances.is_empty() {
-            return;
-        }
-
-        let clear_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Clear Buffer"),
-                contents: bytemuck::cast_slice(&self.scratch_buffers.clear_instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let mut render_pass = self.encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("Clear Rects"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            occlusion_query_set: None,
-            timestamp_writes: None,
-            multiview_mask: None,
-        });
-        render_pass.set_pipeline(pipeline);
-        render_pass.set_vertex_buffer(0, clear_buffer.slice(..));
-        render_pass.draw(
-            0..4,
-            0..u32::try_from(self.scratch_buffers.clear_instances.len()).unwrap(),
+        clear_rects(
+            self.device,
+            self.encoder,
+            view,
+            pipeline,
+            target_size,
+            color,
+            rects.iter().copied(),
+            &mut self.scratch_buffers.clear_instances,
         );
     }
 }
+
+/// Clear `rects` of `view`, whose size is `target_size`, to `color`, drawing one instance of
+/// `pipeline` per rectangle.
+///
+/// The rectangles are clipped to the target, and `instances` is reused as scratch space.
+pub(crate) fn clear_rects(
+    device: &Device,
+    encoder: &mut CommandEncoder,
+    view: &TextureView,
+    pipeline: &RenderPipeline,
+    target_size: [u16; 2],
+    color: AlphaColor<Srgb>,
+    rects: impl IntoIterator<Item = RectU16>,
+    instances: &mut Vec<GpuClearInstance>,
+) {
+    let bounds = RectU16::new(0, 0, target_size[0], target_size[1]);
+    let target_size = target_size.map(u32::from);
+    let color = color.premultiply().to_rgba8().to_u32();
+    instances.clear();
+    instances.extend(
+        rects
+            .into_iter()
+            .map(|rect| rect.intersect(bounds))
+            .filter(|rect| !rect.is_empty())
+            .map(|rect| GpuClearInstance {
+                origin: [u32::from(rect.x0), u32::from(rect.y0)],
+                size: [u32::from(rect.width()), u32::from(rect.height())],
+                target_size,
+                color,
+            }),
+    );
+
+    if instances.is_empty() {
+        return;
+    }
+
+    let clear_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("Clear Buffer"),
+        contents: bytemuck::cast_slice(instances),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
+    let mut render_pass = encoder.begin_render_pass(&RenderPassDescriptor {
+        label: Some("Clear Rects"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        occlusion_query_set: None,
+        timestamp_writes: None,
+        multiview_mask: None,
+    });
+    render_pass.set_pipeline(pipeline);
+    render_pass.set_vertex_buffer(0, clear_buffer.slice(..));
+    render_pass.draw(0..4, 0..u32::try_from(instances.len()).unwrap());
+}
+
 pub(crate) fn clear_color(color: AlphaColor<Srgb>) -> wgpu::Color {
     let [r, g, b, a] = color.premultiply().components;
     wgpu::Color {
