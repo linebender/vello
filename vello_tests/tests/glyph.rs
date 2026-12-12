@@ -785,6 +785,26 @@ fn glyphs_small_unhinted(ctx: &mut impl Renderer, enable_caching: bool) {
         .unwrap();
 }
 
+/// A scene encoded once keeps its cached glyphs however often it is rendered.
+#[vello_test(width = 300, height = 70)]
+fn glyphs_cached_in_a_scene_rendered_many_times(ctx: &mut impl Renderer) {
+    let font_size = 50.0;
+    let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
+
+    let transform = Affine::translate((0., f64::from(font_size)));
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
+        .font_size(font_size)
+        .atlas_cache(true)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+    ctx.flush();
+    // Twice as many renders as a glyph that no scene uses stays cached for.
+    let config = glifo::GlyphCacheConfig::default();
+    for _ in 0..2 * (config.max_entry_age + config.eviction_frequency) {
+        ctx.render();
+    }
+}
+
 // See `glyphs_transform_composition_rows_bitmap` for the GPU tolerance.
 #[vello_test(
     width = 250,
@@ -829,6 +849,30 @@ fn red_blue_swapped_image(request: &BitmapGlyphRequest<'_>) -> BitmapGlyphImage 
         std::mem::swap(&mut pixel.r, &mut pixel.b);
     }
     BitmapGlyphImage::Ready(Arc::new(pixmap))
+}
+
+// See `glyphs_transform_composition_rows_bitmap` for the GPU tolerance.
+#[vello_test(width = 300, height = 190, cpu_u8_tolerance = 1, gpu_tolerance = 1)]
+fn glyphs_bitmap_noto_transformed(ctx: &mut impl Renderer) {
+    let (font, glyphs) = layout_glyphs_noto_cbtf("✅", 40.0);
+    for transform in [
+        Affine::translate((185.0, 45.0)) * Affine::rotate(0.3),
+        Affine::translate((240.0, 45.0)) * Affine::skew(-0.35, 0.0),
+        Affine::translate((250.0, 150.0)) * Affine::scale_non_uniform(-1.0, 1.0),
+    ] {
+        ctx.glyph_run(&font, BLACK, transform)
+            .font_size(40.0)
+            .atlas_cache(true)
+            .fill_glyphs(glyphs.iter().copied())
+            .unwrap();
+    }
+
+    let (font, glyphs) = layout_glyphs_noto_cbtf("✅", 150.0);
+    ctx.glyph_run(&font, BLACK, Affine::translate((0.0, 150.0)))
+        .font_size(150.0)
+        .atlas_cache(true)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

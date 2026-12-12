@@ -8,7 +8,7 @@ use super::key::GlyphCacheKey;
 #[cfg(all(debug_assertions, feature = "std"))]
 use super::key::SUBPIXEL_BUCKETS;
 use super::region::{AtlasSlot, RasterMetrics};
-use crate::Pixmap;
+use crate::{BitmapGlyphKey, Pixmap};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::{Debug, Formatter};
@@ -48,6 +48,21 @@ const EMPTY_VAR_MAP: FixedHashMap<VarKey, FixedHashMap<GlyphCacheKey, GlyphCache
 /// native bilinear sampling in the GPU renderer.
 pub const GLYPH_PADDING: u16 = 1;
 
+/// The serial in `GlyphAtlas::entry_serials` for an image id that isn't the slot of a cached
+/// glyph.
+const EVICTED: u64 = u64::MAX;
+
+/// The budget of a [`GlyphAtlas`] for the decoded images of bitmap glyphs drawn as pixmaps: 8 MiB,
+/// about 120 glyphs of Noto Color Emoji's 136×128 strike. Each image is charged the capacity of its
+/// pixel buffer, which an image from a `BitmapGlyphProvider` can have beyond its size, but at
+/// least [`MIN_DECODED_BITMAP_CHARGE`]. Images that don't fit are decoded again on every draw,
+/// until aged-out images make room.
+const MAX_DECODED_BITMAP_BYTES: usize = 8 << 20;
+
+/// The least that a kept decoded image is charged against [`MAX_DECODED_BITMAP_BYTES`]: 4 KiB, the
+/// pixels of a 32×32 image. It bounds the number of kept images to 2048, whatever their size.
+const MIN_DECODED_BITMAP_CHARGE: usize = 4 << 10;
+
 /// Configuration for glyph cache behavior.
 #[derive(Clone, Debug)]
 pub struct GlyphCacheConfig {
@@ -58,6 +73,9 @@ pub struct GlyphCacheConfig {
     /// Maximum font size (in ppem) that will be cached. Glyphs rendered at
     /// sizes above this threshold are drawn directly each frame, since very
     /// large glyphs consume disproportionate atlas space.
+    ///
+    /// Bitmap glyphs above it are drawn as pixmaps, from decoded images that the
+    /// atlas keeps while runs draw them.
     pub max_cached_font_size: f32,
 }
 
@@ -114,8 +132,14 @@ pub struct PendingClearRect {
 /// Core glyph atlas cache data shared by all renderer backends.
 ///
 /// Contains the cache entries, LRU tracking, pending uploads, and statistics.
-/// Does **not** own any pixel storage — that responsibility belongs to the
+/// Does **not** own the atlas pixel storage — that responsibility belongs to the
 /// concrete wrapper types provided by the integrating renderer crate.
+///
+/// It also keeps the decoded images of the bitmap glyphs that are drawn as pixmaps instead of
+/// from the atlas, because of their transform or font size or because the atlas is full, within a
+/// budget of 8 MiB. They take no atlas space and are never evicted to make room in it. They age by
+/// the last run that drew them: unlike cached glyphs, they are not kept by rendering a scene that
+/// draws them, which holds its own reference to the image.
 pub struct GlyphAtlas {
     /// Eviction configuration.
     eviction_config: GlyphCacheConfig,
@@ -129,6 +153,10 @@ pub struct GlyphAtlas {
     last_eviction_serial: u64,
     /// Total cached glyph count (across all maps).
     entry_count: usize,
+    /// The serial in which each cached glyph was last used, indexed by the image id of its atlas
+    /// slot. [`EVICTED`] for ids that aren't the slot of a cached glyph, which in an image cache
+    /// shared with other images includes theirs.
+    entry_serials: Vec<u64>,
     /// Bitmap glyphs awaiting GPU upload.
     pending_uploads: Vec<PendingBitmapUpload>,
     /// Atlas regions that must be cleared to transparent before compositing.
@@ -137,6 +165,10 @@ pub struct GlyphAtlas {
     /// Uses `SmallVec` with inline capacity of 1 because most applications use
     /// a single atlas page; the common case avoids heap allocation entirely.
     pending_atlas_commands: SmallVec<[Option<AtlasCommandRecorder>; 1]>,
+    /// The decoded images of bitmap glyphs drawn as pixmaps.
+    decoded_bitmaps: FixedHashMap<BitmapGlyphKey, DecodedBitmap>,
+    /// The sum of the charges of `decoded_bitmaps`, at most [`MAX_DECODED_BITMAP_BYTES`].
+    decoded_bitmap_bytes: usize,
     /// Number of cache hits since last `clear_stats()`.
     cache_hits: u64,
     /// Number of cache misses since last `clear_stats()`.
@@ -158,9 +190,12 @@ impl GlyphAtlas {
             serial: 0,
             last_eviction_serial: 0,
             entry_count: 0,
+            entry_serials: Vec::new(),
             pending_uploads: Vec::new(),
             pending_clear_rects: Vec::new(),
             pending_atlas_commands: SmallVec::new(),
+            decoded_bitmaps: FixedHashMap::with_hasher(FixedState::with_seed(HASH_SEED)),
+            decoded_bitmap_bytes: 0,
             cache_hits: 0,
             cache_misses: 0,
         }
@@ -190,9 +225,9 @@ impl GlyphAtlas {
             }
         };
 
-        match entries.get_mut(key) {
+        match entries.get(key) {
             Some(entry) => {
-                entry.serial = serial;
+                self.entry_serials[entry.atlas_slot.image_id.as_u32() as usize] = serial;
                 self.cache_hits += 1;
                 Some(entry.atlas_slot)
             }
@@ -203,7 +238,65 @@ impl GlyphAtlas {
         }
     }
 
+    /// Mark the cached glyph in the atlas slot `image_id` as used, as looking it up does, and
+    /// return whether there is one.
+    ///
+    /// Renderers call this for every cached glyph a scene draws when they render it, so that a
+    /// scene keeps its glyphs while it is rendered, however long ago it was encoded.
+    pub fn mark_used(&mut self, image_id: ImageId) -> bool {
+        match self.entry_serials.get_mut(image_id.as_u32() as usize) {
+            Some(serial) if *serial != EVICTED => {
+                *serial = self.serial;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Look up the decoded image of a bitmap glyph that was drawn as a pixmap, and mark it as
+    /// used.
+    pub(crate) fn decoded_bitmap(&mut self, key: &BitmapGlyphKey) -> Option<Arc<Pixmap>> {
+        let decoded = self.decoded_bitmaps.get_mut(key)?;
+        decoded.last_used = self.serial;
+        Some(Arc::clone(&decoded.pixmap))
+    }
+
+    /// Keep the decoded image of a bitmap glyph that is drawn as a pixmap, unless it is empty or
+    /// its charge (see [`MAX_DECODED_BITMAP_BYTES`]) would exceed the budget.
+    ///
+    /// Drawing the same `Arc` again also lets a renderer that uploads pixmaps, such as Vello GPU,
+    /// find it already uploaded while it is still in its image atlas.
+    pub(crate) fn keep_decoded_bitmap(&mut self, key: BitmapGlyphKey, pixmap: &Arc<Pixmap>) {
+        if pixmap.width() == 0 || pixmap.height() == 0 {
+            return;
+        }
+        let charge = pixmap
+            .capacity()
+            .saturating_mul(4)
+            .max(MIN_DECODED_BITMAP_CHARGE);
+        let Some(bytes) = self
+            .decoded_bitmap_bytes
+            .checked_add(charge)
+            .filter(|&bytes| bytes <= MAX_DECODED_BITMAP_BYTES)
+        else {
+            return;
+        };
+        let previous = self.decoded_bitmaps.insert(
+            key,
+            DecodedBitmap {
+                pixmap: Arc::clone(pixmap),
+                charge,
+                last_used: self.serial,
+            },
+        );
+        debug_assert!(previous.is_none(), "the decoded image is already kept");
+        self.decoded_bitmap_bytes = bytes;
+    }
+
     /// Allocate atlas space and insert a cache entry.
+    ///
+    /// The glyph must not be cached already (look it up with [`get`](Self::get) first): its old
+    /// entry's atlas slot would never be freed. Debug builds panic if it is.
     ///
     /// Returns the allocated [`AtlasSlot`] on success.
     #[expect(
@@ -238,10 +331,13 @@ impl GlyphAtlas {
             bearing_y: raster_metrics.bearing_y,
         };
 
-        let entry = GlyphCacheEntry {
-            atlas_slot,
-            serial: self.serial,
-        };
+        let index = image_id.as_u32() as usize;
+        if self.entry_serials.len() <= index {
+            self.entry_serials.resize(index + 1, EVICTED);
+        }
+        self.entry_serials[index] = self.serial;
+
+        let entry = GlyphCacheEntry { atlas_slot };
 
         let entries = if key.var_coords.is_empty() {
             &mut self.static_entries
@@ -256,13 +352,16 @@ impl GlyphAtlas {
             }
         };
 
-        entries.insert(key, entry);
+        let previous = entries.insert(key, entry);
+        debug_assert!(previous.is_none(), "the glyph is already cached");
         self.entry_count += 1;
 
         Some(atlas_slot)
     }
 
     /// Allocate atlas space, insert a cache entry, and return the page recorder.
+    ///
+    /// As for [`insert_entry`](Self::insert_entry), the glyph must not be cached already.
     pub fn insert(
         &mut self,
         image_cache: &mut ImageCache,
@@ -340,6 +439,11 @@ impl GlyphAtlas {
     }
 
     /// Advance the frame counter and potentially evict old entries.
+    ///
+    /// An entry is used in a frame when it is looked up while a scene is encoded, or marked with
+    /// [`mark_used`](Self::mark_used) while one is rendered. The decoded images of bitmap glyphs
+    /// drawn as pixmaps are evicted after the same number of frames, but are used only when a run
+    /// draws them, not when a scene that draws them is rendered.
     pub fn maintain(&mut self, image_cache: &mut ImageCache) {
         self.tick();
         let frames_since_eviction = self.serial - self.last_eviction_serial;
@@ -348,7 +452,43 @@ impl GlyphAtlas {
         }
 
         self.last_eviction_serial = self.serial;
-        self.evict_old_entries(image_cache);
+        let max_age = self.eviction_config.max_entry_age;
+        self.evict_old_entries(image_cache, max_age);
+        let serial = self.serial;
+        let decoded_bitmap_bytes = &mut self.decoded_bitmap_bytes;
+        self.decoded_bitmaps.retain(|_, decoded| {
+            let keep = serial - decoded.last_used <= max_age;
+            if !keep {
+                *decoded_bitmap_bytes -= decoded.charge;
+            }
+            keep
+        });
+    }
+
+    /// Evict the entries that weren't used in the current frame or in the `frames` frames before
+    /// it, to make room for an image that doesn't fit into the atlas, and return their padded
+    /// atlas regions, which must be cleared before anything else is written to them.
+    ///
+    /// Renderers call this while they render a scene, after they marked the glyphs that it draws
+    /// with [`mark_used`](Self::mark_used) and wrote every pending glyph into the atlas: an evicted
+    /// entry's pending writes would still be made, into a region that may hold something else.
+    pub fn evict_unused(
+        &mut self,
+        image_cache: &mut ImageCache,
+        frames: u64,
+    ) -> impl Iterator<Item = PendingClearRect> + use<'_> {
+        debug_assert!(
+            self.pending_uploads.is_empty()
+                && self
+                    .pending_atlas_commands
+                    .iter()
+                    .flatten()
+                    .all(|recorder| recorder.commands.is_empty()),
+            "glyphs must not be evicted while atlas writes are pending"
+        );
+        let first_evicted = self.pending_clear_rects.len();
+        self.evict_old_entries(image_cache, frames);
+        self.pending_clear_rects.drain(first_evicted..)
     }
 
     /// Advance the frame counter.
@@ -356,22 +496,24 @@ impl GlyphAtlas {
         self.serial += 1;
     }
 
-    /// Evict entries that haven't been used recently.
+    /// Evict entries that were last used more than `max_age` frames ago.
     ///
     /// For each evicted entry, queues a [`PendingClearRect`] covering the full
     /// padded atlas region. The application must drain these via
     /// [`drain_pending_clear_rects`](GlyphAtlas::drain_pending_clear_rects) and
     /// zero each region so that stale pixel data doesn't bleed through when
     /// the slot is later reused and composited with `SrcOver`.
-    fn evict_old_entries(&mut self, image_cache: &mut ImageCache) {
+    fn evict_old_entries(&mut self, image_cache: &mut ImageCache, max_age: u64) {
         let serial = self.serial;
-        let max_entry_age = self.eviction_config.max_entry_age;
         let entry_count = &mut self.entry_count;
+        let entry_serials = &mut self.entry_serials;
         let pending_clear_rects = &mut self.pending_clear_rects;
 
         let mut should_retain = |entry: &GlyphCacheEntry| -> bool {
-            let age = serial - entry.serial;
-            if age > max_entry_age {
+            let entry_serial = &mut entry_serials[entry.atlas_slot.image_id.as_u32() as usize];
+            let age = serial - *entry_serial;
+            if age > max_age {
+                *entry_serial = EVICTED;
                 image_cache.deallocate(entry.atlas_slot.image_id);
                 *entry_count = entry_count.saturating_sub(1);
                 push_clear_rect_for_slot(pending_clear_rects, &entry.atlas_slot);
@@ -396,9 +538,12 @@ impl GlyphAtlas {
         self.serial = 0;
         self.last_eviction_serial = 0;
         self.entry_count = 0;
+        self.entry_serials.clear();
         self.pending_uploads.clear();
         self.pending_clear_rects.clear();
         self.pending_atlas_commands.clear();
+        self.decoded_bitmaps.clear();
+        self.decoded_bitmap_bytes = 0;
         self.cache_hits = 0;
         self.cache_misses = 0;
     }
@@ -617,12 +762,20 @@ impl Debug for GlyphAtlas {
     }
 }
 
-/// Internal cache entry storing atlas slot and access time.
+/// Internal cache entry storing the atlas slot. The time it was last used is in
+/// `GlyphAtlas::entry_serials`.
 struct GlyphCacheEntry {
     /// Atlas slot information for blitting.
     atlas_slot: AtlasSlot,
-    /// Frame serial when last accessed (for LRU eviction).
-    serial: u64,
+}
+
+/// The decoded image of a bitmap glyph drawn as a pixmap.
+struct DecodedBitmap {
+    pixmap: Arc<Pixmap>,
+    /// What it is charged against [`MAX_DECODED_BITMAP_BYTES`].
+    charge: usize,
+    /// The serial of the last run that drew it.
+    last_used: u64,
 }
 
 /// Key for variable font caches (owned version).
@@ -641,5 +794,240 @@ impl hashbrown::Equivalent<VarKey> for VarLookupKey<'_> {
 impl From<VarLookupKey<'_>> for VarKey {
     fn from(key: VarLookupKey<'_>) -> Self {
         Self::from_slice(key.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        AtlasConfig, GlyphAtlas, ImageCache, MAX_DECODED_BITMAP_BYTES, MIN_DECODED_BITMAP_CHARGE,
+        PendingClearRect,
+    };
+    use crate::atlas::key::{GlyphCacheKey, pack_color};
+    use crate::atlas::region::RasterMetrics;
+    use crate::color::palette::css::BLACK;
+    use crate::{BitmapGlyphKey, FontEmbolden, Pixmap};
+    use alloc::sync::Arc;
+    use alloc::vec::Vec;
+    use vello_common::paint::ImageId;
+
+    fn key(glyph_id: u32) -> GlyphCacheKey {
+        GlyphCacheKey::new(
+            1,
+            0,
+            glyph_id,
+            16.0,
+            false,
+            0.0,
+            BLACK,
+            pack_color(BLACK),
+            FontEmbolden::default(),
+            &[],
+        )
+    }
+
+    /// Insert an 8×8 glyph and return its image id.
+    fn insert(atlas: &mut GlyphAtlas, image_cache: &mut ImageCache, glyph_id: u32) -> ImageId {
+        let metrics = RasterMetrics {
+            width: 8,
+            height: 8,
+            bearing_x: 0,
+            bearing_y: 0,
+        };
+        atlas
+            .insert_entry(image_cache, key(glyph_id), metrics)
+            .unwrap()
+            .image_id
+    }
+
+    #[test]
+    fn glyphs_marked_as_used_stay_cached() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let marked = insert(&mut atlas, &mut image_cache, 1);
+        let unmarked = insert(&mut atlas, &mut image_cache, 2);
+
+        for _ in 0..4 * atlas.config().max_entry_age {
+            assert!(atlas.mark_used(marked));
+            atlas.maintain(&mut image_cache);
+        }
+
+        assert!(atlas.get(&key(1)).is_some());
+        assert!(atlas.get(&key(2)).is_none());
+        assert!(image_cache.get(unmarked).is_none());
+        assert_eq!(atlas.drain_pending_clear_rects().count(), 1);
+    }
+
+    #[test]
+    fn only_cached_glyphs_can_be_marked_as_used() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let evicted = insert(&mut atlas, &mut image_cache, 1);
+        for _ in 0..4 * atlas.config().max_entry_age {
+            atlas.maintain(&mut image_cache);
+        }
+        // Another image takes the evicted glyph's slot.
+        assert_eq!(image_cache.allocate(8, 8, 0).unwrap(), evicted);
+
+        assert!(!atlas.mark_used(evicted));
+        assert!(!atlas.mark_used(ImageId::new(evicted.as_u32() + 1)));
+    }
+
+    #[test]
+    fn evict_unused_returns_only_the_regions_it_evicts() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let aged = insert(&mut atlas, &mut image_cache, 1);
+        let unused = insert(&mut atlas, &mut image_cache, 2);
+        let region = |image_cache: &ImageCache, image_id| {
+            let slot = image_cache.get(image_id).unwrap();
+            (slot.atlas_id.as_u32(), slot.offset, slot.width, slot.height)
+        };
+        let pending =
+            |rect: PendingClearRect| (rect.page_index, [rect.x, rect.y], rect.width, rect.height);
+        let (aged_region, unused_region) =
+            (region(&image_cache, aged), region(&image_cache, unused));
+        // Age the first glyph out, leaving its region queued, and use the second in the previous
+        // frame.
+        for _ in 0..4 * atlas.config().max_entry_age {
+            assert!(atlas.mark_used(unused));
+            atlas.maintain(&mut image_cache);
+        }
+        assert!(!atlas.mark_used(aged));
+
+        let evicted = atlas
+            .evict_unused(&mut image_cache, 0)
+            .map(pending)
+            .collect::<Vec<_>>();
+
+        assert_eq!(evicted, [unused_region]);
+        assert!(!atlas.mark_used(unused));
+        let queued = atlas
+            .drain_pending_clear_rects()
+            .map(pending)
+            .collect::<Vec<_>>();
+        assert_eq!(queued, [aged_region]);
+    }
+
+    fn bitmap_key(glyph_id: u32) -> BitmapGlyphKey {
+        BitmapGlyphKey {
+            font_id: 1,
+            font_index: 0,
+            glyph_id,
+            ppem: 109,
+        }
+    }
+
+    #[test]
+    fn decoded_bitmaps_are_not_evicted_to_make_room() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let glyph = insert(&mut atlas, &mut image_cache, 1);
+        let pixmap = Arc::new(Pixmap::new(8, 8));
+        atlas.keep_decoded_bitmap(bitmap_key(1), &pixmap);
+        let charged = atlas.decoded_bitmap_bytes;
+
+        // A frame later, making room evicts the glyph, which this frame didn't use, but not the
+        // image, which is as old.
+        atlas.maintain(&mut image_cache);
+        let evicted = atlas.evict_unused(&mut image_cache, 0).count();
+
+        assert_eq!(evicted, 1);
+        assert!(!atlas.mark_used(glyph));
+        assert_eq!(atlas.decoded_bitmap_bytes, charged);
+        let kept = atlas.decoded_bitmap(&bitmap_key(1)).unwrap();
+        assert!(Arc::ptr_eq(&kept, &pixmap));
+    }
+
+    #[test]
+    fn decoded_bitmaps_age_from_the_last_run_that_drew_them() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        let pixmap = Arc::new(Pixmap::new(8, 8));
+        atlas.keep_decoded_bitmap(bitmap_key(1), &pixmap);
+        atlas.keep_decoded_bitmap(bitmap_key(2), &pixmap);
+
+        for _ in 0..4 * atlas.config().max_entry_age {
+            assert!(atlas.decoded_bitmap(&bitmap_key(1)).is_some());
+            atlas.maintain(&mut image_cache);
+        }
+
+        assert!(atlas.decoded_bitmap(&bitmap_key(1)).is_some());
+        assert!(atlas.decoded_bitmap(&bitmap_key(2)).is_none());
+        assert_eq!(atlas.decoded_bitmap_bytes, MIN_DECODED_BITMAP_CHARGE);
+        assert_eq!(atlas.drain_pending_clear_rects().count(), 0);
+    }
+
+    #[test]
+    fn decoded_bitmaps_are_kept_within_their_budget_until_older_ones_age_out() {
+        let mut image_cache = ImageCache::new_with_config(AtlasConfig::default());
+        let mut atlas = GlyphAtlas::new();
+        // An eighth of the budget each.
+        let side: u16 = 512;
+        assert_eq!(MAX_DECODED_BITMAP_BYTES, 8 * usize::from(side).pow(2) * 4);
+        let pixmap = Arc::new(Pixmap::new(side, side));
+
+        for glyph_id in 0..9 {
+            atlas.keep_decoded_bitmap(bitmap_key(glyph_id), &pixmap);
+        }
+        assert!((0..8).all(|glyph_id| atlas.decoded_bitmap(&bitmap_key(glyph_id)).is_some()));
+        assert!(atlas.decoded_bitmap(&bitmap_key(8)).is_none());
+
+        for _ in 0..4 * atlas.config().max_entry_age {
+            atlas.maintain(&mut image_cache);
+        }
+        assert_eq!(atlas.decoded_bitmap_bytes, 0);
+        atlas.keep_decoded_bitmap(bitmap_key(8), &pixmap);
+        assert!(atlas.decoded_bitmap(&bitmap_key(8)).is_some());
+        atlas.clear();
+        assert_eq!(atlas.decoded_bitmap_bytes, 0);
+        assert!(atlas.decoded_bitmap(&bitmap_key(8)).is_none());
+    }
+
+    #[test]
+    fn decoded_bitmaps_are_charged_the_capacity_of_their_buffer() {
+        let mut atlas = GlyphAtlas::new();
+        // A correctly sized image in a buffer with room for 1024×1024 pixels, half the budget.
+        let mut pixmap = Pixmap::new(1024, 1024);
+        pixmap.resize(136, 128);
+        assert_eq!(pixmap.capacity(), 1024 * 1024);
+        let pixmap = Arc::new(pixmap);
+
+        for glyph_id in 0..3 {
+            atlas.keep_decoded_bitmap(bitmap_key(glyph_id), &pixmap);
+        }
+
+        assert_eq!(atlas.decoded_bitmap_bytes, MAX_DECODED_BITMAP_BYTES);
+        assert!(atlas.decoded_bitmap(&bitmap_key(1)).is_some());
+        assert!(atlas.decoded_bitmap(&bitmap_key(2)).is_none());
+    }
+
+    #[test]
+    fn decoded_bitmap_larger_than_the_budget_is_not_kept() {
+        let mut atlas = GlyphAtlas::new();
+        let pixmap = Arc::new(Pixmap::new(2048, 1025));
+
+        atlas.keep_decoded_bitmap(bitmap_key(1), &pixmap);
+
+        assert!(atlas.decoded_bitmap(&bitmap_key(1)).is_none());
+        assert_eq!(atlas.decoded_bitmap_bytes, 0);
+    }
+
+    #[test]
+    fn decoded_bitmaps_are_charged_at_least_a_minimum_and_empty_ones_are_not_kept() {
+        let mut atlas = GlyphAtlas::new();
+        let empty = Arc::new(Pixmap::new(0, 4));
+        let tiny = Arc::new(Pixmap::new(1, 1));
+        let most = MAX_DECODED_BITMAP_BYTES / MIN_DECODED_BITMAP_CHARGE;
+        assert_eq!(most, 2048);
+
+        atlas.keep_decoded_bitmap(bitmap_key(0), &empty);
+        for glyph_id in 1..=most + 1 {
+            atlas.keep_decoded_bitmap(bitmap_key(u32::try_from(glyph_id).unwrap()), &tiny);
+        }
+
+        assert!(atlas.decoded_bitmap(&bitmap_key(0)).is_none());
+        assert_eq!(atlas.decoded_bitmaps.len(), most);
+        assert_eq!(atlas.decoded_bitmap_bytes, MAX_DECODED_BITMAP_BYTES);
     }
 }
