@@ -26,6 +26,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: Anti-aliasing is disabled per draw or clip with `aliasing_threshold` on `FillDraw`, `StrokeDraw` and `Clip` instead of `set_aliasing_threshold`. Glyphs and blurred rounded rectangles are always anti-aliased. ([#2121][] by [@LaurenzV][])
 - Breaking change: `Scene::fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, which holds the `BlurredRoundedRect` with its color, and replaces `Scene::fill_blurred_rounded_rect_in`. Set its path to fill a path with the blurred rounded rectangle. No paint transform is applied to it. ([#2121][] by [@LaurenzV][])
 - Breaking change: The stroke is passed in a `StrokeDraw` instead of being set with `set_stroke`. `Stroke::default()` uses round joins and caps, while the previous default stroke used bevel joins and butt caps. ([#2121][] by [@LaurenzV][])
+- On the browser's WebGPU backend, a wgpu render that stages at most 256 KiB of data (strips, alphas, paints and the like) stages it through the queue (`Queue::write_buffer` into reusable buffers) instead of through mapped buffers, which the renderer had to unmap and map again on every submit. A render that stages more still goes through mapped buffers, which cost less per byte. This needs the new `webgpu` feature, which `wgpu_default` enables. ([#2164][] by [@AdrianEddy][])
 
 ### Fixed
 
@@ -531,6 +532,7 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2113]: https://github.com/linebender/vello/pull/2113
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2150]: https://github.com/linebender/vello/pull/2150
+[#2164]: https://github.com/linebender/vello/pull/2164
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0

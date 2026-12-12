@@ -67,7 +67,11 @@ wgpu = ["dep:wgpu", "dep:vello_gpu_shaders"]
 # Enable wgpu with its default features. If you need to customise the set of enabled wgpu features,
 # please disable this crate's default features, enable its "wgpu" feature, then depend on wgpu directly
 # with the features which you need enabled.
-wgpu_default = ["wgpu", "wgpu/default"]
+wgpu_default = ["wgpu", "wgpu/default", "webgpu"]
+# On the browser's WebGPU backend, a render that stages at most 256 KiB of data stages it through the
+# queue instead of through mapped buffers. This enables wgpu's "webgpu" feature, which is among
+# wgpu's default features; enable it along with "wgpu" if you choose wgpu's features yourself.
+webgpu = ["wgpu", "wgpu/webgpu"]
 # Add support for text rendering.
 text = ["dep:glifo", "glifo/std"]
 probe = ["vello_common/probe"]

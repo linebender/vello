@@ -86,6 +86,8 @@ impl Renderer {
         elements: &[ProbeFeature],
         use_depth_buffer: bool,
     ) -> Result<WgpuPendingProbe, WgpuProbeError> {
+        // First, before anything that can fail, as in `render`.
+        self.resources.staging_belt.begin_render();
         if elements.is_empty() {
             return Err(WgpuProbeError::NoElements);
         }
