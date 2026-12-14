@@ -6,11 +6,10 @@
 use crate::color::Srgb;
 use crate::color::{AlphaColor, DynamicColor};
 use crate::glyph::{
-    CachedOutline, FontEmbolden, FontInfo, GlyphColr, OutlineCacheSession, OutlinePath,
-    VarLookupKey,
+    CachedOutline, FontEmbolden, FontInfo, GlyphColr, OutlineCacheSession, VarLookupKey,
 };
 use crate::interface::DrawSink;
-use crate::kurbo::{Affine, Point, Rect, Shape};
+use crate::kurbo::{Affine, Point, Rect};
 use crate::peniko::{self, BlendMode, ColorStops, Compose, Extend, Gradient, Mix};
 use crate::util::FloatExt;
 use alloc::sync::Arc;
@@ -34,7 +33,6 @@ pub(crate) struct ColrPainter<'a, 'b> {
     colr_glyph: &'a GlyphColr<'a>,
     outline_glyphs: OutlineGlyphCollection<'a>,
     outline_cache: &'a mut OutlineCacheSession<'b>,
-    clip_outline: OutlinePath,
     context_color: AlphaColor<Srgb>,
     transform: Affine,
     painter: &'a mut dyn DrawSink,
@@ -44,8 +42,8 @@ pub(crate) struct ColrPainter<'a, 'b> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ColrStackEntry {
-    ClipPath,
-    BlendLayer,
+    Clip,
+    Layer,
 }
 
 impl Debug for ColrPainter<'_, '_> {
@@ -68,7 +66,6 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
             colr_glyph,
             outline_glyphs: colr_glyph.font_ref.outline_glyphs(),
             outline_cache,
-            clip_outline: OutlinePath::new(),
             context_color,
             transform,
             painter,
@@ -90,8 +87,8 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
         // ensure that the push/pop count is the same, so we pop the remaining ones here.
         while let Some(entry) = self.stack.pop() {
             match entry {
-                ColrStackEntry::ClipPath => self.painter.pop_clip(),
-                ColrStackEntry::BlendLayer => self.painter.pop_layer(),
+                ColrStackEntry::Clip => self.painter.pop_clip(),
+                ColrStackEntry::Layer => self.painter.pop_layer(),
             }
         }
     }
@@ -198,10 +195,8 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
             .fill(FillDraw::new(rect, &paint).with_transform(self.transform));
     }
 
-    fn push_clip(&mut self) {
-        self.painter
-            .push_clip(Clip::new(&self.clip_outline.path), self.transform);
-        self.stack.push(ColrStackEntry::ClipPath);
+    fn clip_transform(&self) -> Affine {
+        self.transform * self.cur_transform()
     }
 
     fn pop_stack_entry(&mut self, expected: ColrStackEntry) -> bool {
@@ -336,32 +331,20 @@ impl ColorPainter for ColrPainter<'_, '_> {
             Arc::clone(outline.path)
         };
 
-        self.clip_outline.reuse();
-        // TODO: Pass the transform to `push_clip` instead, so we can avoid
-        // copying the path.
-        self.clip_outline.path.extend(outline.iter());
-        self.clip_outline.path.apply_affine(self.cur_transform());
-        self.push_clip();
+        let transform = self.clip_transform();
+        self.painter.push_clip(Clip::new(&*outline), transform);
+        self.stack.push(ColrStackEntry::Clip);
     }
 
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
-        let rect = Rect::new(
-            f64::from(clip_box.x_min),
-            f64::from(clip_box.y_min),
-            f64::from(clip_box.x_max),
-            f64::from(clip_box.y_max),
-        );
-        let transformed = self.cur_transform().transform_rect_bbox(rect);
-        self.clip_outline.reuse();
-        // Note that the bbox will become stale, but we don't need it anyway here.
-        self.clip_outline
-            .path
-            .extend(transformed.path_elements(0.1));
-        self.push_clip();
+        let transform = self.clip_transform();
+        self.painter
+            .push_clip(Clip::new(convert_bounding_box(clip_box)), transform);
+        self.stack.push(ColrStackEntry::Clip);
     }
 
     fn pop_clip(&mut self) {
-        if self.pop_stack_entry(ColrStackEntry::ClipPath) {
+        if self.pop_stack_entry(ColrStackEntry::Clip) {
             self.painter.pop_clip();
         }
     }
@@ -498,13 +481,13 @@ impl ColorPainter for ColrPainter<'_, '_> {
         let blend_mode = convert_composite_mode(composite_mode);
 
         if !self.skip_blend_layers {
-            self.painter.push_blend_layer(blend_mode);
-            self.stack.push(ColrStackEntry::BlendLayer);
+            self.painter.push_layer(blend_mode);
+            self.stack.push(ColrStackEntry::Layer);
         }
     }
 
     fn pop_layer(&mut self) {
-        if !self.skip_blend_layers && self.pop_stack_entry(ColrStackEntry::BlendLayer) {
+        if !self.skip_blend_layers && self.pop_stack_entry(ColrStackEntry::Layer) {
             self.painter.pop_layer();
         }
     }
