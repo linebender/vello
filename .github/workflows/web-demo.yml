@@ -45,6 +45,9 @@ jobs:
       - name: build research demo (wasm)
         run: cargo build -p with_winit --bin with_winit_bin --release --target wasm32-unknown-unknown
 
+      - name: build Vello Playground (wasm)
+        run: cargo build -p vello_playground --lib --release --target wasm32-unknown-unknown --config "target.wasm32-unknown-unknown.rustflags=['-Ctarget-feature=+simd128']"
+
       - name: package Direct WebGL2 demo
         run: |
           mkdir public
@@ -74,6 +77,13 @@ jobs:
           mkdir public/research
           wasm-bindgen --target web --out-dir public/research target/wasm32-unknown-unknown/release/with_winit_bin.wasm --no-typescript
           cp .github/web-demo/research.html public/research/index.html
+
+      - name: package Vello Playground
+        run: |
+          mkdir -p public/playground/pkg
+          wasm-bindgen --target web --out-dir public/playground/pkg target/wasm32-unknown-unknown/release/vello_playground.wasm --no-typescript
+          cp -R vello_playground/web/. public/playground/
+          cp assets/splash-flower.jpg public/playground/
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
