@@ -6,7 +6,7 @@
 use crate::draw::{EXTERNAL_TEXTURE_SLOT_COUNT, ExternalTextureBindings, ExternalTextureRun};
 use crate::render::wgpu::RenderTargetConfig;
 use crate::render::wgpu::bindings::TextureBinding;
-use crate::render::wgpu::passes::{Programs, RendererContext};
+use crate::render::wgpu::passes::{Programs, RendererContext, draw_quads};
 use crate::render::wgpu::resources::GpuResources;
 use crate::util::RangedSlice;
 use crate::{
@@ -528,6 +528,10 @@ impl RendererContext<'_> {
             DrawPassTarget::Layer(id) => resources.layer_view(id),
         };
         let bind_group = &resources.strip_layer_bind_groups[&bind_group_key];
+        let scissors = match target {
+            DrawPassTarget::Root(_) => self.root_scissors,
+            DrawPassTarget::Layer(_) => None,
+        };
 
         let mut render_pass = self.encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("Render to Texture Pass"),
@@ -557,7 +561,11 @@ impl RendererContext<'_> {
         let draw_strip_runs = |render_pass: &mut wgpu::RenderPass<'_>, first_instance, count| {
             if external_texture_runs.is_empty() {
                 render_pass.set_bind_group(1, &resources.empty_external_texture_bind_group, &[]);
-                render_pass.draw(0..4, first_instance..first_instance + count);
+                draw_quads(
+                    render_pass,
+                    first_instance..first_instance + count,
+                    scissors,
+                );
 
                 return;
             }
@@ -575,7 +583,11 @@ impl RendererContext<'_> {
                 let end = external_texture_runs
                     .get(i + 1)
                     .map_or(count, |next| u32::try_from(next.strips_start).unwrap());
-                render_pass.draw(0..4, first_instance + start..first_instance + end);
+                draw_quads(
+                    render_pass,
+                    first_instance + start..first_instance + end,
+                    scissors,
+                );
             }
         };
 

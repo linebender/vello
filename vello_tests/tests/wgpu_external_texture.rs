@@ -21,9 +21,9 @@ use crate::util::check_ref;
 const SCALE: u16 = 16;
 
 /// High-contrast luma checkerboard, so filtering is easy to see.
-const CHECKER_Y_PLANE: [u8; 8] = [0, 255, 0, 255, 255, 0, 255, 0];
+pub(crate) const CHECKER_Y_PLANE: [u8; 8] = [0, 255, 0, 255, 255, 0, 255, 0];
 /// Left 2×2 block is blue/magenta, right block is green/yellow under [`IDENTITY_MATRIX`].
-const CHECKER_UV_PLANE: [u8; 4] = [0, 255, 255, 0];
+pub(crate) const CHECKER_UV_PLANE: [u8; 4] = [0, 255, 255, 0];
 
 /// Luma ramp, so the out-of-range test covers both clamped and in-range values.
 const RAMP_Y_PLANE: [u8; 8] = [10, 20, 30, 40, 50, 60, 70, 80];
@@ -32,7 +32,7 @@ const RAMP_UV_PLANE: [u8; 4] = [100, 110, 200, 210];
 
 /// Maps each pixel to its raw `[Y, Cb, Cr]` sample.
 #[rustfmt::skip]
-const IDENTITY_MATRIX: [f32; 16] = [
+pub(crate) const IDENTITY_MATRIX: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0,
     0.0, 1.0, 0.0, 0.0,
     0.0, 0.0, 1.0, 0.0,
@@ -146,7 +146,7 @@ fn check_nv12(
 
 /// Creates a two-plane NV12 external texture: a full-resolution `R8Unorm` Y plane and a
 /// half-resolution `Rg8Unorm` interleaved Cb/Cr plane, converted with `yuv_conversion_matrix`.
-fn create_nv12_external_texture(
+pub(crate) fn create_nv12_external_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     width: u32,

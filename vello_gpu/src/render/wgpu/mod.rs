@@ -94,8 +94,13 @@ pub struct RenderOptions<'a> {
     pub target_init: TargetInit<'a>,
     /// The position of the scene's origin in the target.
     ///
-    /// Clear rectangles are not offset.
+    /// Clear rectangles and the region are not offset.
     pub offset: (i32, i32),
+    /// The rectangles of the target to draw into, or `None` for the whole target.
+    ///
+    /// Pixels outside of them are left untouched, also by `target_init`. Draws into the target are
+    /// repeated for each rectangle, after overlapping rectangles are split.
+    pub region: Option<&'a [RectU16]>,
 }
 
 impl Default for RenderOptions<'_> {
@@ -103,7 +108,58 @@ impl Default for RenderOptions<'_> {
         Self {
             target_init: TargetInit::Clear(ClearSettings::default()),
             offset: (0, 0),
+            region: None,
         }
+    }
+}
+
+/// Write the pixels that `rects` cover within `bounds` to `out`, as disjoint rectangles.
+///
+/// Rectangles that are already disjoint are kept as they are.
+fn disjoint_rects(rects: &[RectU16], bounds: RectU16, out: &mut Vec<RectU16>) {
+    out.clear();
+    for rect in rects {
+        let rect = rect.intersect(bounds);
+        if rect.is_empty() {
+            continue;
+        }
+
+        // Drop accepted rectangles that `rect` contains instead of splitting `rect` around them.
+        out.retain(|accepted| accepted.intersect(rect) != *accepted);
+        // Subtract each accepted rectangle from the pieces of `rect`, which follow them in `out`.
+        let accepted = out.len();
+        out.push(rect);
+        for i in 0..accepted {
+            let cover = out[i];
+            let mut j = accepted;
+            while j < out.len() {
+                let piece = out[j];
+                if piece.intersect(cover).is_empty() {
+                    j += 1;
+                } else {
+                    out.swap_remove(j);
+                    push_difference(piece, cover, out);
+                }
+            }
+        }
+    }
+}
+
+/// Push the parts of `rect` outside of `cover`, which must overlap it.
+fn push_difference(rect: RectU16, cover: RectU16, out: &mut Vec<RectU16>) {
+    if rect.y0 < cover.y0 {
+        out.push(RectU16::new(rect.x0, rect.y0, rect.x1, cover.y0));
+    }
+    if cover.y1 < rect.y1 {
+        out.push(RectU16::new(rect.x0, cover.y1, rect.x1, rect.y1));
+    }
+    let y0 = rect.y0.max(cover.y0);
+    let y1 = rect.y1.min(cover.y1);
+    if rect.x0 < cover.x0 {
+        out.push(RectU16::new(rect.x0, y0, cover.x0, y1));
+    }
+    if cover.x1 < rect.x1 {
+        out.push(RectU16::new(cover.x1, y0, rect.x1, y1));
     }
 }
 
@@ -126,6 +182,8 @@ pub struct Renderer {
         expect(dead_code, reason = "only read when probing")
     )]
     target_format: wgpu::TextureFormat,
+    /// The disjoint rectangles of the current render's region.
+    region_rects: Vec<RectU16>,
     atlas_clear_scratch: Vec<u8>,
 }
 
@@ -185,6 +243,7 @@ impl Renderer {
             resources: gpu_resources,
             scene_preparer,
             target_format: render_target_config.format,
+            region_rects: Vec::new(),
             atlas_clear_scratch: Vec::new(),
         };
 
@@ -231,6 +290,7 @@ impl Renderer {
             self.scene_preparer.layers_config,
             self.resources.resource_texture_dimension_2d,
         );
+        self.region_rects = Vec::new();
         self.atlas_clear_scratch = Vec::new();
     }
 
@@ -317,6 +377,7 @@ impl Renderer {
             RootTarget::UserSurface,
             texture_bindings,
             options.offset,
+            options.region,
         );
 
         #[cfg(feature = "text")]
@@ -391,6 +452,7 @@ impl Renderer {
             RootTarget::AtlasLayer,
             texture_bindings,
             (0, 0),
+            None,
         );
         self.scene_preparer.dummy_image_cache = Some(dummy_image_cache);
 
@@ -423,20 +485,32 @@ impl Renderer {
         root_output_target: RootTarget,
         texture_bindings: &TextureBindings,
         scene_offset: (i32, i32),
+        region: Option<&[RectU16]>,
     ) -> Result<(), RenderError> {
         self.resources.depth_cleared_this_frame = false;
         self.scene_preparer.gradient_cache.maintain();
         let current_allocations = self.current_allocations();
+        let root_scissors = region.map(|rects| {
+            let bounds = RectU16::new(0, 0, render_size.width, render_size.height);
+            disjoint_rects(rects, bounds, &mut self.region_rects);
+            self.region_rects.as_slice()
+        });
+        // A region that covers no pixel of the target draws nothing.
+        let visible_scene = if root_scissors.is_some_and(<[RectU16]>::is_empty) {
+            None
+        } else {
+            RectU16::visible_scene_bounds(
+                scene.recorder.scene_size,
+                SizeU16::from_wh(render_size.width, render_size.height),
+                scene_offset,
+            )
+        };
         let schedule = self.scene_preparer.prepare(
             scene,
             image_cache,
             pixmap_images,
             root_output_target,
-            RectU16::visible_scene_bounds(
-                scene.recorder.scene_size,
-                SizeU16::from_wh(render_size.width, render_size.height),
-                scene_offset,
-            ),
+            visible_scene,
             depth_view.is_some(),
             self.resources.texture_size,
             current_allocations,
@@ -478,6 +552,7 @@ impl Renderer {
             external_texture_bind_groups: HashMap::new(),
             scratch_buffers: &mut self.scene_preparer.scratch_buffers,
             root_load_op: wgpu::LoadOp::Load,
+            root_scissors,
         };
 
         ctx.init_root_clear(target_init, root_output_target);
@@ -569,4 +644,144 @@ fn clear_atlas_region(renderer: &mut Renderer, rect: &PendingClearRect) {
         rect.width,
         rect.height,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disjoint_rects;
+    use alloc::vec::Vec;
+    use vello_common::geometry::RectU16;
+
+    const BOUNDS: RectU16 = RectU16::new(0, 0, 40, 40);
+
+    fn normalize(rects: &[RectU16], bounds: RectU16) -> Vec<RectU16> {
+        let mut out = Vec::new();
+        disjoint_rects(rects, bounds, &mut out);
+        out
+    }
+
+    /// Assert that `output` covers the pixels of `input` within `bounds`, each exactly once.
+    fn assert_disjoint_cover(input: &[RectU16], bounds: RectU16, output: &[RectU16]) {
+        assert!(
+            output
+                .iter()
+                .all(|rect| !rect.is_empty() && rect.intersect(bounds) == *rect)
+        );
+
+        // Every edge is a grid line, so each grid cell is covered by a rectangle either fully or
+        // not at all and it's enough to check its top-left pixel.
+        let grid = |edges: fn(&RectU16) -> [u16; 2]| {
+            let mut lines: Vec<u16> = input
+                .iter()
+                .chain(output)
+                .chain([&bounds])
+                .flat_map(edges)
+                .collect();
+            lines.sort_unstable();
+            lines.dedup();
+            lines
+        };
+        let xs = grid(|rect| [rect.x0, rect.x1]);
+        let ys = grid(|rect| [rect.y0, rect.y1]);
+        for &y in &ys[..ys.len() - 1] {
+            for &x in &xs[..xs.len() - 1] {
+                let expected =
+                    bounds.contains(x, y) && input.iter().any(|rect| rect.contains(x, y));
+                let covered = output.iter().filter(|rect| rect.contains(x, y)).count();
+                assert_eq!(covered, usize::from(expected), "cell at ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn disjoint_rects_are_unchanged() {
+        // Sharing an edge is not overlapping.
+        let rects = [
+            RectU16::new(0, 0, 10, 10),
+            RectU16::new(10, 0, 20, 10),
+            RectU16::new(0, 10, 20, 20),
+        ];
+
+        assert_eq!(normalize(&rects, BOUNDS), rects);
+    }
+
+    #[test]
+    fn disjoint_rects_are_clamped() {
+        let rects = [
+            RectU16::new(10, 20, 30, 35),
+            RectU16::new(30, 30, 60, 60),
+            RectU16::new(50, 50, 60, 60),
+            RectU16::new(5, 5, 5, 12),
+            RectU16::new(30, 10, 20, 15),
+        ];
+
+        assert_eq!(
+            normalize(&rects, BOUNDS),
+            [RectU16::new(10, 20, 30, 35), RectU16::new(30, 30, 40, 40)]
+        );
+        assert!(normalize(&[], BOUNDS).is_empty());
+    }
+
+    #[test]
+    fn disjoint_rects_split_overlaps() {
+        let cases: &[&[RectU16]] = &[
+            &[RectU16::new(0, 0, 20, 20), RectU16::new(10, 10, 30, 30)],
+            &[RectU16::new(0, 0, 30, 30), RectU16::new(5, 5, 10, 10)],
+            &[RectU16::new(5, 5, 10, 10), RectU16::new(0, 0, 30, 30)],
+            &[RectU16::new(4, 4, 12, 12), RectU16::new(4, 4, 12, 12)],
+            &[
+                RectU16::new(10, 0, 20, 30),
+                RectU16::new(0, 10, 30, 20),
+                RectU16::new(5, 5, 25, 25),
+            ],
+            &[
+                RectU16::new(0, 0, 40, 8),
+                RectU16::new(0, 0, 8, 40),
+                RectU16::new(4, 4, 36, 36),
+                RectU16::new(30, 2, 45, 45),
+            ],
+        ];
+
+        for rects in cases {
+            assert_disjoint_cover(rects, BOUNDS, &normalize(rects, BOUNDS));
+        }
+    }
+
+    #[test]
+    fn disjoint_rects_contained_in_either_order() {
+        let inner = RectU16::new(5, 5, 10, 10);
+        let outer = RectU16::new(0, 0, 30, 30);
+
+        assert_eq!(normalize(&[outer, inner], BOUNDS), [outer]);
+        assert_eq!(normalize(&[inner, outer], BOUNDS), [outer]);
+    }
+
+    #[test]
+    fn disjoint_rects_split_crossing_bars() {
+        let vertical = (0..4).map(|i| RectU16::new(2 + 10 * i, 0, 6 + 10 * i, 40));
+        let horizontal = (0..4).map(|i| RectU16::new(0, 2 + 10 * i, 40, 6 + 10 * i));
+        let bars: Vec<RectU16> = vertical.chain(horizontal).collect();
+        let disjoint = normalize(&bars, BOUNDS);
+
+        assert_disjoint_cover(&bars, BOUNDS, &disjoint);
+        // Each horizontal bar is cut into five pieces by the vertical ones.
+        assert_eq!(disjoint.len(), 4 + 4 * 5);
+    }
+
+    #[test]
+    fn disjoint_rects_at_the_largest_coordinates() {
+        let bounds = RectU16::new(0, 0, u16::MAX, u16::MAX);
+        let rects = [
+            RectU16::new(u16::MAX - 20, u16::MAX - 20, u16::MAX, u16::MAX),
+            RectU16::new(u16::MAX - 30, u16::MAX - 10, u16::MAX, u16::MAX),
+        ];
+        let disjoint = normalize(&rects, bounds);
+
+        assert_eq!(disjoint.len(), 2);
+        assert_eq!(disjoint[0], rects[0]);
+        assert_eq!(
+            disjoint[1],
+            RectU16::new(u16::MAX - 30, u16::MAX - 10, u16::MAX - 20, u16::MAX)
+        );
+    }
 }
