@@ -19,6 +19,7 @@ use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Laye
 use vello_common::encode::{EncodeExt, EncodedPaint};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
+use vello_common::filter_effects::{Filter, FilterPrimitive};
 use vello_common::geometry::{RectU16, SizeU16};
 use vello_common::kurbo::{Affine, BezPath, Rect, Shape, Stroke};
 use vello_common::multi_atlas::AtlasConfig;
@@ -683,9 +684,14 @@ impl Scene {
     ///
     /// # Panics
     ///
-    /// Panics if the layer has a mask.
+    /// Panics if the layer has a mask, or if its filter contains a color matrix and the
+    /// `filter_color_matrix` feature is disabled.
+    #[track_caller]
     pub fn push_layer(&mut self, layer: Layer<'_>, transform: Affine) {
         assert!(layer.mask.is_none(), "Vello GPU doesn't support masks");
+        if let Some(filter) = &layer.filter {
+            assert_filter_supported(filter);
+        }
         let layer_transform = self.path_transform(transform);
         let filter_data = layer
             .filter
@@ -827,6 +833,19 @@ fn assert_paint_supported(paint: BrushRef<'_>) {
             "extended image sampling requires the `full_image_support` feature"
         ),
     }
+}
+
+#[track_caller]
+fn assert_filter_supported(filter: &Filter) {
+    assert!(
+        cfg!(feature = "filter_color_matrix")
+            || !filter
+                .graph
+                .primitives()
+                .iter()
+                .any(|primitive| matches!(primitive, FilterPrimitive::ColorMatrix { .. })),
+        "color matrix filters require the `filter_color_matrix` feature"
+    );
 }
 
 #[cfg(test)]

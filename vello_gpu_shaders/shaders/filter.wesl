@@ -14,6 +14,8 @@ import package::filters::blur::{
     get_n_linear_taps_x,
     get_n_linear_taps_y
 };
+@if(filter_color_matrix)
+import package::filters::color_matrix::color_matrix;
 import package::filters::drop_shadow::{
     colorize_drop_shadow,
     composite_drop_shadow,
@@ -40,14 +42,11 @@ var original_texture: texture_2d<f32>;
 
 // Keep these variables and layouts in sync with the ones in `filter.rs`!
 
-const FILTER_SIZE_BYTES: u32 = 64;
-const FILTER_SIZE_U32: u32 = FILTER_SIZE_BYTES / 4;
-const TEXELS_PER_FILTER: u32 = FILTER_SIZE_U32 / 4u;
-
 const FILTER_TYPE_OFFSET: u32 = 0u;
 const FILTER_TYPE_FLOOD: u32 = 1u;
 const FILTER_TYPE_GAUSSIAN_BLUR: u32 = 2u;
 const FILTER_TYPE_DROP_SHADOW: u32 = 3u;
+const FILTER_TYPE_COLOR_MATRIX: u32 = 4u;
 
 const PASS_COPY: u32 = 0u;
 const PASS_FLOOD: u32 = 1u;
@@ -62,6 +61,7 @@ const PASS_DOWNSCALE_X: u32 = 9u;
 const PASS_DOWNSCALE_Y: u32 = 10u;
 const PASS_UPSCALE_X: u32 = 11u;
 const PASS_UPSCALE_Y: u32 = 12u;
+const PASS_COLOR_MATRIX: u32 = 13u;
 
 // Keep in sync with FILTER_ATLAS_PADDING in vello_gpu/src/filter.rs.
 const FILTER_ATLAS_PADDING: u32 = 6u;
@@ -357,6 +357,17 @@ fn fs_main(
                     source_origin,
                     dest_origin,
                     vec2<bool>(false, true),
+                );
+        }
+        @if(filter_color_matrix)
+        case PASS_COLOR_MATRIX {
+            return color_matrix(
+                    sample_source(source_origin, rel_coord),
+                    load_filter_texel(filter_data_offset, 1u),
+                    load_filter_texel(filter_data_offset, 2u),
+                    load_filter_texel(filter_data_offset, 3u),
+                    load_filter_texel(filter_data_offset, 4u),
+                    load_filter_texel(filter_data_offset, 5u),
                 );
         }
         // Shouldn't be reached.

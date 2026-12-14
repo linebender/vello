@@ -4779,6 +4779,7 @@ dependencies = [
  "vello_common",
  "vello_cpu",
  "vello_gpu",
+ "vello_gpu_shaders",
  "vello_test_support",
  "wasm-bindgen",
  "wasm-bindgen-test",
