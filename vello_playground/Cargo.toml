@@ -1,0 +1,42 @@
+[package]
+name = "vello_playground"
+version.workspace = true
+description = "A browser playground for writing Vello scenes in a Rust-like scripting language."
+categories = ["rendering", "graphics"]
+keywords = ["2d", "vector-graphics"]
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+# `internals` exports `Variant`, which bounds the generic function registration in `api.rs`.
+rhai = { workspace = true, features = ["internals"] }
+skrifa = { workspace = true, features = ["std"] }
+vello_cpu = { workspace = true }
+
+[dev-dependencies]
+# `metadata` lists the registered functions, which the API reference test checks against. It
+# stays out of the library, where it would add hundreds of kilobytes to the WebAssembly module.
+rhai = { workspace = true, features = ["internals", "metadata"] }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+vello_gpu = { workspace = true, features = [
+    "std",
+    "text",
+    "webgl",
+    "blurred_rounded_rect",
+    "full_image_support",
+    "gradient_sweep",
+] }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["ImageBitmap", "OffscreenCanvas"] }

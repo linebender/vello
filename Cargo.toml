@@ -26,6 +26,7 @@ members = [
     "vello_bench",
     "vello_common",
     "vello_gpu_shaders",
+    "vello_playground",
     "vello_toy",
     "vello_tests",
     "vello_tests/feature_tests",
@@ -173,6 +174,7 @@ rand = { version = "0.9.4", default-features = false, features = ["std_rng"] }
 usvg = { version = "0.47" }
 console_error_panic_hook = "0.1.7"
 console_log = "1.0"
+rhai = { version = "1.27.0", default-features = false, features = ["std"] }
 
 # Used for testing
 proc-macro2 = "1.0.106"
