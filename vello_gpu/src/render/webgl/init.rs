@@ -599,13 +599,13 @@ impl WebGlShaders {
             .ok_or_else(not_a_result)?;
         let canvas = context
             .canvas()
-            .and_then(|canvas| canvas.dyn_into::<HtmlCanvasElement>().ok())
-            .ok_or_else(not_a_result)?;
+            .ok_or_else(not_a_result)?
+            .unchecked_into::<ContextCanvas>();
         let use_depth_buffer = context_attribute(&context, "depth")?;
 
         // The canvas already has the context `compileVelloShaders` created, so this validates and
         // returns it rather than creating a new one.
-        let gl = create_context(canvas.unchecked_ref(), use_depth_buffer)?;
+        let gl = create_context(&canvas, use_depth_buffer)?;
         let (compilation_start_ms, programs) = adopt_precompiled_programs(&gl, precompiled)
             .map_err(WebGlError::IncompatiblePrecompiledShaders)?;
 
