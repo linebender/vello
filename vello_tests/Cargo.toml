@@ -46,6 +46,7 @@ oxipng = { workspace = true, features = ["freestanding", "parallel"] }
 wasm-bindgen-test = { workspace = true }
 web-sys = { workspace = true, features = [
     "HtmlCanvasElement",
+    "OffscreenCanvas",
     "WebGl2RenderingContext",
     "Document",
     "Window",

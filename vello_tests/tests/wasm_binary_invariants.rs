@@ -75,6 +75,16 @@ async fn run_webgl_probe(use_depth_buffer: bool) {
     assert_probe_succeeds(&mut renderer).await;
 }
 
+#[cfg(feature = "webgl")]
+#[wasm_bindgen_test]
+async fn webgl_probe_succeeds_on_offscreen_canvas() {
+    let canvas = web_sys::OffscreenCanvas::new(200, 200).unwrap();
+    let (mut renderer, _) =
+        vello_gpu::WebGlRenderer::new_with(&canvas, vello_gpu::RenderSettings::default(), true)
+            .unwrap();
+    assert_probe_succeeds(&mut renderer).await;
+}
+
 /// Renders all probe elements with `renderer` and asserts that the output matches the reference.
 #[cfg(feature = "webgl")]
 async fn assert_probe_succeeds(renderer: &mut vello_gpu::WebGlRenderer) {
@@ -167,7 +177,7 @@ async fn webgl_pending_renderer_init_completes() {
 /// calls its `compileVelloShaders` on `canvas` with `context_attributes`.
 #[cfg(feature = "webgl")]
 async fn compile_shaders_from_javascript(
-    canvas: &web_sys::HtmlCanvasElement,
+    canvas: &wasm_bindgen::JsValue,
     context_attributes: &wasm_bindgen::JsValue,
 ) -> wasm_bindgen::JsValue {
     use wasm_bindgen::{JsCast, JsValue};
@@ -291,6 +301,16 @@ async fn webgl_shaders_precompiled_without_depth_buffer_are_adopted() {
     Reflect::set(&context_attributes, &"depth".into(), &JsValue::FALSE).unwrap();
     let precompiled =
         compile_shaders_from_javascript(&create_test_canvas(), &context_attributes).await;
+
+    render_with_precompiled(&precompiled).await;
+}
+
+#[cfg(feature = "webgl")]
+#[wasm_bindgen_test]
+async fn webgl_shaders_precompiled_on_offscreen_canvas_are_adopted() {
+    let canvas = web_sys::OffscreenCanvas::new(16, 16).unwrap();
+    let precompiled =
+        compile_shaders_from_javascript(&canvas, &wasm_bindgen::JsValue::UNDEFINED).await;
 
     render_with_precompiled(&precompiled).await;
 }

@@ -199,8 +199,7 @@ pub enum InvalidTextureTargetReason {
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IncompatiblePrecompiledShadersReason {
-    /// The value is not a `compileVelloShaders` result for an `HTMLCanvasElement`, or is missing
-    /// some of its fields.
+    /// The value is not a `compileVelloShaders` result, or is missing some of its fields.
     ///
     /// This includes `null`, which `compileVelloShaders` returns when WebGL2 is unavailable.
     #[error("the value is not a `compileVelloShaders` result")]

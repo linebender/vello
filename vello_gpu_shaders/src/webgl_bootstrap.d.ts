@@ -20,8 +20,16 @@ export type PrecompiledVelloShaders = { readonly [precompiledVelloShadersBrand]:
  *
  * If the canvas already has a WebGL2 context, it's used as is, and `contextAttributes` are
  * ignored. Returns `null` if WebGL2 is unavailable.
+ *
+ * `canvas` is an `HTMLCanvasElement` or an `OffscreenCanvas`. Its type names neither, because
+ * `HTMLCanvasElement` isn't declared without TypeScript's DOM library, as in Web Worker projects.
  */
 export declare function compileVelloShaders(
-  canvas: HTMLCanvasElement,
+  canvas: {
+    getContext(
+      contextId: "webgl2",
+      options?: WebGLContextAttributes,
+    ): WebGL2RenderingContext | null;
+  },
   contextAttributes?: WebGLContextAttributes,
 ): PrecompiledVelloShaders | null;
