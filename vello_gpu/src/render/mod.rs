@@ -19,9 +19,9 @@ pub use common::{ClearSettings, Config, GpuStrip, RenderSize, TargetInit};
 #[cfg(feature = "webgl")]
 pub use webgl::{
     IncompatibleContextReason, IncompatiblePrecompiledShadersReason, InvalidTextureTargetReason,
-    ShaderCompilationStats, WebGlContextOperation, WebGlDataTransferOperation, WebGlError,
-    WebGlOperation, WebGlRenderOptions, WebGlRenderTarget, WebGlRenderer, WebGlRendererInit,
-    WebGlRendererInitStatus, WebGlResourceKind, WebGlShaderInterfaceOperation,
+    ShaderCompilationStats, WebGlCanvas, WebGlContextOperation, WebGlDataTransferOperation,
+    WebGlError, WebGlOperation, WebGlRenderOptions, WebGlRenderTarget, WebGlRenderer,
+    WebGlRendererInit, WebGlRendererInitStatus, WebGlResourceKind, WebGlShaderInterfaceOperation,
     WebGlShaderProgramOperation, WebGlShaderStage, WebGlTextureBindings, WebGlTextureTarget,
 };
 #[cfg(all(feature = "webgl", feature = "probe"))]

@@ -26,12 +26,24 @@ use core::cell::Cell;
 use core::time::Duration;
 use vello_gpu_shaders::{blend, copy, filter as filter_shader, render};
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
-use web_sys::{HtmlCanvasElement, WebGl2RenderingContext, WebGlProgram, WebGlShader};
+use web_sys::{
+    HtmlCanvasElement, OffscreenCanvas, WebGl2RenderingContext, WebGlProgram, WebGlShader,
+};
 
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_namespace = performance, js_name = now)]
     fn performance_now() -> f64;
+
+    /// An `HTMLCanvasElement` or an `OffscreenCanvas`, whose `getContext` methods are the same.
+    pub(crate) type ContextCanvas;
+
+    #[wasm_bindgen(method, catch, js_name = getContext)]
+    fn get_context(
+        this: &ContextCanvas,
+        context_id: &str,
+        options: &JsValue,
+    ) -> Result<Option<js_sys::Object>, JsValue>;
 }
 
 /// Query the WebGL context for the max texture size.
@@ -41,6 +53,21 @@ pub(crate) fn get_max_texture_dimension_2d(gl: &WebGl2RenderingContext) -> Resul
         .map_js_error(WebGlOperation::Context(WebGlContextOperation::Query))?
         .as_f64()
         .unwrap() as u32)
+}
+
+/// A canvas that a [`WebGlRenderer`] can draw with: an [`HtmlCanvasElement`], or an
+/// [`OffscreenCanvas`], which also works in Web Workers.
+pub trait WebGlCanvas: JsCast + private::Sealed {}
+
+impl WebGlCanvas for HtmlCanvasElement {}
+impl WebGlCanvas for OffscreenCanvas {}
+
+mod private {
+    #[expect(unnameable_types, reason = "Sealed trait pattern.")]
+    pub trait Sealed {}
+
+    impl Sealed for web_sys::HtmlCanvasElement {}
+    impl Sealed for web_sys::OffscreenCanvas {}
 }
 
 /// Result of polling WebGL renderer initialization.
@@ -108,7 +135,7 @@ impl WebGlRenderer {
     ///
     /// This blocks until shader compilation and linking finish. Use [`WebGlRenderer::begin`] when
     /// initialization must not block the browser's main thread.
-    pub fn new(canvas: &HtmlCanvasElement) -> Result<(Self, Resources), WebGlError> {
+    pub fn new(canvas: &impl WebGlCanvas) -> Result<(Self, Resources), WebGlError> {
         Self::new_with(canvas, RenderSettings::default(), true)
     }
 
@@ -118,7 +145,7 @@ impl WebGlRenderer {
     /// uses it for opaque-strip occlusion. Disabling it reduces GPU memory usage, but can increase
     /// overdraw.
     pub fn new_with(
-        canvas: &HtmlCanvasElement,
+        canvas: &impl WebGlCanvas,
         settings: RenderSettings,
         use_depth_buffer: bool,
     ) -> Result<(Self, Resources), WebGlError> {
@@ -135,7 +162,7 @@ impl WebGlRenderer {
     ///
     /// If the extension is unavailable, finishing synchronously completes shader compilation and
     /// linking.
-    pub fn begin(canvas: &HtmlCanvasElement) -> Result<(WebGlRendererInit, Resources), WebGlError> {
+    pub fn begin(canvas: &impl WebGlCanvas) -> Result<(WebGlRendererInit, Resources), WebGlError> {
         Self::begin_with(canvas, RenderSettings::default(), true)
     }
 
@@ -143,11 +170,14 @@ impl WebGlRenderer {
     ///
     /// See [`WebGlRenderer::begin`] for polling and fallback behavior.
     pub fn begin_with(
-        canvas: &HtmlCanvasElement,
+        canvas: &impl WebGlCanvas,
         settings: RenderSettings,
         use_depth_buffer: bool,
     ) -> Result<(WebGlRendererInit, Resources), WebGlError> {
-        Self::begin_with_shaders(WebGlShaders::compile(canvas, use_depth_buffer)?, settings)
+        Self::begin_with_shaders(
+            WebGlShaders::compile(canvas.unchecked_ref(), use_depth_buffer)?,
+            settings,
+        )
     }
 
     /// Begins creating a WebGL2 renderer from the shader programs that the `compileVelloShaders`
@@ -215,7 +245,7 @@ impl WebGlRenderer {
 /// creates the context when shaders are compiled from JavaScript;
 /// `webgl_contexts_created_by_javascript_and_rust_match` in `vello_tests` checks this.
 pub(crate) fn create_context(
-    canvas: &HtmlCanvasElement,
+    canvas: &ContextCanvas,
     use_depth_buffer: bool,
 ) -> Result<WebGl2RenderingContext, WebGlError> {
     #[allow(
@@ -263,7 +293,7 @@ pub(crate) fn create_context(
         .map_js_error(WebGlOperation::Context(WebGlContextOperation::Configure))?;
 
     let context = canvas
-        .get_context_with_context_options("webgl2", &context_options)
+        .get_context("webgl2", &context_options)
         .map_js_error(WebGlOperation::Context(WebGlContextOperation::Create))?
         .ok_or(WebGlError::ContextUnavailable)?;
     let gl = context
@@ -549,7 +579,7 @@ impl WebGlShaders {
 
     /// Creates the canvas's WebGL2 context and starts compiling and linking all shader programs,
     /// returning without waiting for them to finish.
-    fn compile(canvas: &HtmlCanvasElement, use_depth_buffer: bool) -> Result<Self, WebGlError> {
+    fn compile(canvas: &ContextCanvas, use_depth_buffer: bool) -> Result<Self, WebGlError> {
         let gl = create_context(canvas, use_depth_buffer)?;
         let (compilation_start_ms, programs) = compile_programs(&gl)?;
 
@@ -575,7 +605,7 @@ impl WebGlShaders {
 
         // The canvas already has the context `compileVelloShaders` created, so this validates and
         // returns it rather than creating a new one.
-        let gl = create_context(&canvas, use_depth_buffer)?;
+        let gl = create_context(canvas.unchecked_ref(), use_depth_buffer)?;
         let (compilation_start_ms, programs) = adopt_precompiled_programs(&gl, precompiled)
             .map_err(WebGlError::IncompatiblePrecompiledShaders)?;
 

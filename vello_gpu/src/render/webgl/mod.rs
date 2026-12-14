@@ -41,7 +41,7 @@ pub use error::{
     WebGlResourceKind, WebGlShaderInterfaceOperation, WebGlShaderProgramOperation,
     WebGlShaderStage,
 };
-pub use init::{ShaderCompilationStats, WebGlRendererInit, WebGlRendererInitStatus};
+pub use init::{ShaderCompilationStats, WebGlCanvas, WebGlRendererInit, WebGlRendererInitStatus};
 pub use target::{WebGlRenderTarget, WebGlTextureTarget};
 
 use crate::RenderError;

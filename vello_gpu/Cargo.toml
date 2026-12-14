@@ -28,6 +28,7 @@ js-sys = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 web-sys = { workspace = true, features = [
     "HtmlCanvasElement",
+    "OffscreenCanvas",
     "WebGl2RenderingContext",
     "WebGlContextAttributes",
     "WebGlProgram",
