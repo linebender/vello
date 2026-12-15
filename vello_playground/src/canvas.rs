@@ -12,7 +12,7 @@ use skrifa::string::StringId;
 use skrifa::{FontRef, MetadataProvider};
 use vello_cpu::kurbo::{Affine, Point, Stroke};
 use vello_cpu::peniko::{BlendMode, Blob, FontData};
-use vello_cpu::{Glyph, Pixmap, RenderContext, ResetOptions};
+use vello_cpu::{Glyph, Pixmap, RenderContext, RenderSettings, ResetOptions};
 
 use crate::draw::{
     BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, GlyphRun, Layer, Paint, StrokeDraw,
@@ -146,6 +146,21 @@ enum Backend {
     },
 }
 
+impl Backend {
+    /// Vello CPU, rendering on one thread: its multi-threaded renderer doesn't support filters,
+    /// and another crate in the build can turn on its `multithreading` feature.
+    fn cpu() -> Self {
+        let settings = RenderSettings {
+            num_threads: 0,
+            ..RenderSettings::default()
+        };
+        Self::Cpu {
+            ctx: RenderContext::new_with(1, 1, settings),
+            resources: vello_cpu::Resources::new(),
+        }
+    }
+}
+
 /// Evaluates `$body` with `$ctx` bound to the canvas's render context, and optionally
 /// `$resources` to the resources of its renderer.
 ///
@@ -201,10 +216,7 @@ pub(crate) struct Ctx(pub(crate) Rc<RefCell<Canvas>>);
 impl Canvas {
     pub(crate) fn new() -> Self {
         Self {
-            backend: Backend::Cpu {
-                ctx: RenderContext::new(1, 1),
-                resources: vello_cpu::Resources::new(),
-            },
+            backend: Backend::cpu(),
             root: Affine::IDENTITY,
             stack: Vec::new(),
             draw_calls: 0,
@@ -288,11 +300,7 @@ impl Canvas {
     /// The frame recorded so far is discarded.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn use_cpu(&mut self) -> Option<vello_gpu::Resources> {
-        let cpu = Backend::Cpu {
-            ctx: RenderContext::new(1, 1),
-            resources: vello_cpu::Resources::new(),
-        };
-        match std::mem::replace(&mut self.backend, cpu) {
+        match std::mem::replace(&mut self.backend, Backend::cpu()) {
             Backend::Gpu { resources, .. } => Some(resources),
             previous => {
                 self.backend = previous;
