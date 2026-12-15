@@ -16,7 +16,7 @@ use glifo::HintCacheConfig;
 use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::clip::{ClipRef, ClipShape};
 use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
-use vello_common::encode::{EncodeExt, EncodedPaint};
+use vello_common::encode::{EncodedPaint, encode_gradient, encode_image};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::geometry::{RectU16, SizeU16};
@@ -322,10 +322,10 @@ impl Scene {
         let transform = path_transform * paint.transform;
         match paint.brush {
             BrushRef::Solid(s) => Some(PaintHandle::Solid(PremulColor::from_alpha_color(s))),
-            BrushRef::Gradient(g) => g.encode_into(&mut self.encoded_paints, transform, None),
-            BrushRef::Image(i) => i
-                .image
-                .encode_into(&mut self.encoded_paints, transform, i.tint),
+            BrushRef::Gradient(g) => encode_gradient(g, &mut self.encoded_paints, transform),
+            BrushRef::Image(i) => {
+                encode_image(i.image, &mut self.encoded_paints, transform, i.tint)
+            }
         }
     }
 
