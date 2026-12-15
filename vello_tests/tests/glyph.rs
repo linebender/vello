@@ -17,7 +17,7 @@ use std::io::Cursor;
 use std::iter;
 use std::sync::Arc;
 use vello_common::color::Srgb;
-use vello_common::color::palette::css::{BLACK, BLUE, GOLD, GREEN, REBECCA_PURPLE, WHITE};
+use vello_common::color::palette::css::{BLACK, BLUE, GOLD, GREEN, REBECCA_PURPLE, RED, WHITE};
 use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Affine, Diagonal2, Point, Rect, Stroke};
 use vello_common::paint::{Brush, Image, Paint, PaintRef, PremulColor};
@@ -123,6 +123,57 @@ fn glyphs_filled(ctx: &mut impl Renderer, enable_caching: bool) {
         .hint(true)
         .fill_glyphs(glyphs.into_iter())
         .unwrap();
+}
+
+#[vello_test(width = 120, height = 140, glyph, gpu_tolerance = 1)]
+fn glyphs_scrolled_fractional_scale(ctx: &mut impl Renderer, enable_caching: bool) {
+    const SCROLL: (f32, f32) = (100.0, 200.0);
+    let font_size = 12.0;
+    let (font, glyphs) = layout_glyphs_roboto("Hello, world!", font_size);
+
+    let scrolled =
+        Affine::scale(1.1) * Affine::translate((-f64::from(SCROLL.0), -f64::from(SCROLL.1)));
+    for (color, transform, shift) in [
+        (BLUE, scrolled, (0.0, 0.0)),
+        (RED, Affine::scale(1.1), SCROLL),
+    ] {
+        for row in 0..6_u8 {
+            // Hinted baselines land on half pixels, unhinted ones on whole pixels.
+            let hint = row < 3;
+            let x = 120.0 - shift.0;
+            let y = if hint { 215.0 } else { 210.0 } + 20.0 * f32::from(row) - shift.1;
+            ctx.glyph_run(&font, color.with_alpha(0.5), transform)
+                .font_size(font_size)
+                .atlas_cache(enable_caching)
+                .hint(hint)
+                .fill_glyphs(glyphs.iter().map(|glyph| Glyph {
+                    id: glyph.id,
+                    x: glyph.x + x,
+                    y: glyph.y + y,
+                }))
+                .unwrap();
+        }
+    }
+}
+
+#[vello_test(width = 120, height = 64, glyph, gpu_tolerance = 1)]
+fn glyphs_hinted_negative_half_pixel(ctx: &mut impl Renderer, enable_caching: bool) {
+    // See <https://github.com/linebender/vello/issues/2020>.
+    let font_size = 40.0;
+    let (font, glyphs) = layout_glyphs_roboto("gjpqy,", font_size);
+
+    for (color, y) in [(BLUE, -5.5_f32), (RED, -5.25), (BLUE, 40.5), (RED, 40.75)] {
+        ctx.glyph_run(&font, color.with_alpha(0.5), Affine::IDENTITY)
+            .font_size(font_size)
+            .atlas_cache(enable_caching)
+            .hint(true)
+            .fill_glyphs(glyphs.iter().map(|glyph| Glyph {
+                id: glyph.id,
+                x: glyph.x + 4.0,
+                y: glyph.y + y,
+            }))
+            .unwrap();
+    }
 }
 
 #[vello_test(width = 300, height = 70, glyph)]
