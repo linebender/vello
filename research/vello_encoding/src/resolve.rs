@@ -178,6 +178,14 @@ impl Resolver {
         self.image_cache.mark_dirty(image);
     }
 
+    /// Forgets every image in the atlas.
+    ///
+    /// The next resolve packs the images it uses into an atlas of the initial size and uploads
+    /// all of them, so the GPU atlas texture they were in must be replaced as well.
+    pub fn clear_images(&mut self) {
+        self.image_cache = ImageCache::new();
+    }
+
     /// Resolves late bound resources and packs an encoding. Returns the packed
     /// layout and computed ramp data.
     pub fn resolve<'a>(

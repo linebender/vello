@@ -814,6 +814,21 @@ impl WgpuEngine {
         self.downloads.remove(&buf.id);
     }
 
+    /// Drops every buffer kept in the pool for reuse by later recordings.
+    ///
+    /// Buffers still in use by submitted work stay alive until that work completes.
+    pub(crate) fn clear_buffer_pool(&mut self) {
+        self.pool.bufs.clear();
+    }
+
+    /// Frees an image that outlives single recordings, such as the persistent image atlas.
+    pub(crate) fn free_image(&mut self, image: ImageProxy) {
+        self.bind_map.pending_clears.remove(&image.id);
+        if let Some((texture, _view)) = self.bind_map.image_map.remove(&image.id) {
+            texture.destroy();
+        }
+    }
+
     fn create_bind_group_layout_entries(
         layout: impl Iterator<Item = (BindType, wgpu::ShaderStages)>,
     ) -> Vec<wgpu::BindGroupLayoutEntry> {

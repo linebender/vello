@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Added
+
+- `Renderer::reset_image_atlas` lets the image atlas shrink after a burst of large images, and `Renderer::release_buffer_pool` drops the pooled intermediate buffers, both without rebuilding the pipelines. ([#2176][] by [@ahpxex][])
+
 ### Fixed
 
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`. `Scene::draw_blurred_rounded_rect` paints up to `3 * std_dev` beyond the rectangle and treats a negative or NaN `std_dev` as zero. ([#2062][] by [@YevheniiKotyrlo][])
@@ -377,6 +381,7 @@ This release has an [MSRV][] of 1.75.
 - Initial release
 
 [@raphlinus]: https://github.com/raphlinus
+[@ahpxex]: https://github.com/ahpxex
 [@ArthurCose]: https://github.com/ArthurCose
 [@armansito]: https://github.com/armansito
 [@b0nes164]: https://github.com/b0nes164
@@ -540,6 +545,7 @@ This release has an [MSRV][] of 1.75.
 [#2123]: https://github.com/linebender/vello/pull/2123
 [#2124]: https://github.com/linebender/vello/pull/2124
 [#2127]: https://github.com/linebender/vello/pull/2127
+[#2176]: https://github.com/linebender/vello/pull/2176
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.1...HEAD
 [0.12.1]: https://github.com/linebender/vello/compare/v0.12.0...v0.12.1
