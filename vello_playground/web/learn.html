@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Learn to draw 2D vector graphics with Vello, with live examples that you can edit.">
+  <title>Guide · Vello Playground</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 6 L16 28 L28 6 L21 6 L16 17 L11 6 Z' fill='%23a070ff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="pages.css">
+  <link rel="preload" href="pkg/vello_playground_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <script type="module" src="learn.js"></script>
+</head>
+
+<body class="page">
+  <header class="toolbar">
+    <a class="brand" href="./" title="Vello Playground">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <defs>
+          <linearGradient id="brand-gradient" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ff7a59" />
+            <stop offset="0.5" stop-color="#c65cff" />
+            <stop offset="1" stop-color="#4f8cff" />
+          </linearGradient>
+        </defs>
+        <path d="M4 6 L16 28 L28 6 L21 6 L16 17 L11 6 Z" fill="url(#brand-gradient)" />
+      </svg>
+      <span><strong>Vello</strong> Playground</span>
+    </a>
+    <nav class="page-nav" aria-label="Pages">
+      <a href="./">Playground</a>
+      <a href="learn.html" aria-current="page">Guide</a>
+      <a href="gallery.html">Gallery</a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="page-link" href="https://github.com/linebender/vello" target="_blank" rel="noopener">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" />
+      </svg>
+      GitHub
+    </a>
+  </header>
+
+  <div class="guide">
+    <nav class="toc" aria-label="Contents">
+      <ol>
+        <li><a href="#start">Your first scene</a></li>
+        <li><a href="#scripts">How scripts work</a></li>
+        <li><a href="#coordinates">Coordinates</a></li>
+        <li><a href="#shapes">Shapes</a></li>
+        <li><a href="#paths">Paths</a></li>
+        <li><a href="#color">Color</a></li>
+        <li><a href="#gradients">Gradients</a></li>
+        <li><a href="#strokes">Strokes</a></li>
+        <li><a href="#transforms">Transforms</a></li>
+        <li><a href="#layers">Clips, layers and blending</a></li>
+        <li><a href="#images">Images</a></li>
+        <li><a href="#text">Text</a></li>
+        <li><a href="#fonts">Fonts</a></li>
+        <li><a href="#filters">Filters and shadows</a></li>
+        <li><a href="#animation">Animation</a></li>
+        <li><a href="#interaction">Interaction</a></li>
+        <li><a href="#functions">Functions and data</a></li>
+        <li><a href="#sharing">Sharing</a></li>
+      </ol>
+    </nav>
+
+    <main class="guide-content">
+      <header class="guide-intro">
+        <h1>Drawing with Vello</h1>
+        <p class="lead">
+          <a href="https://github.com/linebender/vello" target="_blank" rel="noopener">Vello</a> is a 2D
+          graphics engine written in Rust. This guide walks through its drawing model with live
+          examples: every scene on this page is a script that you can edit, and the picture next to
+          it updates as you type. When you want more room, open any example in the
+          <a href="./">playground</a>, or start from a finished scene in the
+          <a href="gallery.html">gallery</a>.
+        </p>
+      </header>
+
+      <section id="start">
+        <h2>Your first scene</h2>
+        <p>
+          A scene is a script that runs from the top for every frame. It draws with
+          <code>ctx</code>, Vello's render context. The context keeps no drawing state: each call
+          describes one complete draw, such as a <code>FillDraw</code> with its shape and paint,
+          so what a call draws never depends on the calls before it. Try changing a color or a
+          number below.
+        </p>
+        <figure data-height="220">
+<script type="text/x-vello-scene">
+// Fill the background.
+ctx.fill(FillDraw::new(&Rect::new(0.0, 0.0, width, height), css::MIDNIGHT_BLUE));
+
+// A circle in the middle.
+ctx.fill(FillDraw::new(&Circle::new((width / 2.0, height / 2.0), 60.0), css::GOLD));
+
+// Text, with the start of its baseline at (20, 40).
+ctx.glyph_run(&Font::default(), css::WHITE, Affine::IDENTITY)
+    .font_size(24.0)
+    .fill_text("Hello, Vello!", (20.0, 40.0));
+</script>
+        </figure>
+        <p>Besides <code>ctx</code>, every script can read these variables:</p>
+        <ul>
+          <li><code>width</code> and <code>height</code>: the size of the canvas, in logical pixels.</li>
+          <li><code>time</code>: the seconds since the scene started, and <code>frame</code>, the
+            number of frames drawn so far.</li>
+          <li><code>mouse</code>: the pointer position as a <code>Point</code>, and
+            <code>mouse_down</code>: whether a button is pressed.</li>
+          <li><code>state</code>: a map that keeps values from one frame to the next; see
+            <a href="#interaction">Interaction</a>.</li>
+        </ul>
+      </section>
+
+      <section id="scripts">
+        <h2>How scripts work</h2>
+        <p>
+          Scenes are written in <a href="https://rhai.rs" target="_blank" rel="noopener">Rhai</a>,
+          a scripting language made to be embedded in Rust programs. Nothing is compiled when you
+          edit: the playground reads your script and runs it right away, in your browser. Vello
+          itself is Rust, compiled to WebAssembly, and every call such as
+          <code>Circle::new</code> or <code>ctx.fill</code> runs that Rust code. The script decides
+          what to draw, and Vello does the drawing.
+        </p>
+        <p>
+          The names follow Vello and
+          <a href="https://docs.rs/kurbo" target="_blank" rel="noopener">kurbo</a>, its geometry
+          library, and the playground accepts common Rust syntax on top of Rhai's, such as
+          <code>&amp;</code>, <code>let mut</code>, type annotations and <code>as</code> casts. So
+          most code reads as it would in a Rust program, and code like this works as written:
+        </p>
+        <figure data-height="180">
+<script type="text/x-vello-scene">
+fn ring(ctx: &mut RenderContext, center: (f64, f64), radius: f64, color: Color) {
+    ctx.stroke(StrokeDraw::new(&Circle::new(center, radius), &Stroke::new(6.0), color));
+}
+
+let mut radii: Vec<f64> = vec![];
+for i in 1..=5_usize {
+    radii.push(i as f64 * 14.0 + 4.0 * (time * 2.0 + i as f64).sin());
+}
+for (i, r) in radii.iter().enumerate() {
+    ring(&mut ctx, (width / 2.0, height / 2.0), r, Color::hsl(i as f64 * 50.0, 0.8, 0.6));
+}
+println!("{} rings, the largest {:.1} units across", radii.len(), 2.0 * radii[4]);
+</script>
+        </figure>
+        <p>Some things work differently from Rust:</p>
+        <ul>
+          <li>Values are copied when they are assigned or passed, so <code>.clone()</code> is
+            accepted but never needed, and a function can only change what it is given through
+            <code>ctx</code>.</li>
+          <li>There are no structs, enums, traits or <code>match</code>. Use object maps
+            (<code>#{ x: 1.0 }</code>) and <code>switch</code> instead. Without struct literals,
+            draws and layers are built with <code>new</code> and <code>with_*</code> methods,
+            such as <code>Layer::default().with_opacity(0.5)</code>.</li>
+          <li>Tuples are arrays: write <code>t[0]</code> rather than <code>t.0</code>, and
+            <code>let (a, b) = t;</code> is not supported.</li>
+          <li><code>5 / 2</code> is integer division, as in Rust; write <code>5.0 / 2.0</code> for
+            2.5. Functions that take numbers accept integers too.</li>
+          <li><code>println!</code> and <code>format!</code> take their arguments after the format
+            string; <code>{x}</code> inside the string is not supported.</li>
+        </ul>
+        <p>
+          The <a href="https://rhai.rs/book/" target="_blank" rel="noopener">Rhai book</a> covers
+          the language, and the <em>API</em> drawer in the playground lists the drawing API, with
+          an example for each topic.
+        </p>
+      </section>
+
+      <section id="coordinates">
+        <h2>Coordinates</h2>
+        <p>
+          The origin is the top-left corner of the canvas. <em>x</em> grows to the right and
+          <em>y</em> grows downwards. Units are logical pixels, the same as CSS pixels; on a
+          high-resolution screen, the playground renders more pixels per unit so that edges stay
+          sharp, and your script doesn't change. Press or drag on the canvas to move the dot and
+          read off its position.
+        </p>
+        <figure data-height="260">
+<script type="text/x-vello-scene">
+ctx.fill(FillDraw::new(&Rect::new(0.0, 0.0, width, height), Color::from_rgb8(250, 250, 247)));
+
+// A line every 50 units, labeled with its coordinate.
+let grid = Stroke::new(1.0);
+let line_color = Color::from_rgb8(220, 222, 228);
+let labels = ctx.glyph_run(&Font::default(), css::GRAY, Affine::IDENTITY).font_size(10.0);
+for i in 0..40 {
+    let v = i as f64 * 50.0;
+    ctx.stroke(StrokeDraw::new(&Line::new((v, 0.0), (v, height)), &grid, line_color));
+    ctx.stroke(StrokeDraw::new(&Line::new((0.0, v), (width, v)), &grid, line_color));
+    let label = format!("{}", v as i64);
+    labels.fill_text(label, (v + 3.0, 12.0));
+    if i > 0 {
+        labels.fill_text(label, (3.0, v - 3.0));
+    }
+}
+
+// `state` keeps the dot where it was last pressed (see Interaction).
+if state.dot == () {
+    state.dot = Point::new(150.0, 100.0);
+}
+if mouse_down {
+    state.dot = mouse;
+}
+let dot = state.dot;
+ctx.fill(FillDraw::new(&Circle::new(dot, 5.0), css::CRIMSON));
+let label = format!("({:.0}, {:.0})", dot.x, dot.y);
+ctx.glyph_run(&Font::default(), css::CRIMSON, Affine::IDENTITY)
+    .font_size(14.0)
+    .fill_text(label, dot + Vec2::new(10.0, -10.0));
+</script>
+        </figure>
+      </section>
+
+      <section id="shapes">
+        <h2>Shapes</h2>
+        <p>
+          <code>ctx.fill</code> takes a <code>FillDraw</code>: a shape and the paint that fills
+          it. <code>ctx.stroke</code> takes a <code>StrokeDraw</code>, which draws the outline of a
+          shape with a <code>Stroke</code>. The shapes come from kurbo: <code>Rect</code>,
+          <code>RoundedRect</code>, <code>Circle</code>, <code>Ellipse</code>,
+          <code>CircleSegment</code> (a pie or ring slice), <code>Arc</code> and <code>Line</code>.
+          Angles are in radians, and the constants <code>PI</code> and <code>TAU</code> are defined.
+        </p>
+        <figure data-height="200">
+<script type="text/x-vello-scene">
+let w = width / 4.0;
+let r = (w * 0.38).min(40.0);
+let y = height / 2.0;
+
+ctx.fill(FillDraw::new(&Circle::new((w * 0.5, y), r), css::TOMATO));
+
+let square = RoundedRect::new(w * 1.5 - r, y - r, w * 1.5 + r, y + r, r * 0.3);
+ctx.fill(FillDraw::new(&square, css::GOLD));
+
+let ellipse = Ellipse::new((w * 2.5, y), (r * 1.1, r * 0.7), PI / 6.0);
+ctx.fill(FillDraw::new(&ellipse, css::MEDIUM_SEA_GREEN));
+
+// Center, outer radius, inner radius, start angle and sweep angle.
+let slice = CircleSegment::new((w * 3.5, y), r, r * 0.45, 0.0, PI * 1.5);
+ctx.fill(FillDraw::new(&slice, css::DODGER_BLUE));
+
+let floor = Line::new((20.0, height - 20.0), (width - 20.0, height - 20.0));
+ctx.stroke(StrokeDraw::new(&floor, &Stroke::new(2.0), css::WHITE));
+</script>
+        </figure>
+        <p>
+          Shapes are values, and kurbo's methods work on them: <code>rect.center()</code>,
+          <code>rect.inflate(dx, dy)</code>, <code>rect.contains(point)</code>,
+          <code>rect.to_rounded_rect(radius)</code>, <code>circle.area()</code>, and so on.
+        </p>
+      </section>
+
+      <section id="paths">
+        <h2>Paths</h2>
+        <p>
+          Every other shape is a <code>BezPath</code>. <code>move_to</code> starts a subpath, and
+          <code>line_to</code>, <code>quad_to</code> (one control point) and
+          <code>curve_to</code> (two control points) extend it. <code>close_path</code> joins the
+          end back to the start. Drag the end points and the control points of this cubic Bézier
+          curve to reshape it.
+        </p>
+        <figure data-height="260">
+<script type="text/x-vello-scene">
+// The points live in `state`, which keeps them from one frame to the next (see Interaction).
+if state.points == () {
+    state.points = [
+        Point::new(40.0, height - 40.0),
+        Point::new(width * 0.3, 40.0),
+        Point::new(width * 0.7, 40.0),
+        Point::new(width - 40.0, height - 40.0),
+    ];
+    state.dragged = -1;
+    state.was_down = false;
+}
+
+// Pressing on a point picks it up, and it follows the pointer until the button is released.
+if mouse_down && !state.was_down {
+    for (p, i) in state.points {
+        if p.distance(mouse) < 15.0 {
+            state.dragged = i;
+        }
+    }
+}
+if !mouse_down {
+    state.dragged = -1;
+}
+state.was_down = mouse_down;
+if state.dragged >= 0 {
+    state.points[state.dragged] = mouse;
+}
+let start = state.points[0];
+let c1 = state.points[1];
+let c2 = state.points[2];
+let end = state.points[3];
+
+let mut path = BezPath::new();
+path.move_to(start);
+path.curve_to(c1, c2, end);
+ctx.stroke(StrokeDraw::new(&path, &Stroke::new(5.0), css::DEEP_SKY_BLUE));
+
+// The handles that connect the end points to their control points.
+let thin = Stroke::new(1.0);
+ctx.stroke(StrokeDraw::new(&Line::new(start, c1), &thin, css::GRAY));
+ctx.stroke(StrokeDraw::new(&Line::new(c2, end), &thin, css::GRAY));
+for p in [start, c1, c2, end] {
+    let r = if p.distance(mouse) < 15.0 { 7.0 } else { 5.0 };
+    ctx.fill(FillDraw::new(&Circle::new(p, r), css::WHITE));
+}
+</script>
+        </figure>
+        <p>
+          <code>BezPath::from_svg</code> parses SVG path data, so you can paste paths from a
+          vector editor. When a path crosses itself, the <em>fill rule</em> decides what is inside:
+          with <code>Fill::NonZero</code>, the default, the middle of this star is filled, and with
+          <code>Fill::EvenOdd</code>, which <code>with_fill_rule</code> sets, it is not.
+        </p>
+        <figure data-height="220">
+<script type="text/x-vello-scene">
+let star = BezPath::from_svg("M 0 -80 L 47 65 L -76 -25 L 76 -25 L -47 65 Z");
+let y = height / 2.0 + 5.0;
+
+ctx.fill(FillDraw::new(&star, css::GOLD).with_transform(Affine::translate((width * 0.25, y))));
+ctx.fill(
+    FillDraw::new(&star, css::GOLD)
+        .with_transform(Affine::translate((width * 0.75, y)))
+        .with_fill_rule(Fill::EvenOdd),
+);
+
+let labels = ctx.glyph_run(&Font::default(), css::WHITE, Affine::IDENTITY).font_size(14.0);
+labels.fill_text("NonZero", (width * 0.25 - 28.0, height - 10.0));
+labels.fill_text("EvenOdd", (width * 0.75 - 28.0, height - 10.0));
+</script>
+        </figure>
+      </section>
+
+      <section id="color">
+        <h2>Color</h2>
+        <p>
+          A paint can be a color, a gradient or an image. Colors come from the
+          <a href="https://docs.rs/color" target="_blank" rel="noopener">color</a> crate: every
+          <a href="https://developer.mozilla.org/docs/Web/CSS/named-color" target="_blank" rel="noopener">CSS
+          named color</a> is a constant such as <code>css::REBECCA_PURPLE</code>, and you can build
+          colors from RGB, HSL, OKLCH or a CSS string.
+        </p>
+        <figure data-height="240">
+<script type="text/x-vello-scene">
+let colors = [
+    css::REBECCA_PURPLE,
+    Color::from_rgb8(255, 128, 0),
+    Color::parse("#2ec4b6"),
+    Color::hsl(330.0, 0.8, 0.6), // hue in degrees, then saturation and lightness
+    Color::oklch(0.75, 0.15, 140.0), // lightness, chroma and hue
+    css::DODGER_BLUE.with_alpha(0.5),
+];
+let size = width / colors.len() as f64;
+for (i, color) in colors.iter().enumerate() {
+    let dot = Circle::new((size * (i as f64 + 0.5), 55.0), size.min(90.0) * 0.38);
+    ctx.fill(FillDraw::new(&dot, color));
+}
+
+// Every hue at the same OKLCH lightness looks about as bright; in HSL, it doesn't.
+let step = width / 36.0;
+for i in 0..36 {
+    let x = i as f64 * step;
+    let hue = i as f64 * 10.0;
+    ctx.fill(FillDraw::new(&Rect::new(x, 120.0, x + step + 0.5, 165.0), Color::oklch(0.72, 0.15, hue)));
+    ctx.fill(FillDraw::new(&Rect::new(x, 175.0, x + step + 0.5, 220.0), Color::hsl(hue, 1.0, 0.5)));
+}
+</script>
+        </figure>
+      </section>
+
+      <section id="gradients">
+        <h2>Gradients</h2>
+        <p>
+          A linear gradient runs from one point to another, a radial gradient outwards from a
+          center, and a sweep gradient around a center. Stops are either a list of colors, spaced
+          evenly, or <code>[offset, color]</code> pairs.
+        </p>
+        <figure data-height="220">
+<script type="text/x-vello-scene">
+let w = (width - 80.0) / 3.0;
+let a = Rect::new(20.0, 20.0, 20.0 + w, height - 20.0);
+let b = a + Vec2::new(w + 20.0, 0.0);
+let c = b + Vec2::new(w + 20.0, 0.0);
+
+let linear = Gradient::new_linear((a.x0, a.y0), (a.x1, a.y1))
+    .with_stops([css::RED, css::GOLD, css::DODGER_BLUE]);
+ctx.fill(FillDraw::new(&a.to_rounded_rect(12.0), &linear));
+
+let radial = Gradient::new_radial(b.center(), w / 2.0)
+    .with_stops([[0.0, css::WHITE], [0.3, css::HOT_PINK], [1.0, css::INDIGO]]);
+ctx.fill(FillDraw::new(&b.to_rounded_rect(12.0), &radial));
+
+// Sweep gradients go from a start angle to an end angle.
+let sweep = Gradient::new_sweep(c.center(), 0.0, TAU)
+    .with_stops([css::CYAN, css::MAGENTA, css::YELLOW, css::CYAN]);
+ctx.fill(FillDraw::new(&c.to_rounded_rect(12.0), &sweep));
+</script>
+        </figure>
+        <p>
+          Outside its start and end, a gradient pads with its end colors, repeats, or reflects,
+          which <code>with_extend</code> chooses.
+        </p>
+        <figure data-height="180">
+<script type="text/x-vello-scene">
+let modes = [Extend::Pad, Extend::Repeat, Extend::Reflect];
+let names = ["Pad", "Repeat", "Reflect"];
+let row = height / 3.0;
+let x = width / 2.0 + 60.0 * time.sin();
+let labels = ctx.glyph_run(&Font::default(), css::WHITE, Affine::IDENTITY).font_size(14.0);
+for i in 0..3 {
+    let y = i as f64 * row;
+    let gradient = Gradient::new_linear((x - 40.0, 0.0), (x + 40.0, 0.0))
+        .with_stops([css::DARK_SLATE_BLUE, css::ORANGE])
+        .with_extend(modes[i]);
+    ctx.fill(FillDraw::new(&Rect::new(0.0, y + 3.0, width, y + row - 3.0), &gradient));
+    labels.fill_text(names[i], (12.0, y + row / 2.0 + 5.0));
+}
+</script>
+        </figure>
+      </section>
+
+      <section id="strokes">
+        <h2>Strokes</h2>
+        <p>
+          A <code>Stroke</code> sets the width of an outline, and optionally how its ends are
+          capped (<code>Cap::Butt</code>, <code>Square</code> or <code>Round</code>) and how its
+          corners are joined (<code>Join::Miter</code>, <code>Bevel</code> or <code>Round</code>).
+          The thin white line is the path that each stroke follows.
+        </p>
+        <figure data-height="200">
+<script type="text/x-vello-scene">
+let caps = [Cap::Butt, Cap::Square, Cap::Round];
+let joins = [Join::Miter, Join::Bevel, Join::Round];
+let names = ["Butt, Miter", "Square, Bevel", "Round, Round"];
+let step = width / 3.0;
+let s = (step * 0.3).min(50.0);
+let y = height / 2.0 - 10.0;
+let labels = ctx.glyph_run(&Font::default(), css::WHITE, Affine::IDENTITY).font_size(13.0);
+for i in 0..3 {
+    let x = step * (i as f64 + 0.5);
+    let mut zigzag = BezPath::new();
+    zigzag.move_to((x - s, y + 30.0));
+    zigzag.line_to((x - s / 3.0, y - 35.0));
+    zigzag.line_to((x + s / 3.0, y + 30.0));
+    zigzag.line_to((x + s, y - 35.0));
+
+    let wide = Stroke::new(16.0).with_caps(caps[i]).with_join(joins[i]);
+    ctx.stroke(StrokeDraw::new(&zigzag, &wide, css::DEEP_PINK));
+    ctx.stroke(StrokeDraw::new(&zigzag, &Stroke::new(1.0), css::WHITE));
+    labels.fill_text(names[i], (x - measure_text(names[i], 13.0) / 2.0, height - 16.0));
+}
+</script>
+        </figure>
+        <p>
+          <code>with_dashes(offset, pattern)</code> breaks the stroke into dashes, alternating
+          between drawn and skipped lengths. Animating the offset makes the dashes march.
+        </p>
+        <figure data-height="140">
+<script type="text/x-vello-scene">
+let dashes = Stroke::new(6.0)
+    .with_caps(Cap::Round)
+    .with_dashes(-time * 40.0, [24.0, 12.0, 0.0, 12.0]);
+let border = RoundedRect::new(20.0, 20.0, width - 20.0, height - 20.0, 24.0);
+ctx.stroke(StrokeDraw::new(&border, &dashes, css::GOLD));
+</script>
+        </figure>
+      </section>
+
+      <section id="transforms">
+        <h2>Transforms</h2>
+        <p>
+          <code>with_transform</code> gives a draw an <code>Affine</code> transform, such as a
+          translation, rotation, scale or skew, which moves its shape and paint. It applies to that
+          draw only; to draw several things the same way, keep the transform in a variable. Transforms
+          combine by multiplying, and <code>a * b</code> applies <code>b</code> first. Read them from
+          right to left: the red square is rotated and then moved, so it spins in place; the blue
+          one is moved out, then rotated around the dot, and then moved.
+        </p>
+        <figure data-height="240">
+<script type="text/x-vello-scene">
+let square = Rect::new(-25.0, -25.0, 25.0, 25.0);
+let left = Affine::translate((width * 0.25, height / 2.0));
+let right = Affine::translate((width * 0.7, height / 2.0));
+
+ctx.fill(FillDraw::new(&square, css::TOMATO).with_transform(left * Affine::rotate(time)));
+
+let orbit = right * Affine::rotate(time) * Affine::translate((70.0, 0.0));
+ctx.fill(FillDraw::new(&square, css::DODGER_BLUE).with_transform(orbit));
+
+ctx.fill(FillDraw::new(&Circle::new((width * 0.7, height / 2.0), 3.0), css::WHITE));
+</script>
+        </figure>
+        <p>
+          A transform also scales strokes, which is often what you want for a drawing that you
+          zoom. Multiplying a transform and a shape, as in <code>affine * circle</code>, gives the
+          transformed shape as a <code>BezPath</code> instead.
+        </p>
+      </section>
+
+      <section id="layers">
+        <h2>Clips, layers and blending</h2>
+        <p>
+          Layers draw a group of shapes, then composite the group onto the scene as a whole.
+          <code>ctx.push_layer(layer, transform)</code> starts one, and each needs a matching
+          <code>pop_layer</code>. Build the layer from <code>Layer::default()</code>:
+          <code>with_clip</code> cuts its contents to a shape, which the transform places;
+          <code>with_opacity</code> fades the group as a whole, so that its overlaps don't show
+          through; and <code>with_blend_mode</code> mixes it with what is already drawn.
+        </p>
+        <figure data-height="220">
+<script type="text/x-vello-scene">
+ctx.fill(FillDraw::new(&Rect::new(0.0, 0.0, width, height), Color::from_rgb8(16, 18, 26)));
+let r = (height / 2.0 - 20.0).min(width / 6.0 - 10.0);
+let y = height / 2.0;
+let left = Point::new(width / 6.0, y);
+let middle = Point::new(width / 2.0, y);
+let right = Point::new(width * 5.0 / 6.0, y);
+
+ctx.push_layer(Layer::default().with_clip(&Circle::new(left, r)), Affine::IDENTITY);
+let stripe = Stroke::new(8.0);
+let shift = (time * 20.0) % 20.0;
+for i in 0..20 {
+    let x = left.x - r - 60.0 + i as f64 * 20.0 + shift;
+    ctx.stroke(StrokeDraw::new(&Line::new((x, y - r), (x + 40.0, y + r)), &stripe, css::GOLD));
+}
+ctx.pop_layer();
+
+ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
+ctx.fill(FillDraw::new(&Circle::new(middle - Vec2::new(r * 0.4, 0.0), r * 0.7), css::TOMATO));
+ctx.fill(FillDraw::new(&Circle::new(middle + Vec2::new(r * 0.4, 0.0), r * 0.7), css::TOMATO));
+ctx.pop_layer();
+
+// Screen brightens: red, green and blue light add up to white.
+let lights = [css::RED, css::LIME, css::BLUE];
+for i in 0..3 {
+    let angle = time + i as f64 * TAU / 3.0;
+    let light = Circle::new(right + Vec2::from_angle(angle) * (r * 0.35), r * 0.6);
+    ctx.push_layer(Layer::default().with_blend_mode(Mix::Screen), Affine::IDENTITY);
+    ctx.fill(FillDraw::new(&light, lights[i]));
+    ctx.pop_layer();
+}
+</script>
+        </figure>
+        <p>
+          Blend modes are a <code>Mix</code> such as <code>Mix::Multiply</code>, a
+          <code>Compose</code> such as <code>Compose::DestOut</code> for cutting holes, or both
+          with <code>BlendMode::new(mix, compose)</code>. A single draw can blend without a layer,
+          with <code>Paint::new(color).with_blend_mode(mode)</code> as its paint.
+          <code>ctx.push_clip(shape, transform)</code> clips without a layer, which is cheaper,
+          and ends with <code>pop_clip</code>.
+        </p>
+      </section>
+
+      <section id="images">
+        <h2>Images</h2>
+        <p>
+          Images are referred to by ID. In the playground, the Resources panel shows the ID of every
+          image that you upload, drop or paste, and image 0 is a bundled photo, which is the only
+          one on this page. An image is a paint, with its top-left corner at the origin of the
+          shape's coordinates. To draw a whole image, fill a rectangle the size of the image, and
+          place it with the draw's transform. <code>Paint::new(image).with_transform(...)</code>
+          moves the image inside the shape instead.
+        </p>
+        <figure data-height="240">
+<script type="text/x-vello-scene">
+let image = Image::new(0);
+println!("Image 0 is {} by {} pixels", image.width as i64, image.height as i64);
+
+let fit = ((width / 2.0 - 30.0) / image.width).min((height - 40.0) / image.height);
+let bounds = Rect::new(0.0, 0.0, image.width, image.height);
+let placement = Affine::translate((20.0, 20.0)) * Affine::scale(fit);
+ctx.fill(FillDraw::new(&bounds, &image).with_transform(placement));
+
+let r = ((height - 40.0) / 2.0).min(width / 4.0 - 15.0);
+let center = Point::new(width * 0.75, height / 2.0);
+let tiles = Paint::new(image.with_extend(Extend::Repeat))
+    .with_transform(Affine::translate((time * 30.0, 0.0)) * Affine::scale(0.12));
+ctx.fill(FillDraw::new(&Circle::new(center, r), &tiles));
+</script>
+        </figure>
+      </section>
+
+      <section id="text">
+        <h2>Text</h2>
+        <p>
+          Text is drawn with a glyph run: <code>ctx.glyph_run(font, paint, transform)</code>
+          chooses the font, the paint and a transform, <code>font_size</code> sets the size, and
+          <code>fill_text</code> and <code>stroke_text</code> draw text with it, as many times as
+          you like. <code>Font::default()</code> is Roboto, which is bundled. The position is the
+          start of the first line's baseline, and <code>\n</code> starts a new line.
+          <code>measure_text</code> returns the width of the widest line, which is what you need to
+          center or right-align text.
+        </p>
+        <figure data-height="220">
+<script type="text/x-vello-scene">
+let title = "Vello";
+let size = (height * 0.45).min(width / 3.2);
+let w = measure_text(title, size);
+let x = (width - w) / 2.0;
+let baseline = height * 0.58;
+
+let gradient = Gradient::new_linear((x, 0.0), (x + w, 0.0))
+    .with_stops([css::CORAL, css::ORCHID, css::DODGER_BLUE]);
+ctx.glyph_run(&Font::default(), &gradient, Affine::IDENTITY)
+    .font_size(size)
+    .fill_text(title, (x, baseline));
+
+// The baseline.
+let underline = Line::new((x, baseline), (x + w, baseline));
+ctx.stroke(StrokeDraw::new(&underline, &Stroke::new(1.0), css::GOLD.with_alpha(0.6)));
+
+ctx.glyph_run(&Font::default(), css::WHITE.with_alpha(0.8), Affine::IDENTITY)
+    .font_size(22.0)
+    .stroke_text(&Stroke::new(1.0), "Outlined text,\non two lines", (20.0, height - 44.0));
+</script>
+        </figure>
+      </section>
+
+      <section id="fonts">
+        <h2>Fonts</h2>
+        <p>
+          Fonts are resources, like images: in the playground, upload a TrueType or OpenType font
+          in the Resources panel, and it gets an ID that is shared with the images. Pass
+          <code>Font::new(id)</code>, or just the ID, to <code>glyph_run</code> to draw in that
+          font, and to <code>measure_text(text, size, font)</code> to measure in it. A font's
+          <code>ascent</code> and <code>descent</code> at a size tell how far its glyphs reach
+          above and below the baseline, which is what you need to center text vertically or to
+          draw a box around it. This page has no uploads, so the example uses the bundled font.
+        </p>
+        <figure data-height="220">
+<script type="text/x-vello-scene">
+let font = Font::default(); // Font::new(id) in the playground
+let label = "Centered";
+let size = (height * 0.3).min(width / 6.0);
+let w = measure_text(label, size, &font);
+let h = font.ascent(size) + font.descent(size);
+let x = (width - w) / 2.0;
+let baseline = (height - h) / 2.0 + font.ascent(size);
+
+// The box from the ascent to the descent, with the baseline inside it.
+let bounds = Rect::new(x, baseline - font.ascent(size), x + w, baseline + font.descent(size));
+ctx.fill(FillDraw::new(&bounds, css::DODGER_BLUE.with_alpha(0.25)));
+let underline = Line::new((x, baseline), (x + w, baseline));
+ctx.stroke(StrokeDraw::new(&underline, &Stroke::new(1.0), css::GOLD.with_alpha(0.7)));
+
+ctx.glyph_run(&font, css::WHITE, Affine::IDENTITY)
+    .font_size(size)
+    .fill_text(label, (x, baseline));
+let caption = format!("{}, line height {}", font.name, font.line_height(size).round() as i64);
+ctx.glyph_run(&font, css::WHITE.with_alpha(0.6), Affine::IDENTITY)
+    .font_size(14.0)
+    .fill_text(caption, (16.0, height - 16.0));
+</script>
+        </figure>
+      </section>
+
+      <section id="filters">
+        <h2>Filters and shadows</h2>
+        <p>
+          <code>fill_blurred_rounded_rect</code> draws a blurred rounded rectangle, which makes a
+          fast soft shadow for cards and buttons; point at the card to lift it. A layer with a
+          filter, such as <code>Filter::blur</code> or <code>Filter::drop_shadow</code>, applies
+          it to everything drawn inside the layer.
+        </p>
+        <figure data-height="220">
+<script type="text/x-vello-scene">
+ctx.fill(FillDraw::new(&Rect::new(0.0, 0.0, width, height), Color::from_rgb8(236, 239, 244)));
+
+let card = Rect::new(24.0, 32.0, width / 2.0 - 12.0, height - 32.0);
+let lift = if card.contains(mouse) { 1.0 } else { 0.0 };
+// The rectangle, its corner radius, the standard deviation of the blur, and the color.
+let shadow = BlurredRoundedRect::new(
+    card + Vec2::new(0.0, 3.0 + 6.0 * lift),
+    14.0,
+    5.0 + 8.0 * lift,
+    css::BLACK.with_alpha(0.25),
+);
+ctx.fill_blurred_rounded_rect(BlurredRoundedRectDraw::new(shadow));
+ctx.fill(FillDraw::new(&card.to_rounded_rect(14.0), css::WHITE));
+ctx.glyph_run(&Font::default(), css::DIM_GRAY, Affine::IDENTITY)
+    .font_size(15.0)
+    .fill_text("Point at me", card.origin() + Vec2::new(18.0, 32.0));
+
+let star = BezPath::from_svg("M 0 -60 L 35 49 L -57 -19 L 57 -19 L -35 49 Z");
+// The shadow's offset, its blur, and its color.
+let shadowed = Layer::default().with_filter(Filter::drop_shadow(0.0, 8.0, 6.0, css::BLACK.with_alpha(0.4)));
+ctx.push_layer(shadowed, Affine::IDENTITY);
+let spin = Affine::translate((width * 0.75, height / 2.0)) * Affine::rotate(time * 0.5);
+ctx.fill(FillDraw::new(&star, css::CORAL).with_transform(spin));
+ctx.pop_layer();
+</script>
+        </figure>
+      </section>
+
+      <section id="animation">
+        <h2>Animation</h2>
+        <p>
+          A scene that reads <code>time</code> is redrawn on every frame of the display. Functions
+          of time give motion: <code>sin</code> and <code>cos</code> for things that swing,
+          <code>%</code> for things that loop, and <code>smoothstep(a, b, t)</code> to ease in and
+          out. <code>lerp(a, b, t)</code> maps a value from 0 to 1 onto a range.
+        </p>
+        <figure data-height="200">
+<script type="text/x-vello-scene">
+let t = (time % 2.0) / 2.0; // from 0 to 1, every 2 seconds
+let there_and_back = 1.0 - (2.0 * t - 1.0).abs();
+let values = [
+    there_and_back,
+    0.5 - 0.5 * (time * PI).cos(),
+    smoothstep(0.0, 1.0, there_and_back),
+];
+let names = ["linear", "cosine", "smoothstep"];
+let labels = ctx.glyph_run(&Font::default(), css::WHITE, Affine::IDENTITY).font_size(14.0);
+for i in 0..3 {
+    let y = (i as f64 + 0.5) * height / 3.0;
+    let track = Line::new((110.0, y), (width - 30.0, y));
+    ctx.stroke(StrokeDraw::new(&track, &Stroke::new(2.0), css::DIM_GRAY));
+    labels.fill_text(names[i], (16.0, y + 5.0));
+    let dot = Circle::new((lerp(110.0, width - 30.0, values[i]), y), 12.0);
+    ctx.fill(FillDraw::new(&dot, Color::hsl(200.0 + i as f64 * 60.0, 0.8, 0.6)));
+}
+</script>
+        </figure>
+        <p>
+          In the playground, Space pauses and resumes time, and you can step back to the start.
+          A scene that doesn't read <code>time</code> is drawn only when something changes.
+        </p>
+      </section>
+
+      <section id="interaction">
+        <h2>Interaction</h2>
+        <p>
+          <code>mouse</code> and <code>mouse_down</code> make scenes interactive. Distances
+          (<code>point.distance(mouse)</code>) and hit tests (<code>shape.contains(mouse)</code>)
+          turn the pointer into hover and press effects. Move the pointer over the dots, and press
+          a button.
+        </p>
+        <figure data-height="240">
+<script type="text/x-vello-scene">
+let spacing = 26.0;
+let reach = if mouse_down { 180.0 } else { 110.0 };
+for row in 0..(height / spacing).ceil() as i64 {
+    for col in 0..(width / spacing).ceil() as i64 {
+        let p = Point::new((col as f64 + 0.5) * spacing, (row as f64 + 0.5) * spacing);
+        let near = (1.0 - p.distance(mouse) / reach).max(0.0);
+        let hue = if mouse_down { 20.0 } else { 220.0 } + 60.0 * near;
+        ctx.fill(FillDraw::new(&Circle::new(p, 2.0 + 9.0 * near), Color::hsl(hue, 0.8, 0.3 + 0.35 * near)));
+    }
+}
+</script>
+        </figure>
+        <p>
+          Every frame runs the script from the top, so variables start over each time. To remember
+          something from one frame to the next, such as where a point was dragged to, keep it in
+          <code>state</code>, an object map. It starts empty, so a property that was never set
+          reads as <code>()</code>, and it is cleared when the code changes or time restarts. The
+          dot in <a href="#coordinates">Coordinates</a> and the curve in
+          <a href="#paths">Paths</a> keep their points in <code>state</code>, so that you can drag
+          them.
+        </p>
+      </section>
+
+      <section id="functions">
+        <h2>Functions and data</h2>
+        <p>
+          Functions keep scenes tidy, but they cannot see variables from outside them, including
+          <code>ctx</code> and <code>time</code>, so pass what they need as parameters. Functions
+          can call themselves, which suits fractals like this tree.
+        </p>
+        <figure data-height="280">
+<script type="text/x-vello-scene">
+fn branch(ctx: &mut RenderContext, from: Point, angle: f64, length: f64, depth: i64, sway: f64) {
+    let to = from + Vec2::from_angle(angle) * length;
+    let age = (9 - depth) as f64;
+    let stroke = Stroke::new(depth as f64 * 1.3).with_caps(Cap::Round);
+    let color = Color::hsl(25.0 + age * 12.0, 0.55, 0.3 + age * 0.05);
+    ctx.stroke(StrokeDraw::new(&Line::new(from, to), &stroke, color));
+    if depth > 1 {
+        branch(ctx, to, angle - 0.42 + sway, length * 0.76, depth - 1, sway);
+        branch(ctx, to, angle + 0.36 + sway, length * 0.72, depth - 1, sway);
+    }
+}
+
+let sway = 0.06 * (time * 1.3).sin();
+branch(&mut ctx, Point::new(width / 2.0, height), -PI / 2.0, height * 0.27, 9, sway);
+</script>
+        </figure>
+        <p>
+          Lists are arrays (<code>vec![...]</code> or <code>[...]</code>), and object maps
+          (<code>#{ key: value }</code>) stand in for structs. Loop over them with
+          <code>for</code>.
+        </p>
+        <figure data-height="260">
+<script type="text/x-vello-scene">
+let planets = [
+    #{ name: "Mercury", size: 3.0, orbit: 0.22, year: 0.24, color: css::SILVER },
+    #{ name: "Venus", size: 5.0, orbit: 0.38, year: 0.62, color: css::TAN },
+    #{ name: "Earth", size: 5.5, orbit: 0.55, year: 1.0, color: css::DODGER_BLUE },
+    #{ name: "Mars", size: 4.0, orbit: 0.72, year: 1.88, color: css::TOMATO },
+    #{ name: "Jupiter", size: 9.0, orbit: 0.92, year: 11.9, color: css::SANDY_BROWN },
+];
+let sun = Point::new(width / 2.0, height / 2.0);
+let scale = height / 2.0 - 12.0;
+
+ctx.fill(FillDraw::new(&Circle::new(sun, 12.0), css::GOLD));
+for planet in planets {
+    let r = planet.orbit * scale;
+    ctx.stroke(StrokeDraw::new(&Circle::new(sun, r), &Stroke::new(1.0), css::WHITE.with_alpha(0.15)));
+    // An Earth year takes about 13 seconds, and the other years are in proportion.
+    let p = sun + Vec2::from_angle(time * 0.5 / planet.year) * r;
+    ctx.fill(FillDraw::new(&Circle::new(p, planet.size), planet.color));
+    if p.distance(mouse) < 20.0 {
+        ctx.glyph_run(&Font::default(), css::WHITE, Affine::IDENTITY)
+            .font_size(13.0)
+            .fill_text(planet.name, p + Vec2::new(12.0, -8.0));
+    }
+}
+</script>
+        </figure>
+      </section>
+
+      <section id="sharing">
+        <h2>Sharing</h2>
+        <p>
+          <em>Share</em> in the playground copies a link that reproduces the frame on screen: the
+          code, the images it draws, the canvas size, the time and the pointer. Opening the link
+          renders the same pixels, which makes it easy to show a result or to report a bug in
+          Vello. <em>Open in playground</em> on this page makes the same kind of link, with just
+          the code.
+        </p>
+        <p>
+          From here, browse the <a href="gallery.html">gallery</a> for complete scenes, such as
+          charts, user interfaces and generative art, and take one apart in the
+          <a href="./">playground</a>.
+        </p>
+      </section>
+    </main>
+  </div>
+</body>
+
+</html>
