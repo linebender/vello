@@ -52,191 +52,174 @@ fn exp(val: f32) -> f32 {
     compile_error!("vello_common requires either the `std` or `libm` feature");
 }
 
-/// A trait for encoding paints.
-pub trait EncodeExt: private::Sealed {
-    /// Encode the paint and push it into a vector of encoded paints, returning
-    /// the corresponding paint in the process. This will also validate the paint.
-    ///
-    /// Returns `None` if `transform` is not invertible: the paint then collapses to a line or a
-    /// point and covers no pixels, so the draw should be skipped entirely.
-    fn encode_into(
-        &self,
-        paints: &mut Vec<EncodedPaint>,
-        transform: Affine,
-        tint: Option<Tint>,
-    ) -> Option<PaintHandle>;
-}
+/// Encode `gradient` into `paints`, falling back to a solid color if it is invalid.
+///
+/// Returns `None` if `transform` is not invertible, in which case the draw should be skipped.
+pub fn encode_gradient(
+    gradient: &Gradient,
+    paints: &mut Vec<EncodedPaint>,
+    transform: Affine,
+) -> Option<PaintHandle> {
+    let inverse_transform = invert_paint_transform(transform)?;
 
-impl EncodeExt for Gradient {
-    /// Encode the gradient into a paint.
-    fn encode_into(
-        &self,
-        paints: &mut Vec<EncodedPaint>,
-        transform: Affine,
-        _tint: Option<Tint>,
-    ) -> Option<PaintHandle> {
-        let inverse_transform = invert_paint_transform(transform)?;
-
-        // Make sure that the gradient is valid and not degenerate.
-        if let Err(paint) = validate(self) {
-            return Some(paint);
-        }
-
-        let mut may_have_transparency = self.stops.iter().any(|s| s.color.components[3] != 1.0);
-
-        let mut base_transform;
-
-        let mut stops = Cow::Borrowed(&self.stops.0);
-
-        let first_stop = &stops[0];
-        let last_stop = &stops[stops.len() - 1];
-
-        if first_stop.offset != 0.0 || last_stop.offset != 1.0 {
-            let mut vec = stops.to_smallvec();
-
-            if first_stop.offset != 0.0 {
-                let mut first_stop = *first_stop;
-                first_stop.offset = 0.0;
-                vec.insert(0, first_stop);
-            }
-
-            if last_stop.offset != 1.0 {
-                let mut last_stop = *last_stop;
-                last_stop.offset = 1.0;
-                vec.push(last_stop);
-            }
-
-            stops = Cow::Owned(vec);
-        }
-
-        let kind = match self.kind {
-            GradientKind::Linear(LinearGradientPosition { start: p0, end: p1 }) => {
-                // We update the transform currently in-place, such that the gradient line always
-                // starts at the point (0, 0) and ends at the point (1, 0). This simplifies the
-                // calculation for the current position along the gradient line a lot.
-                base_transform = ts_from_line_to_line(p0, p1, Point::ZERO, Point::new(1.0, 0.0));
-
-                EncodedKind::Linear(LinearKind)
-            }
-            GradientKind::Radial(RadialGradientPosition {
-                start_center: c0,
-                start_radius: r0,
-                end_center: c1,
-                end_radius: r1,
-            }) => {
-                // The implementation of radial gradients is translated from Skia.
-                // See:
-                // - <https://skia.org/docs/dev/design/conical/>
-                // - <https://github.com/google/skia/blob/main/src/shaders/gradients/SkConicalGradient.h>
-                // - <https://github.com/google/skia/blob/main/src/shaders/gradients/SkConicalGradient.cpp>
-                let d_radius = r1 - r0;
-
-                // <https://github.com/google/skia/blob/1e07a4b16973cf716cb40b72dd969e961f4dd950/src/shaders/gradients/SkConicalGradient.cpp#L83-L112>
-                let radial_kind = if ((c1 - c0).length() as f32).is_nearly_zero() {
-                    base_transform = Affine::translate((-c1.x, -c1.y));
-                    base_transform = base_transform.then_scale(1.0 / r0.max(r1) as f64);
-
-                    let scale = r1.max(r0) / d_radius;
-                    let bias = -r0 / d_radius;
-
-                    RadialKind::Radial { bias, scale }
-                } else {
-                    base_transform =
-                        ts_from_line_to_line(c0, c1, Point::ZERO, Point::new(1.0, 0.0));
-
-                    if (r1 - r0).is_nearly_zero() {
-                        let scaled_r0 = r1 / (c1 - c0).length() as f32;
-                        RadialKind::Strip {
-                            scaled_r0_squared: scaled_r0 * scaled_r0,
-                        }
-                    } else {
-                        let d_center = (c0 - c1).length() as f32;
-
-                        let focal_data =
-                            FocalData::create(r0 / d_center, r1 / d_center, &mut base_transform);
-
-                        RadialKind::focal(&focal_data)
-                    }
-                };
-
-                // Even if the gradient has no stops with transparency, we might have to force
-                // alpha-compositing in case the radial gradient is undefined in certain positions,
-                // in which case the resulting color will be transparent and thus the gradient overall
-                // must be treated as non-opaque.
-                may_have_transparency |= radial_kind.has_undefined();
-
-                EncodedKind::Radial(radial_kind)
-            }
-            GradientKind::Sweep(SweepGradientPosition {
-                center,
-                start_angle,
-                end_angle,
-            }) => {
-                // Make sure the center of the gradient falls on the origin (0, 0), to make
-                // angle calculation easier.
-                let x_offset = -center.x as f32;
-                let y_offset = -center.y as f32;
-                base_transform = Affine::translate((x_offset as f64, y_offset as f64));
-
-                EncodedKind::Sweep(SweepKind {
-                    start_angle,
-                    // Save the inverse so that we can use a multiplication in the shader instead.
-                    inv_angle_delta: 1.0 / (end_angle - start_angle),
-                })
-            }
-        };
-
-        let ranges = encode_stops(
-            &stops,
-            self.interpolation_cs,
-            self.hue_direction,
-            self.interpolation_alpha_space,
-        );
-
-        // This represents the transform that needs to be applied to the starting point of a
-        // command before starting with the rendering.
-        // First we need to account for the base transform of the shader, then
-        // we need to apply the _inverse_ paint transform to the point so that we can account
-        // for the paint transform of the render context.
-        let transform = base_transform * inverse_transform;
-
-        // One possible approach to calculating the positions would be to apply the above
-        // transform to each rendered pixel. Instead, renderers apply the transform to the first
-        // pixel of a span and then incrementally update the current x/y position.
-        //
-        // Pixels are rendered in column-major order: for a specific x, we calculate the values for
-        // all y coordinates before incrementing x. To update the position incrementally, we
-        // calculate how the transform affects the x/y unit vectors and use those as the step deltas.
-        let (x_advance, y_advance) = x_y_advances(&transform);
-
-        let cache_key = CacheKey(GradientCacheKey {
-            stops: self.stops.clone(),
-            interpolation_cs: self.interpolation_cs,
-            interpolation_alpha_space: self.interpolation_alpha_space,
-            hue_direction: self.hue_direction,
-        });
-
-        let has_undefined = kind.has_undefined();
-
-        let encoded = EncodedGradient {
-            cache_key,
-            kind,
-            has_undefined,
-            transform,
-            x_advance,
-            y_advance,
-            ranges,
-            extend: self.extend,
-            may_have_transparency,
-            u8_lut: OnceCell::new(),
-            f32_lut: OnceCell::new(),
-        };
-
-        let idx = paints.len();
-        paints.push(encoded.into());
-
-        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
+    // Make sure that the gradient is valid and not degenerate.
+    if let Err(paint) = validate(gradient) {
+        return Some(paint);
     }
+
+    let mut may_have_transparency = gradient.stops.iter().any(|s| s.color.components[3] != 1.0);
+
+    let mut base_transform;
+
+    let mut stops = Cow::Borrowed(&gradient.stops.0);
+
+    let first_stop = &stops[0];
+    let last_stop = &stops[stops.len() - 1];
+
+    if first_stop.offset != 0.0 || last_stop.offset != 1.0 {
+        let mut vec = stops.to_smallvec();
+
+        if first_stop.offset != 0.0 {
+            let mut first_stop = *first_stop;
+            first_stop.offset = 0.0;
+            vec.insert(0, first_stop);
+        }
+
+        if last_stop.offset != 1.0 {
+            let mut last_stop = *last_stop;
+            last_stop.offset = 1.0;
+            vec.push(last_stop);
+        }
+
+        stops = Cow::Owned(vec);
+    }
+
+    let kind = match gradient.kind {
+        GradientKind::Linear(LinearGradientPosition { start: p0, end: p1 }) => {
+            // We update the transform currently in-place, such that the gradient line always
+            // starts at the point (0, 0) and ends at the point (1, 0). This simplifies the
+            // calculation for the current position along the gradient line a lot.
+            base_transform = ts_from_line_to_line(p0, p1, Point::ZERO, Point::new(1.0, 0.0));
+
+            EncodedKind::Linear(LinearKind)
+        }
+        GradientKind::Radial(RadialGradientPosition {
+            start_center: c0,
+            start_radius: r0,
+            end_center: c1,
+            end_radius: r1,
+        }) => {
+            // The implementation of radial gradients is translated from Skia.
+            // See:
+            // - <https://skia.org/docs/dev/design/conical/>
+            // - <https://github.com/google/skia/blob/main/src/shaders/gradients/SkConicalGradient.h>
+            // - <https://github.com/google/skia/blob/main/src/shaders/gradients/SkConicalGradient.cpp>
+            let d_radius = r1 - r0;
+
+            // <https://github.com/google/skia/blob/1e07a4b16973cf716cb40b72dd969e961f4dd950/src/shaders/gradients/SkConicalGradient.cpp#L83-L112>
+            let radial_kind = if ((c1 - c0).length() as f32).is_nearly_zero() {
+                base_transform = Affine::translate((-c1.x, -c1.y));
+                base_transform = base_transform.then_scale(1.0 / r0.max(r1) as f64);
+
+                let scale = r1.max(r0) / d_radius;
+                let bias = -r0 / d_radius;
+
+                RadialKind::Radial { bias, scale }
+            } else {
+                base_transform = ts_from_line_to_line(c0, c1, Point::ZERO, Point::new(1.0, 0.0));
+
+                if (r1 - r0).is_nearly_zero() {
+                    let scaled_r0 = r1 / (c1 - c0).length() as f32;
+                    RadialKind::Strip {
+                        scaled_r0_squared: scaled_r0 * scaled_r0,
+                    }
+                } else {
+                    let d_center = (c0 - c1).length() as f32;
+
+                    let focal_data =
+                        FocalData::create(r0 / d_center, r1 / d_center, &mut base_transform);
+
+                    RadialKind::focal(&focal_data)
+                }
+            };
+
+            // Even if the gradient has no stops with transparency, we might have to force
+            // alpha-compositing in case the radial gradient is undefined in certain positions,
+            // in which case the resulting color will be transparent and thus the gradient overall
+            // must be treated as non-opaque.
+            may_have_transparency |= radial_kind.has_undefined();
+
+            EncodedKind::Radial(radial_kind)
+        }
+        GradientKind::Sweep(SweepGradientPosition {
+            center,
+            start_angle,
+            end_angle,
+        }) => {
+            // Make sure the center of the gradient falls on the origin (0, 0), to make
+            // angle calculation easier.
+            let x_offset = -center.x as f32;
+            let y_offset = -center.y as f32;
+            base_transform = Affine::translate((x_offset as f64, y_offset as f64));
+
+            EncodedKind::Sweep(SweepKind {
+                start_angle,
+                // Save the inverse so that we can use a multiplication in the shader instead.
+                inv_angle_delta: 1.0 / (end_angle - start_angle),
+            })
+        }
+    };
+
+    let ranges = encode_stops(
+        &stops,
+        gradient.interpolation_cs,
+        gradient.hue_direction,
+        gradient.interpolation_alpha_space,
+    );
+
+    // This represents the transform that needs to be applied to the starting point of a
+    // command before starting with the rendering.
+    // First we need to account for the base transform of the shader, then
+    // we need to apply the _inverse_ paint transform to the point so that we can account
+    // for the paint transform of the render context.
+    let transform = base_transform * inverse_transform;
+
+    // One possible approach to calculating the positions would be to apply the above
+    // transform to each rendered pixel. Instead, renderers apply the transform to the first
+    // pixel of a span and then incrementally update the current x/y position.
+    //
+    // Pixels are rendered in column-major order: for a specific x, we calculate the values for
+    // all y coordinates before incrementing x. To update the position incrementally, we
+    // calculate how the transform affects the x/y unit vectors and use those as the step deltas.
+    let (x_advance, y_advance) = x_y_advances(&transform);
+
+    let cache_key = CacheKey(GradientCacheKey {
+        stops: gradient.stops.clone(),
+        interpolation_cs: gradient.interpolation_cs,
+        interpolation_alpha_space: gradient.interpolation_alpha_space,
+        hue_direction: gradient.hue_direction,
+    });
+
+    let has_undefined = kind.has_undefined();
+
+    let encoded = EncodedGradient {
+        cache_key,
+        kind,
+        has_undefined,
+        transform,
+        x_advance,
+        y_advance,
+        ranges,
+        extend: gradient.extend,
+        may_have_transparency,
+        u8_lut: OnceCell::new(),
+        f32_lut: OnceCell::new(),
+    };
+
+    let idx = paints.len();
+    paints.push(encoded.into());
+
+    Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
 }
 
 /// Returns a fallback paint in case the gradient is invalid.
@@ -475,65 +458,64 @@ pub(crate) fn x_y_advances(transform: &Affine) -> (Vec2, Vec2) {
     )
 }
 
-impl private::Sealed for Image {}
+/// Encode `image` with an optional `tint` into `paints`.
+///
+/// Returns `None` if `transform` is not invertible, in which case the draw should be skipped.
+pub fn encode_image(
+    image: &Image,
+    paints: &mut Vec<EncodedPaint>,
+    transform: Affine,
+    mut tint: Option<Tint>,
+) -> Option<PaintHandle> {
+    let idx = paints.len();
 
-impl EncodeExt for Image {
-    fn encode_into(
-        &self,
-        paints: &mut Vec<EncodedPaint>,
-        transform: Affine,
-        mut tint: Option<Tint>,
-    ) -> Option<PaintHandle> {
-        let idx = paints.len();
+    let mut sampler = image.sampler;
 
-        let mut sampler = self.sampler;
-
-        if sampler.alpha != 1.0 {
-            let tint = tint.get_or_insert(Tint {
-                color: peniko::Color::WHITE,
-                mode: TintMode::Multiply,
-            });
-            let alpha = (tint.color.components[3] * sampler.alpha).min(1.0);
-            tint.color = tint.color.with_alpha(alpha);
-            sampler.alpha = 1.0;
-        }
-
-        let c = transform.as_coeffs();
-
-        // Optimize image quality for integer-only translations.
-        if (c[0] as f32 - 1.0).is_nearly_zero()
-            && (c[1] as f32).is_nearly_zero()
-            && (c[2] as f32).is_nearly_zero()
-            && (c[3] as f32 - 1.0).is_nearly_zero()
-            && ((c[4] - c[4].floor()) as f32).is_nearly_zero()
-            && ((c[5] - c[5].floor()) as f32).is_nearly_zero()
-            && sampler.quality == ImageQuality::Medium
-        {
-            sampler.quality = ImageQuality::Low;
-        }
-
-        let transform = invert_paint_transform(transform)?;
-
-        let (x_advance, y_advance) = x_y_advances(&transform);
-
-        // If the tint color has alpha < 1.0, the image will have opacities
-        // even if the source pixels are all opaque.
-        let has_opacity = tint.as_ref().is_some_and(|t| t.color.components[3] < 1.0);
-
-        let encoded = EncodedImage {
-            may_have_transparency: self.image.may_have_transparency() || has_opacity,
-            source: self.image.clone(),
-            sampler,
-            transform,
-            x_advance,
-            y_advance,
-            tint,
-        };
-
-        paints.push(EncodedPaint::Image(encoded));
-
-        Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
+    if sampler.alpha != 1.0 {
+        let tint = tint.get_or_insert(Tint {
+            color: peniko::Color::WHITE,
+            mode: TintMode::Multiply,
+        });
+        let alpha = (tint.color.components[3] * sampler.alpha).min(1.0);
+        tint.color = tint.color.with_alpha(alpha);
+        sampler.alpha = 1.0;
     }
+
+    let c = transform.as_coeffs();
+
+    // Optimize image quality for integer-only translations.
+    if (c[0] as f32 - 1.0).is_nearly_zero()
+        && (c[1] as f32).is_nearly_zero()
+        && (c[2] as f32).is_nearly_zero()
+        && (c[3] as f32 - 1.0).is_nearly_zero()
+        && ((c[4] - c[4].floor()) as f32).is_nearly_zero()
+        && ((c[5] - c[5].floor()) as f32).is_nearly_zero()
+        && sampler.quality == ImageQuality::Medium
+    {
+        sampler.quality = ImageQuality::Low;
+    }
+
+    let transform = invert_paint_transform(transform)?;
+
+    let (x_advance, y_advance) = x_y_advances(&transform);
+
+    // If the tint color has alpha < 1.0, the image will have opacities
+    // even if the source pixels are all opaque.
+    let has_opacity = tint.as_ref().is_some_and(|t| t.color.components[3] < 1.0);
+
+    let encoded = EncodedImage {
+        may_have_transparency: image.image.may_have_transparency() || has_opacity,
+        source: image.image.clone(),
+        sampler,
+        transform,
+        x_advance,
+        y_advance,
+        tint,
+    };
+
+    paints.push(EncodedPaint::Image(encoded));
+
+    Some(PaintHandle::Indexed(IndexedPaint::new(idx)))
 }
 
 /// An encoded paint.
@@ -1218,16 +1200,9 @@ pub fn invert_paint_transform(transform: Affine) -> Option<Affine> {
     inverse.is_finite().then_some(inverse)
 }
 
-mod private {
-    #[expect(unnameable_types, reason = "Sealed trait pattern.")]
-    pub trait Sealed {}
-
-    impl Sealed for super::Gradient {}
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{EncodeExt, EncodedPaint, Gradient};
+    use super::{EncodedPaint, Gradient, encode_gradient, encode_image};
     use crate::TextureId;
     use crate::blurred_rounded_rect::BlurredRoundedRect;
     use crate::color::DynamicColor;
@@ -1256,7 +1231,7 @@ mod tests {
         };
 
         assert_eq!(
-            gradient.encode_into(&mut buf, Affine::IDENTITY, None),
+            encode_gradient(&gradient, &mut buf, Affine::IDENTITY),
             Some(BLACK.into())
         );
     }
@@ -1286,8 +1261,8 @@ mod tests {
         let mut unpremultiplied = premultiplied.clone();
         unpremultiplied.interpolation_alpha_space = InterpolationAlphaSpace::Unpremultiplied;
 
-        premultiplied.encode_into(&mut paints, Affine::IDENTITY, None);
-        unpremultiplied.encode_into(&mut paints, Affine::IDENTITY, None);
+        encode_gradient(&premultiplied, &mut paints, Affine::IDENTITY);
+        encode_gradient(&unpremultiplied, &mut paints, Affine::IDENTITY);
 
         let [
             EncodedPaint::Gradient(premultiplied),
@@ -1318,7 +1293,7 @@ mod tests {
 
         // Should return the color of the first stop.
         assert_eq!(
-            gradient.encode_into(&mut buf, Affine::IDENTITY, None),
+            encode_gradient(&gradient, &mut buf, Affine::IDENTITY),
             Some(GREEN.into())
         );
     }
@@ -1347,7 +1322,7 @@ mod tests {
         };
 
         assert_eq!(
-            gradient.encode_into(&mut buf, Affine::IDENTITY, None),
+            encode_gradient(&gradient, &mut buf, Affine::IDENTITY),
             Some(GREEN.into())
         );
     }
@@ -1376,7 +1351,7 @@ mod tests {
         };
 
         assert_eq!(
-            gradient.encode_into(&mut buf, Affine::IDENTITY, None),
+            encode_gradient(&gradient, &mut buf, Affine::IDENTITY),
             Some(GREEN.into())
         );
     }
@@ -1406,7 +1381,7 @@ mod tests {
 
         // Invalid gradient, so fall back to first color.
         assert_eq!(
-            gradient.encode_into(&mut buf, Affine::IDENTITY, None),
+            encode_gradient(&gradient, &mut buf, Affine::IDENTITY),
             Some(GREEN.into())
         );
     }
@@ -1436,7 +1411,7 @@ mod tests {
 
         // Invalid gradient, so fall back to first color.
         assert_eq!(
-            gradient.encode_into(&mut buf, Affine::IDENTITY, None),
+            encode_gradient(&gradient, &mut buf, Affine::IDENTITY),
             Some(GREEN.into())
         );
     }
@@ -1467,7 +1442,7 @@ mod tests {
         };
 
         assert_eq!(
-            gradient.encode_into(&mut buf, Affine::IDENTITY, None),
+            encode_gradient(&gradient, &mut buf, Affine::IDENTITY),
             Some(GREEN.into())
         );
     }
@@ -1488,7 +1463,7 @@ mod tests {
                 color: Color::new([0.2, 0.4, 0.6, 0.8]),
                 mode,
             };
-            image.encode_into(&mut paints, Affine::IDENTITY, Some(tint));
+            encode_image(&image, &mut paints, Affine::IDENTITY, Some(tint));
 
             let EncodedPaint::Image(encoded) = &paints[0] else {
                 panic!("expected an image paint");
@@ -1520,7 +1495,7 @@ mod tests {
             mode: TintMode::Multiply,
         };
 
-        image.encode_into(&mut paints, Affine::IDENTITY, Some(tint));
+        encode_image(&image, &mut paints, Affine::IDENTITY, Some(tint));
 
         let EncodedPaint::Image(encoded) = &paints[0] else {
             panic!("expected an image paint");
@@ -1583,17 +1558,17 @@ mod tests {
         for transform in singular {
             let mut paints = vec![];
             assert_eq!(
-                opaque_image().encode_into(&mut paints, transform, None),
+                encode_image(&opaque_image(), &mut paints, transform, None),
                 None,
                 "image with {transform:?}"
             );
             assert_eq!(
-                two_stop_gradient().encode_into(&mut paints, transform, None),
+                encode_gradient(&two_stop_gradient(), &mut paints, transform),
                 None,
                 "gradient with {transform:?}"
             );
             assert_eq!(
-                gradient_without_stops.encode_into(&mut paints, transform, None),
+                encode_gradient(&gradient_without_stops, &mut paints, transform),
                 None,
                 "invalid gradient with {transform:?}"
             );
@@ -1618,9 +1593,7 @@ mod tests {
         let transform = Affine::scale(1e-6);
 
         assert!(
-            opaque_image()
-                .encode_into(&mut paints, transform, None)
-                .is_some(),
+            encode_image(&opaque_image(), &mut paints, transform, None).is_some(),
             "a tiny scale is still invertible"
         );
         let EncodedPaint::Image(encoded) = &paints[0] else {

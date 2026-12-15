@@ -22,7 +22,7 @@ use hashbrown::HashMap;
 use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::draw::{BlurredRoundedRectDraw, Clip, DrawShape, FillDraw, Layer, StrokeDraw};
-use vello_common::encode::{EncodeExt, EncodedPaint};
+use vello_common::encode::{EncodedPaint, encode_gradient, encode_image};
 use vello_common::fearless_simd::Level;
 use vello_common::filter::FilterData;
 use vello_common::kurbo::{Affine, BezPath, Rect};
@@ -236,11 +236,11 @@ impl RenderContext {
             BrushRef::Solid(s) => Some(s.into()),
             BrushRef::Gradient(g) => {
                 // TODO: Add caching?
-                g.encode_into(&mut self.encoded_paints, transform, None)
+                encode_gradient(g, &mut self.encoded_paints, transform)
             }
-            BrushRef::Image(i) => i
-                .image
-                .encode_into(&mut self.encoded_paints, transform, i.tint),
+            BrushRef::Image(i) => {
+                encode_image(i.image, &mut self.encoded_paints, transform, i.tint)
+            }
         }
     }
 
