@@ -172,6 +172,7 @@ impl Renderer {
             RootTarget::UserSurface,
             &texture_bindings,
             (0, 0),
+            None,
         )?;
 
         let padded_bytes_per_row =

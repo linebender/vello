@@ -96,6 +96,10 @@ pub struct RenderOptions<'a> {
     ///
     /// Clear rectangles are not offset.
     pub offset: (i32, i32),
+    /// The area of the scene (in scene coordinates) to render.
+    ///
+    /// Passing `None` or empty area will render the whole scene.
+    pub dirty_rect: Option<RectU16>,
 }
 
 impl Default for RenderOptions<'_> {
@@ -103,6 +107,7 @@ impl Default for RenderOptions<'_> {
         Self {
             target_init: TargetInit::Clear(ClearSettings::default()),
             offset: (0, 0),
+            dirty_rect: None,
         }
     }
 }
@@ -317,6 +322,7 @@ impl Renderer {
             RootTarget::UserSurface,
             texture_bindings,
             options.offset,
+            options.dirty_rect,
         );
 
         #[cfg(feature = "text")]
@@ -391,6 +397,7 @@ impl Renderer {
             RootTarget::AtlasLayer,
             texture_bindings,
             (0, 0),
+            None,
         );
         self.scene_preparer.dummy_image_cache = Some(dummy_image_cache);
 
@@ -423,20 +430,25 @@ impl Renderer {
         root_output_target: RootTarget,
         texture_bindings: &TextureBindings,
         scene_offset: (i32, i32),
+        dirty_rect: Option<RectU16>,
     ) -> Result<(), RenderError> {
         self.resources.depth_cleared_this_frame = false;
         self.scene_preparer.gradient_cache.maintain();
         let current_allocations = self.current_allocations();
+        let visible = RectU16::visible_scene_bounds(
+            scene.recorder.scene_size,
+            SizeU16::from_wh(render_size.width, render_size.height),
+            scene_offset,
+        );
+        let visible_area = dirty_rect
+            .map_or(visible, |r| visible.map(|v| v.intersect(r)))
+            .filter(|a| !a.is_empty());
         let schedule = self.scene_preparer.prepare(
             scene,
             image_cache,
             pixmap_images,
             root_output_target,
-            RectU16::visible_scene_bounds(
-                scene.recorder.scene_size,
-                SizeU16::from_wh(render_size.width, render_size.height),
-                scene_offset,
-            ),
+            visible_area,
             depth_view.is_some(),
             self.resources.texture_size,
             current_allocations,
