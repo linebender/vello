@@ -10,6 +10,7 @@
 [default.extend-identifiers]
 thm = "thm"
 wdth = "wdth"
+loca = "loca"
 canva = "canva"
 ArthurCose = "ArthurCose"
 ba = "ba"
