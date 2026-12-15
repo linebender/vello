@@ -370,19 +370,15 @@ impl GpuResources {
         let arena = &mut self.strips_arena;
         let offset = arena.alloc(total_len);
         let size = NonZeroU64::new(total_len).expect("total length is non-zero");
-        let mut view = self
-            .staging_belt
-            .write_buffer(encoder, &arena.buffer, offset, size);
-        if opaque_len > 0 {
-            view.slice(..opaque_len as usize)
-                .copy_from_slice(bytemuck::cast_slice(opaque_strips));
-        }
-        let mut pos = opaque_len as usize;
-        for strips in alpha_strips.slices() {
-            let bytes = bytemuck::cast_slice(strips);
-            view.slice(pos..pos + bytes.len()).copy_from_slice(bytes);
-            pos += bytes.len();
-        }
+        let opaque = bytemuck::cast_slice(opaque_strips);
+        let alpha = alpha_strips.slices().map(bytemuck::cast_slice);
+        self.staging_belt.write_buffer(
+            encoder,
+            &arena.buffer,
+            offset,
+            size,
+            core::iter::once(opaque).chain(alpha),
+        );
 
         offset..offset + total_len
     }
