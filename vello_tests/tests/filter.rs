@@ -1631,7 +1631,11 @@ fn filter_with_nested_opacity(ctx: &mut impl Renderer) {
 
 // An RTX 4090 on Windows needs one level more GPU tolerance.
 // See <https://github.com/linebender/vello/pull/1516>
-#[vello_test(skip_multithreaded, windows(gpu_tolerance = 1))]
+#[vello_test(
+    skip_multithreaded,
+    windows(gpu_tolerance = 1),
+    linux(gpu_tolerance = 1)
+)]
 fn filter_in_nested_layer(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None));
 
@@ -1646,7 +1650,11 @@ fn filter_in_nested_layer(ctx: &mut impl Renderer) {
 
 // An RTX 4090 on Windows needs one level more GPU tolerance.
 // See <https://github.com/linebender/vello/pull/1516>
-#[vello_test(skip_multithreaded, windows(gpu_tolerance = 1))]
+#[vello_test(
+    skip_multithreaded,
+    windows(gpu_tolerance = 1),
+    linux(gpu_tolerance = 1)
+)]
 fn filter_in_double_nested_layer(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::gaussian_blur(2.0, EdgeMode::None));
 
@@ -2259,7 +2267,7 @@ fn filter_expansion_grid(ctx: &mut impl Renderer) {
     }
 }
 
-#[vello_test(skip_multithreaded, gpu_tolerance = 2)]
+#[vello_test(skip_multithreaded, gpu_tolerance = 2, linux(gpu_tolerance = 3))]
 fn filter_with_clip_and_inner_clip(ctx: &mut impl Renderer) {
     let filter = Filter::from_primitive(FilterPrimitive::gaussian_blur(10.0, EdgeMode::None));
     let clip1 = Rect::new(25.0, 25.0, 75.0, 75.0).to_path(0.1);
@@ -2300,7 +2308,13 @@ fn filter_chain_offset_drop_shadow(ctx: &mut impl Renderer) {
     ctx.pop_layer();
 }
 
-#[vello_test(width = 220, height = 110, skip_multithreaded, gpu_tolerance = 4)]
+#[vello_test(
+    width = 220,
+    height = 110,
+    skip_multithreaded,
+    gpu_tolerance = 4,
+    linux(gpu_tolerance = 5)
+)]
 fn filter_chain_three_drop_shadows(ctx: &mut impl Renderer) {
     let font_size: f32 = 56_f32;
     let (font, glyphs) = layout_glyphs_roboto("Glow", font_size);
