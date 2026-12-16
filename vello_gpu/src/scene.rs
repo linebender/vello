@@ -323,9 +323,7 @@ impl Scene {
         match paint.brush {
             BrushRef::Solid(s) => Some(PaintHandle::Solid(PremulColor::from_alpha_color(s))),
             BrushRef::Gradient(g) => encode_gradient(g, &mut self.encoded_paints, transform),
-            BrushRef::Image(i) => {
-                encode_image(i.image, &mut self.encoded_paints, transform, i.tint)
-            }
+            BrushRef::Image(i) => encode_image(i, &mut self.encoded_paints, transform),
         }
     }
 

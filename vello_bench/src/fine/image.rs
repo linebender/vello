@@ -185,7 +185,7 @@ fn image_base<S: Simd, T: FineKernel<S>>(
 ) {
     let mut paints = vec![];
 
-    let paint = encode_image(&image, &mut paints, transform, None)
+    let paint = encode_image((&image).into(), &mut paints, transform)
         .expect("bench paint transform is invertible");
 
     fill_single(&paint, &paints, BENCH_WIDTH, b, default_blend(), fine);

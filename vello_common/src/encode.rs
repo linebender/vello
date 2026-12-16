@@ -8,7 +8,9 @@ use crate::color::palette::css::BLACK;
 use crate::color::{ColorSpaceTag, HueDirection, Srgb, gradient};
 use crate::kurbo::{Affine, Point, Vec2};
 use crate::math::{FloatExt, compute_erf7};
-use crate::paint::{Image, ImageSource, IndexedPaint, PaintHandle, PremulColor, Tint, TintMode};
+use crate::paint::{
+    ImageBrushRef, ImageSource, IndexedPaint, PaintHandle, PremulColor, Tint, TintMode,
+};
 use crate::peniko::{ColorStop, ColorStops, Extend, Gradient, GradientKind, ImageQuality};
 use crate::util::f32_to_u8;
 use alloc::borrow::Cow;
@@ -458,15 +460,15 @@ pub(crate) fn x_y_advances(transform: &Affine) -> (Vec2, Vec2) {
     )
 }
 
-/// Encode `image` with an optional `tint` into `paints`.
+/// Encode an image brush into `paints`.
 ///
 /// Returns `None` if `transform` is not invertible, in which case the draw should be skipped.
 pub fn encode_image(
-    image: &Image,
+    brush: ImageBrushRef<'_>,
     paints: &mut Vec<EncodedPaint>,
     transform: Affine,
-    mut tint: Option<Tint>,
 ) -> Option<PaintHandle> {
+    let ImageBrushRef { image, mut tint } = brush;
     let idx = paints.len();
 
     let mut sampler = image.sampler;
@@ -1208,7 +1210,7 @@ mod tests {
     use crate::color::DynamicColor;
     use crate::color::palette::css::{BLACK, BLUE, GREEN};
     use crate::kurbo::{Affine, Point, Rect};
-    use crate::paint::{Image, ImageSource, TextureRegion, Tint, TintMode};
+    use crate::paint::{Image, ImageBrushRef, ImageSource, TextureRegion, Tint, TintMode};
     use crate::peniko::{ColorStop, ColorStops};
     use alloc::vec;
     use peniko::{
@@ -1463,7 +1465,14 @@ mod tests {
                 color: Color::new([0.2, 0.4, 0.6, 0.8]),
                 mode,
             };
-            encode_image(&image, &mut paints, Affine::IDENTITY, Some(tint));
+            encode_image(
+                ImageBrushRef {
+                    image: &image,
+                    tint: Some(tint),
+                },
+                &mut paints,
+                Affine::IDENTITY,
+            );
 
             let EncodedPaint::Image(encoded) = &paints[0] else {
                 panic!("expected an image paint");
@@ -1495,7 +1504,14 @@ mod tests {
             mode: TintMode::Multiply,
         };
 
-        encode_image(&image, &mut paints, Affine::IDENTITY, Some(tint));
+        encode_image(
+            ImageBrushRef {
+                image: &image,
+                tint: Some(tint),
+            },
+            &mut paints,
+            Affine::IDENTITY,
+        );
 
         let EncodedPaint::Image(encoded) = &paints[0] else {
             panic!("expected an image paint");
@@ -1558,7 +1574,7 @@ mod tests {
         for transform in singular {
             let mut paints = vec![];
             assert_eq!(
-                encode_image(&opaque_image(), &mut paints, transform, None),
+                encode_image((&opaque_image()).into(), &mut paints, transform),
                 None,
                 "image with {transform:?}"
             );
@@ -1593,7 +1609,7 @@ mod tests {
         let transform = Affine::scale(1e-6);
 
         assert!(
-            encode_image(&opaque_image(), &mut paints, transform, None).is_some(),
+            encode_image((&opaque_image()).into(), &mut paints, transform).is_some(),
             "a tiny scale is still invertible"
         );
         let EncodedPaint::Image(encoded) = &paints[0] else {
