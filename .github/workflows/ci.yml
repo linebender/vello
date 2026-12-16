@@ -563,10 +563,14 @@ jobs:
       - name: check vello_gpu is wgpu WebGL compatible
         run: wasm-pack test --headless --chrome
         working-directory: vello_gpu/examples/wgpu_webgl
+        env:
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/vello_tests/webdriver.json
 
       - name: check vello_gpu is native webgl compatible
         run: wasm-pack test --headless --chrome
         working-directory: vello_gpu/examples/native_webgl
+        env:
+          WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ github.workspace }}/vello_tests/webdriver.json
 
   check-stable-android:
     name: cargo check (aarch64-android)
