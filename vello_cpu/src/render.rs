@@ -238,9 +238,7 @@ impl RenderContext {
                 // TODO: Add caching?
                 encode_gradient(g, &mut self.encoded_paints, transform)
             }
-            BrushRef::Image(i) => {
-                encode_image(i.image, &mut self.encoded_paints, transform, i.tint)
-            }
+            BrushRef::Image(i) => encode_image(i, &mut self.encoded_paints, transform),
         }
     }
 
