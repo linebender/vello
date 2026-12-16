@@ -12,7 +12,7 @@ use crate::util::{
     layout_glyphs_twemoji_colr, stops_blue_green_red_yellow,
 };
 use glifo::{BitmapGlyphImage, BitmapGlyphProvider, BitmapGlyphRequest, FontEmbolden, Glyph};
-use std::f64::consts::FRAC_PI_4;
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 use std::io::Cursor;
 use std::iter;
 use std::sync::Arc;
@@ -433,6 +433,29 @@ fn glyphs_skewed_unskewed_unhinted(ctx: &mut impl Renderer, enable_caching: bool
         .hint(false)
         .fill_glyphs(glyphs.into_iter())
         .unwrap();
+}
+
+#[vello_test(width = 150, height = 150, glyph)]
+fn glyphs_upright_then_rotated(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size: f32 = 30_f32;
+    let (font, glyphs) = layout_glyphs_roboto("Hi!", font_size);
+
+    ctx.glyph_run(&font, REBECCA_PURPLE, Affine::translate((10., 40.)))
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .hint(false)
+        .fill_glyphs(glyphs.clone().into_iter())
+        .unwrap();
+    ctx.glyph_run(
+        &font,
+        REBECCA_PURPLE,
+        Affine::translate((110., 60.)) * Affine::rotate(FRAC_PI_2),
+    )
+    .font_size(font_size)
+    .atlas_cache(enable_caching)
+    .hint(false)
+    .fill_glyphs(glyphs.into_iter())
+    .unwrap();
 }
 
 #[vello_test(width = 150, height = 125, glyph)]
