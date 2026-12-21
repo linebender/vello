@@ -595,9 +595,7 @@ impl Renderer for GpuRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Vello Render"),
             });
-        let mut options = vello_gpu::RenderOptions::default();
-        options.target_init = self.target_init;
-        options.offset = self.offset;
+        let options = vello_gpu::RenderOptions::new(self.target_init).with_offset(self.offset);
         self.renderer
             .render(
                 &self.scene,
@@ -1015,9 +1013,9 @@ impl Renderer for GpuRenderer {
             Some(texture_target) => texture_target.render_target(),
             None => vello_gpu::WebGlRenderTarget::DrawingBuffer,
         };
-        let mut options = vello_gpu::WebGlRenderOptions::default();
-        options.clear_color = self.clear_color;
-        options.offset = self.offset;
+        let options = vello_gpu::WebGlRenderOptions::default()
+            .with_clear_color(self.clear_color)
+            .with_offset(self.offset);
         self.renderer
             .render(
                 &self.scene,

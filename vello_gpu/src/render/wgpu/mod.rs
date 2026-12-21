@@ -118,7 +118,6 @@ impl<'a> RenderOptions<'a> {
     ///
     /// let options = RenderOptions::new(TargetInit::SrcOver).with_offset((0, 64));
     /// ```
-    #[must_use]
     pub fn new(target_init: TargetInit<'a>) -> Self {
         Self {
             target_init,
@@ -133,9 +132,7 @@ impl<'a> RenderOptions<'a> {
         self
     }
 
-    /// Sets the position of the scene's origin in the target.
-    ///
-    /// Clear rectangles are not offset.
+    /// Sets the position of the scene's origin in the target. See [`Self::offset`].
     #[must_use]
     pub fn with_offset(mut self, offset: (i32, i32)) -> Self {
         self.offset = offset;
