@@ -15,7 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - `Resources::with_memory_settings`, `MemorySettings` and re-exports of `AtlasConfig` and `AllocationStrategy`, which set the page size and page count of the glyph atlas, matching `MemorySettings::glyph_atlas_config` in Vello GPU. Previously, each page was always 4096×4096. ([#2138][] by [@grebmeg][])
-- `PixelFormat::Bgra8`, for rendering straight into BGRA8 window buffers such as softbuffer's. ([#2181][] by [@thelazylamaGit][])
+- `PixelFormat::Bgra8`, for rendering straight into BGRA8 window buffers such as softbuffer's. ([#NNNN][] by [@AUTHOR][])
 - Masks that cover only part of the target, placed with `MaskRef::with_offset`. Nothing of the masked content is painted outside of the mask. ([#2068][] by [@yhay81][])
 
 ### Changed
@@ -148,9 +148,9 @@ This release has an [MSRV][] of 1.88.
   control the target, pixel format, compositing, and rendering mode.
   ([#1665][] by [@LaurenzV][])
 - The Vello CPU frontend and coarse rasterizer have been rewritten. As a result:
-  - Filter layers always render correctly, even at viewport boundaries.
-  - A number of issues with layer clipping have been fixed.
-  - Performance improves by up to 10% across a variety of rendering workloads. ([#1701][] by [@LaurenzV][])
+    - Filter layers always render correctly, even at viewport boundaries.
+    - A number of issues with layer clipping have been fixed.
+    - Performance improves by up to 10% across a variety of rendering workloads. ([#1701][] by [@LaurenzV][])
 
 ### Fixed
 
@@ -257,7 +257,7 @@ This release has an [MSRV][] of 1.88.
 
 ### Added
 
-- The `RenderContext` now has a `set_blend_mode` (and a corresponding `blend_mode` getter method) that can be used to support non-isolated blending. ([#1159][] by [@LaurenzV])
+- The `RenderContext` now has a `set_blend_mode` (and a corresponding `blend_mode`  getter method) that can be used to support non-isolated blending. ([#1159][] by [@LaurenzV])
 - The `RenderContext` now contains a `push_clip_path` and `pop_clip_path` method for performing non-isolated clipping. ([#1203][] by [@LaurenzV])
 - Experimental support for image filter effects: ([#1286][] by [@grebmeg][])
   - New filter API methods on `RenderContext`:
@@ -333,6 +333,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [@yezhizhen]: https://github.com/yezhizhen
 [@yhay81]: https://github.com/yhay81
 [@zlstringham]: https://github.com/zlstringham
+
 [#1159]: https://github.com/linebender/vello/pull/1159
 [#1203]: https://github.com/linebender/vello/pull/1203
 [#1237]: https://github.com/linebender/vello/pull/1237
@@ -432,6 +433,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2138]: https://github.com/linebender/vello/pull/2138
 [#2150]: https://github.com/linebender/vello/pull/2150
+
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
 [0.4.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.3.0...sparse-strips-v0.4.0
@@ -447,4 +449,5 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [0.0.3]: https://github.com/linebender/vello/compare/sparse-stips-v0.0.2...sparse-strips-v0.0.3
 [0.0.2]: https://github.com/linebender/vello/compare/sparse-strips-v0.0.1...sparse-stips-v0.0.2
 [0.0.1]: https://github.com/linebender/vello/compare/ca6b1e4c7f5b0d95953c3b524f5d3952d5669c5a...sparse-strips-v0.0.1
+
 [MSRV]: README.md#minimum-supported-rust-version-msrv
