@@ -208,6 +208,7 @@ unsafe fn wrap_metal_texture(
         format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     };
     // SAFETY: `hal_texture` was just created to match `descriptor`.
     unsafe {

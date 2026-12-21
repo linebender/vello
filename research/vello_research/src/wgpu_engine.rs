@@ -443,6 +443,7 @@ impl WgpuEngine {
                         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                         format,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     });
                     let texture_view = texture.create_view(&wgpu::TextureViewDescriptor {
                         label: None,
@@ -454,6 +455,7 @@ impl WgpuEngine {
                         base_array_layer: 0,
                         array_layer_count: None,
                         format: Some(format),
+                        swizzle: Default::default(),
                     });
                     queue.write_texture(
                         wgpu::TexelCopyTextureInfo {
@@ -981,6 +983,7 @@ impl BindMap {
                     usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                     format,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 let texture_view = texture.create_view(&wgpu::TextureViewDescriptor {
                     label: None,
@@ -992,6 +995,7 @@ impl BindMap {
                     base_array_layer: 0,
                     array_layer_count: None,
                     format: Some(proxy.format.to_wgpu()),
+                    swizzle: Default::default(),
                 });
                 vacant.insert((texture, texture_view))
             }
@@ -1174,6 +1178,7 @@ impl<'a> TransientBindMap<'a> {
                             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                             format,
                             view_formats: &[],
+                            texture_binding_view_dimension: None,
                         });
                         let texture_view = texture.create_view(&wgpu::TextureViewDescriptor {
                             label: None,
@@ -1185,6 +1190,7 @@ impl<'a> TransientBindMap<'a> {
                             base_array_layer: 0,
                             array_layer_count: None,
                             format: Some(proxy.format.to_wgpu()),
+                            swizzle: Default::default(),
                         });
                         v.insert((texture, texture_view));
                     }
