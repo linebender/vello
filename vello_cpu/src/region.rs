@@ -3,7 +3,6 @@
 
 //! Splitting a single mutable buffer into regions that can be accessed concurrently.
 
-use crate::PixelFormat;
 use crate::fine::COLOR_COMPONENTS;
 use crate::span::Span;
 use alloc::vec::Vec;
@@ -19,7 +18,6 @@ pub struct Region<'a> {
     tile_y_start: u16,
     width: u16,
     pub(crate) height: u16,
-    pub(crate) pixel_format: PixelFormat,
     areas: [&'a mut [u8]; Tile::HEIGHT as usize],
 }
 
@@ -48,7 +46,6 @@ impl<'a> Region<'a> {
             height,
             row_stride,
             x_offset_bytes,
-            PixelFormat::Rgba8,
             &mut buffer[start_offset..],
         )
     }
@@ -93,7 +90,6 @@ impl<'a> Region<'a> {
             tile_y_start: self.tile_y_start,
             width,
             height: self.height,
-            pixel_format: self.pixel_format,
             areas,
         }
     }
@@ -110,7 +106,6 @@ impl<'a> Region<'a> {
         height: u16,
         row_stride: usize,
         x_offset_bytes: usize,
-        pixel_format: PixelFormat,
         mut rows: &'a mut [u8],
     ) -> Self {
         let row_width_bytes = usize::from(width) * COLOR_COMPONENTS;
@@ -134,7 +129,6 @@ impl<'a> Region<'a> {
             tile_y_start,
             width,
             height,
-            pixel_format,
             areas,
         }
     }
@@ -151,7 +145,6 @@ impl<'a> Regions<'a> {
         scene_size: (u16, u16),
         offset: (i32, i32),
         row_count: usize,
-        pixel_format: PixelFormat,
     ) -> Self {
         let (dst_x, dst_y) = offset;
         let (scene_width, scene_height) = scene_size;
@@ -193,7 +186,6 @@ impl<'a> Regions<'a> {
                 band_height,
                 stride,
                 x_offset_bytes,
-                pixel_format,
                 buffer,
             ));
             remaining = rest;
@@ -231,7 +223,7 @@ mod tests {
         ] {
             let mut pixmap = Pixmap::new(10, 10);
             let mut pixmap = pixmap.as_mut();
-            let _regions = Regions::new(&mut pixmap, (4, 4), offset, 1, crate::PixelFormat::Rgba8);
+            let _regions = Regions::new(&mut pixmap, (4, 4), offset, 1);
         }
     }
 }

@@ -281,10 +281,22 @@ pub trait FineKernel<S: Simd>: Send + Sync + 'static {
     fn extract_color(color: PremulColor) -> [Self::Numeric; 4];
 
     /// Pack row scratch data into a row-major output buffer.
-    fn pack(simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>);
+    fn pack(
+        simd: S,
+        scratch: &[Self::Numeric],
+        width: usize,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+    );
 
     /// Unpack row-major input data into row scratch.
-    fn unpack(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [Self::Numeric]);
+    fn unpack(
+        simd: S,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+        width: usize,
+        scratch: &mut [Self::Numeric],
+    );
 
     /// Apply a filter to a layer.
     ///
@@ -498,6 +510,7 @@ pub(crate) fn rasterize_region<S: Simd, T: FineKernel<S>>(
     bucketer: &CommandBucketer,
     resources: FineResources<'_>,
     mut target_init: TargetInit<PremulColor>,
+    pixel_format: PixelFormat,
     root_is_blend_target: bool,
 ) {
     let scene_y = region.row_idx as u16 * Tile::HEIGHT;
@@ -522,7 +535,7 @@ pub(crate) fn rasterize_region<S: Simd, T: FineKernel<S>>(
             TargetInit::Clear(color) => !color.is_transparent(),
         };
     if isolate_bg {
-        fine.init_uncovered_range(span, region, target_init, depth);
+        fine.init_uncovered_range(span, region, target_init, pixel_format, depth);
         fine.push_buf(None);
 
         target_init = TargetInit::Clear(PremulColor::from_alpha_color(AlphaColor::TRANSPARENT));
@@ -540,7 +553,7 @@ pub(crate) fn rasterize_region<S: Simd, T: FineKernel<S>>(
     }
 
     // Initialize any regions in the fine buffer that haven't been filled with an opaque fill.
-    fine.init_uncovered_range(span, region, target_init, depth);
+    fine.init_uncovered_range(span, region, target_init, pixel_format, depth);
 
     // Render the main commands back-to-front, with depth-buffer read.
     for cmd in &row.render_cmds {
@@ -553,7 +566,7 @@ pub(crate) fn rasterize_region<S: Simd, T: FineKernel<S>>(
     }
 
     // Pack the composited result back into the pixmap.
-    fine.pack(region);
+    fine.pack(region, pixel_format);
 }
 
 /// Fine rasterizer for processing strip rows at the pixel level.
@@ -627,6 +640,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         scratch_span: TileAlignedSpan,
         region: &mut Region<'_>,
         target_init: TargetInit<PremulColor>,
+        pixel_format: PixelFormat,
         depth: &DepthBuffer,
     ) {
         match target_init {
@@ -649,7 +663,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
                                 span.pixel_x() - region.span().pixel_x(),
                                 span.pixel_width(),
                             );
-                            self.unpack(&mut region);
+                            self.unpack(&mut region, pixel_format);
                         }
                     },
                 );
@@ -705,7 +719,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
 
     /// Writes the current buffer contents to the output row.
     #[doc(hidden)]
-    pub fn pack(&self, region: &mut Region<'_>) {
+    pub fn pack(&self, region: &mut Region<'_>, pixel_format: PixelFormat) {
         let width = usize::from(region.width());
         let scene_x0 = usize::from(region.span().pixel_x());
         let scratch = self.blend_buffers.last().unwrap();
@@ -715,6 +729,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
             &scratch[scene_x0 * TILE_HEIGHT_COMPONENTS..],
             width,
             region,
+            pixel_format,
         );
     }
 
@@ -722,7 +737,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
     ///
     /// This does the opposite of [`Fine::pack`].
     #[doc(hidden)]
-    pub fn unpack(&mut self, region: &mut Region<'_>) {
+    pub fn unpack(&mut self, region: &mut Region<'_>, pixel_format: PixelFormat) {
         let scene_x0 = usize::from(region.span().pixel_x());
         let width = usize::from(region.width());
         let scratch = self.blend_buffers.last_mut().unwrap();
@@ -730,6 +745,7 @@ impl<S: Simd, T: FineKernel<S>> Fine<S, T> {
         T::unpack(
             self.simd,
             region,
+            pixel_format,
             width,
             &mut scratch[scene_x0 * TILE_HEIGHT_COMPONENTS..],
         );

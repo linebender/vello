@@ -428,7 +428,6 @@ impl MultiThreadedDispatcher {
                 params.scene_size,
                 params.target_offset,
                 bucketer.rows().len(),
-                params.pixel_format,
             );
             let fines = ThreadLocal::new();
             self.thread_pool.install(|| {
@@ -450,6 +449,7 @@ impl MultiThreadedDispatcher {
                         &bucketer,
                         resources,
                         target_init,
+                        params.pixel_format,
                         self.recorder.root_is_blend_target,
                     );
                 });

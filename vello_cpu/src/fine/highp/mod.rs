@@ -232,8 +232,14 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
         }
     }
 
-    fn pack(_simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>) {
-        let bgra = region.pixel_format == PixelFormat::Bgra8;
+    fn pack(
+        _simd: S,
+        scratch: &[Self::Numeric],
+        width: usize,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+    ) {
+        let bgra = pixel_format == PixelFormat::Bgra8;
         for y in region.tile_rows() {
             let row = &mut region.row_mut(y)[..width * COLOR_COMPONENTS];
             // TODO: SIMDify
@@ -254,8 +260,14 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
         }
     }
 
-    fn unpack(_simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [Self::Numeric]) {
-        let bgra = region.pixel_format == PixelFormat::Bgra8;
+    fn unpack(
+        _simd: S,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+        width: usize,
+        scratch: &mut [Self::Numeric],
+    ) {
+        let bgra = pixel_format == PixelFormat::Bgra8;
         for y in region.tile_rows() {
             let row = &region.row_mut(y)[..width * COLOR_COMPONENTS];
             // TODO: SIMDify + multiply by 1.0/255.0 instead.

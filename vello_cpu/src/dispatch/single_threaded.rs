@@ -165,7 +165,6 @@ impl SingleThreadedDispatcher {
             params.scene_size,
             params.target_offset,
             bucketer.rows().len(),
-            params.pixel_format,
         );
         Self::rasterize_target::<S, F>(
             simd,
@@ -173,6 +172,7 @@ impl SingleThreadedDispatcher {
             resources,
             &mut regions,
             target_init,
+            params.pixel_format,
             root_is_blend_target,
         );
     }
@@ -183,6 +183,7 @@ impl SingleThreadedDispatcher {
         resources: FineResources<'_>,
         regions: &mut Regions<'_>,
         target_init: TargetInit<PremulColor>,
+        pixel_format: PixelFormat,
         root_is_blend_target: bool,
     ) {
         // TODO: Reuse fine and depth buffer across targets?
@@ -196,6 +197,7 @@ impl SingleThreadedDispatcher {
                 bucketer,
                 resources,
                 target_init,
+                pixel_format,
                 root_is_blend_target,
             );
         });

@@ -280,13 +280,25 @@ impl<S: Simd> FineKernel<S> for U8Kernel {
     }
 
     #[simd]
-    fn pack(simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>) {
-        pack(simd, scratch, width, region);
+    fn pack(
+        simd: S,
+        scratch: &[Self::Numeric],
+        width: usize,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+    ) {
+        pack(simd, scratch, width, region, pixel_format);
     }
 
     #[simd]
-    fn unpack(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [Self::Numeric]) {
-        unpack(simd, region, width, scratch);
+    fn unpack(
+        simd: S,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+        width: usize,
+        scratch: &mut [Self::Numeric],
+    ) {
+        unpack(simd, region, pixel_format, width, scratch);
     }
 }
 
@@ -294,14 +306,20 @@ impl<S: Simd> FineKernel<S> for U8Kernel {
 const RED_BLUE_SWAPPED: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
 
 #[inline(always)]
-fn pack<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Region<'_>) {
+fn pack<S: Simd>(
+    simd: S,
+    scratch: &[u8],
+    width: usize,
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+) {
     let block_width = if region.height == Tile::HEIGHT {
         (width / Tile::WIDTH as usize) * Tile::WIDTH as usize
     } else {
         0
     };
     if block_width > 0 {
-        match region.pixel_format {
+        match pixel_format {
             PixelFormat::Rgba8 => pack_block::<S, false>(simd, scratch, block_width, region),
             PixelFormat::Bgra8 => pack_block::<S, true>(simd, scratch, block_width, region),
         }
@@ -314,6 +332,7 @@ fn pack<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Region<'_>)
             block_width,
             tail_width,
             region,
+            pixel_format,
         );
     }
 }
@@ -369,8 +388,14 @@ fn pack_block<S: Simd, const BGRA: bool>(
 }
 
 #[inline(always)]
-fn pack_tail(scratch: &[u8], x: usize, width: usize, region: &mut Region<'_>) {
-    let bgra = region.pixel_format == PixelFormat::Bgra8;
+fn pack_tail(
+    scratch: &[u8],
+    x: usize,
+    width: usize,
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+) {
+    let bgra = pixel_format == PixelFormat::Bgra8;
     for y in region.tile_rows() {
         let row = &mut region.row_mut(y)[x * COLOR_COMPONENTS..(x + width) * COLOR_COMPONENTS];
         for (dx, pixel) in row
@@ -389,14 +414,20 @@ fn pack_tail(scratch: &[u8], x: usize, width: usize, region: &mut Region<'_>) {
 }
 
 #[inline(always)]
-fn unpack<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [u8]) {
+fn unpack<S: Simd>(
+    simd: S,
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+    width: usize,
+    scratch: &mut [u8],
+) {
     let block_width = if region.height == Tile::HEIGHT {
         width / Tile::WIDTH as usize * Tile::WIDTH as usize
     } else {
         0
     };
     if block_width > 0 {
-        match region.pixel_format {
+        match pixel_format {
             PixelFormat::Rgba8 => unpack_block::<S, false>(simd, region, block_width, scratch),
             PixelFormat::Bgra8 => unpack_block::<S, true>(simd, region, block_width, scratch),
         }
@@ -406,6 +437,7 @@ fn unpack<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut
     if tail_width > 0 {
         unpack_tail(
             region,
+            pixel_format,
             block_width,
             tail_width,
             &mut scratch[block_width * TILE_HEIGHT_COMPONENTS..],
@@ -464,8 +496,14 @@ fn unpack_block<S: Simd, const BGRA: bool>(
 }
 
 #[inline(always)]
-fn unpack_tail(region: &mut Region<'_>, x: usize, width: usize, scratch: &mut [u8]) {
-    let bgra = region.pixel_format == PixelFormat::Bgra8;
+fn unpack_tail(
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+    x: usize,
+    width: usize,
+    scratch: &mut [u8],
+) {
+    let bgra = pixel_format == PixelFormat::Bgra8;
     for y in region.tile_rows() {
         let row = &region.row_mut(y)[x * COLOR_COMPONENTS..(x + width) * COLOR_COMPONENTS];
         for (dx, pixel) in row.as_chunks::<COLOR_COMPONENTS>().0.iter().enumerate() {
@@ -742,10 +780,10 @@ mod tests {
             test_pack_unpack_roundtrip(
                 width,
                 |region, scratch| {
-                    simd.vectorize(|| pack(simd, scratch, usize::from(width), region));
+                    simd.vectorize(|| pack(simd, scratch, usize::from(width), region, PixelFormat::Rgba8));
                 },
                 |region, scratch| {
-                    simd.vectorize(|| unpack(simd, region, usize::from(width), scratch));
+                    simd.vectorize(|| unpack(simd, region, PixelFormat::Rgba8, usize::from(width), scratch));
                 },
             );
         });
