@@ -44,9 +44,39 @@ impl TextureBinding {
             Self::WgpuExternalTexture { width, height, .. } => (*width, *height),
         }
     }
+
+    /// Whether both bind the same texture view or external texture, by wgpu's handle equality: a
+    /// clone is the same, another view of the same texture is not. That equality tells handles
+    /// apart within one wgpu instance (some backends compare IDs, which can repeat across
+    /// instances), which holds here: every binding belongs to the renderer's device.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::TextureView(view), Self::TextureView(other)) => view == other,
+            #[cfg(feature = "wgpu_external_texture")]
+            (
+                Self::WgpuExternalTexture { texture, .. },
+                Self::WgpuExternalTexture { texture: other, .. },
+            ) => texture == other,
+            #[cfg(feature = "wgpu_external_texture")]
+            _ => false,
+        }
+    }
 }
 
 /// Runtime bindings for [externally owned textures](`TextureId`) sampled by image paints.
+///
+/// A [`Renderer`](crate::Renderer) keeps the bind groups it makes for bound textures across
+/// renders, for the textures that the bindings passed to its latest render bind, under the same
+/// [`TextureId`]s. Bindings rebuilt for every render keep them as long as they bind the same
+/// texture views or external textures. A bind group holds on to its texture, and a render lets go,
+/// at its start, of the bind groups of every texture its bindings do not bind under the same ID:
+/// those replaced or removed, and those bound only by another `TextureBindings` that an earlier
+/// render was given. [`reset_and_shrink`](crate::Renderer::reset_and_shrink) lets go of all of
+/// them.
+///
+/// Every binding must belong to the device of the renderer that renders with it, as wgpu requires
+/// of anything a render samples. Telling a kept bind group's texture from a newly bound one relies
+/// on it: wgpu's handle equality only holds within one instance.
 #[derive(Debug, Default, Clone)]
 pub struct TextureBindings {
     bindings: HashMap<TextureId, TextureBinding>,
@@ -182,5 +212,185 @@ impl TextureBindings {
     #[inline]
     pub fn remove(&mut self, texture_id: TextureId) -> Option<TextureBinding> {
         self.bindings.remove(&texture_id)
+    }
+}
+
+/// The tests need a device; see `test_device` for why they need `wgpu_default`.
+#[cfg(all(test, feature = "wgpu_default"))]
+mod tests {
+    use super::TextureBindings;
+    use crate::paint::TextureSourceId;
+    use crate::render::wgpu::test_device::{InUse, device};
+    use crate::{
+        RenderError, RenderOptions, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene,
+    };
+    use vello_common::TextureId;
+    use vello_common::draw::FillDraw;
+    use vello_common::kurbo::Rect;
+    use vello_common::paint::{Image, ImageSource, TextureRegion};
+    use vello_common::peniko::ImageSampler;
+    use wgpu::{BindGroup, Device, Queue, TextureView};
+
+    /// A renderer with a 2x1 target, on the test device.
+    struct Fixture {
+        device: Device,
+        queue: Queue,
+        renderer: Renderer,
+        resources: Resources,
+        target: TextureView,
+        /// Last: other tests wait until everything this test made is dropped.
+        _gpu: InUse,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let (device, queue, gpu) = device();
+            let config = RenderTargetConfig {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                width: 2,
+                height: 1,
+            };
+            let (renderer, resources) = Renderer::new(&device, &queue, &config);
+            let target = Self::texture(&device, 2, wgpu::TextureUsages::RENDER_ATTACHMENT);
+            Self {
+                device,
+                queue,
+                renderer,
+                resources,
+                target,
+                _gpu: gpu,
+            }
+        }
+
+        fn texture(device: &Device, width: u32, usage: wgpu::TextureUsages) -> TextureView {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d {
+                        width,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        }
+
+        /// A texture that image paints can sample.
+        fn image(&self) -> TextureView {
+            Self::texture(&self.device, 1, wgpu::TextureUsages::TEXTURE_BINDING)
+        }
+
+        /// Renders a scene whose pixel `x` samples the texture bound to `TextureId(x)`, for each
+        /// `x` in `ids`.
+        fn render(&mut self, ids: &[u32], bindings: &TextureBindings) -> Result<(), RenderError> {
+            let mut scene = Scene::new(2, 1);
+            for &id in ids {
+                let image = Image {
+                    image: ImageSource::external_texture(
+                        TextureId(u64::from(id)),
+                        TextureRegion::Full,
+                        false,
+                    ),
+                    sampler: ImageSampler::default(),
+                };
+                let x = f64::from(id);
+                scene.fill(FillDraw::new(Rect::new(x, 0.0, x + 1.0, 1.0), &image));
+            }
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let result = self.renderer.render(
+                &scene,
+                &mut self.resources,
+                &mut encoder,
+                RenderTarget {
+                    view: &self.target,
+                    depth_view: None,
+                },
+                bindings,
+                RenderOptions::default(),
+            );
+            self.queue.submit([encoder.finish()]);
+            result
+        }
+
+        /// The cached bind group that samples the texture bound to `TextureId(id)`.
+        fn group(&self, id: u32) -> Option<BindGroup> {
+            self.renderer
+                .resources
+                .external_texture_bind_groups
+                .iter()
+                .find(|(key, _)| {
+                    matches!(
+                        key.as_array()[0],
+                        Some(TextureSourceId::External(texture_id, _))
+                            if texture_id == TextureId(u64::from(id))
+                    )
+                })
+                .map(|(_, group)| group.bind_group.clone())
+        }
+    }
+
+    #[test]
+    fn a_map_rebuilt_with_the_same_textures_keeps_their_groups() {
+        let mut fixture = Fixture::new();
+        let image = fixture.image();
+        let mut bindings = TextureBindings::new();
+        bindings.insert(TextureId(0), image.clone());
+        fixture.render(&[0], &bindings).unwrap();
+        let group = fixture.group(0).unwrap();
+        let mut rebuilt = TextureBindings::new();
+        rebuilt.insert(TextureId(0), image);
+        fixture.render(&[0], &rebuilt).unwrap();
+        assert_eq!(fixture.group(0), Some(group));
+    }
+
+    #[test]
+    fn a_texture_replaced_under_its_id_gets_a_new_group() {
+        let mut fixture = Fixture::new();
+        let mut bindings = TextureBindings::new();
+        bindings.insert(TextureId(0), fixture.image());
+        fixture.render(&[0], &bindings).unwrap();
+        let group = fixture.group(0).unwrap();
+        bindings.insert(TextureId(0), fixture.image());
+        fixture.render(&[0], &bindings).unwrap();
+        assert_ne!(fixture.group(0).unwrap(), group);
+    }
+
+    #[test]
+    fn a_removed_texture_loses_its_group_even_if_the_render_fails() {
+        let mut fixture = Fixture::new();
+        let mut bindings = TextureBindings::new();
+        bindings.insert(TextureId(0), fixture.image());
+        fixture.render(&[0], &bindings).unwrap();
+        assert!(fixture.group(0).is_some());
+        bindings.remove(TextureId(0));
+        assert!(matches!(
+            fixture.render(&[0], &bindings),
+            Err(RenderError::MissingTextureBinding(TextureId(0)))
+        ));
+        assert_eq!(fixture.group(0), None);
+    }
+
+    #[test]
+    fn a_frame_local_texture_rebound_each_frame_keeps_the_other_groups() {
+        let mut fixture = Fixture::new();
+        let mut bindings = TextureBindings::new();
+        bindings.insert(TextureId(0), fixture.image());
+        bindings.insert(TextureId(1), fixture.image());
+        fixture.render(&[0, 1], &bindings).unwrap();
+        let (stored, frame_local) = (fixture.group(0).unwrap(), fixture.group(1).unwrap());
+        // The next frame binds a new texture under the frame-local ID.
+        bindings.remove(TextureId(1));
+        bindings.insert(TextureId(1), fixture.image());
+        fixture.render(&[0, 1], &bindings).unwrap();
+        assert_eq!(fixture.group(0).unwrap(), stored);
+        assert_ne!(fixture.group(1).unwrap(), frame_local);
     }
 }
