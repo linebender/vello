@@ -45,6 +45,9 @@ preprocessing and GPU rendering:
   includes the required Vello GPU shaders.
 - `wgpu_default` (enabled by default): Enables wgpu with its default hardware
   backends (such as Vulkan, Metal, and DX12).
+- `webgpu` (enabled by `wgpu_default`): On the browser's WebGPU backend, a render
+  that stages at most 256 KiB of data stages it through the queue instead of
+  through mapped buffers. Enables wgpu's `webgpu` feature.
 - `text` (enabled by default): Enables glyph rendering ([`Scene::glyph_run`]).
 - `all_shader_features` (enabled by default): Enables all optional shader
   features.
@@ -67,7 +70,8 @@ preprocessing and GPU rendering:
   shaders for compatibility.
 
 If you need to customize the set of enabled wgpu features, disable this crate's
-default features then enable its `wgpu` feature. You can then depend on wgpu
+default features then enable its `wgpu` feature (and `webgpu`, for the browser's
+WebGPU backend). You can then depend on wgpu
 directly, setting the specific features you require. Don't forget to also
 disable wgpu's default features.
 
