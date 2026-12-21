@@ -11,6 +11,7 @@ mod common;
 mod highp;
 mod lowp;
 
+use crate::PixelFormat;
 use crate::coarse::depth::DepthBuffer;
 use crate::coarse::{CommandBucketer, RenderCmd, RowState};
 use crate::filter::context::ScratchBuffer;
@@ -1205,6 +1206,8 @@ pub(crate) struct FineRenderParams {
     pub(crate) scene_size: (u16, u16),
     /// Destination offset in the target pixmap.
     pub(crate) target_offset: (i32, i32),
+    /// Pixel format of the target pixmap.
+    pub(crate) pixel_format: PixelFormat,
 }
 
 /// A trait for objects that can render pixel data into buffers.

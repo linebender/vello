@@ -114,6 +114,12 @@ pub enum PixelFormat {
     /// Premultiplied RGBA8.
     #[default]
     Rgba8,
+    /// Premultiplied BGRA8: red and blue swapped relative to [`PixelFormat::Rgba8`].
+    ///
+    /// This is the byte order of `0xAARRGGBB` pixels on little-endian machines, which many
+    /// windowing APIs (such as softbuffer) expect. Only the destination pixmap uses it: images
+    /// used as paints are still read as RGBA8.
+    Bgra8,
 }
 
 /// Settings used when rasterizing a scene into a pixmap.
@@ -560,7 +566,11 @@ impl RenderContext {
         if let TargetInit::Clear(color) = settings.target_init
             && !target_fully_covered
         {
-            let color = color.premultiply().to_rgba8().to_u32();
+            let mut color = color.premultiply().to_rgba8();
+            if settings.pixel_format == PixelFormat::Bgra8 {
+                core::mem::swap(&mut color.r, &mut color.b);
+            }
+            let color = color.to_u32();
             let data = target.data_mut();
             if color == 0 {
                 data.fill(0);
@@ -916,6 +926,76 @@ mod tests {
 
         let mut exact_buffer = vec![0; 3 * 2 * 4];
         assert!(PixmapMut::new(3, 2, &mut exact_buffer).is_some());
+    }
+
+    #[test]
+    fn bgra8_target_swaps_red_and_blue() {
+        use crate::{PixelFormat, RenderMode};
+
+        // 13 columns: whole tiles and a tail. Translucent so drawing over the target shows
+        // what was read back from it.
+        let mut ctx = RenderContext::new(13, 6);
+        ctx.fill(FillDraw::new(
+            Rect::new(0.5, 0.5, 10.3, 5.7),
+            RED.with_alpha(0.6),
+        ));
+        ctx.fill(FillDraw::new(
+            Rect::new(3.0, 1.25, 12.5, 4.0),
+            BLUE.with_alpha(0.7),
+        ));
+        ctx.flush();
+        let mut resources = Resources::new();
+        let background = PremulRgba8 {
+            r: 10,
+            g: 20,
+            b: 200,
+            a: 255,
+        };
+
+        for render_mode in [RenderMode::OptimizeSpeed, RenderMode::OptimizeQuality] {
+            // A target larger than the scene and offset, so it is also cleared outside it.
+            for target_init in [
+                TargetInit::Clear(BLACK.with_alpha(0.5)),
+                TargetInit::SrcOver,
+            ] {
+                let render = |pixel_format, pixmap: &mut Pixmap, resources: &mut Resources| {
+                    ctx.render_with(
+                        pixmap,
+                        resources,
+                        RasterizerSettings {
+                            render_mode,
+                            target_init,
+                            pixel_format,
+                            offset: (2, 1),
+                        },
+                    );
+                };
+                let mut rgba = solid_pixmap(19, 9, background);
+                render(PixelFormat::Rgba8, &mut rgba, &mut resources);
+                let swapped = PremulRgba8 {
+                    r: background.b,
+                    b: background.r,
+                    ..background
+                };
+                let mut bgra = solid_pixmap(19, 9, swapped);
+                render(PixelFormat::Bgra8, &mut bgra, &mut resources);
+
+                for (i, (&[r, g, b, a], &got)) in rgba
+                    .data_as_u8_slice()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(bgra.data_as_u8_slice().as_chunks::<4>().0)
+                    .enumerate()
+                {
+                    assert_eq!(
+                        got,
+                        [b, g, r, a],
+                        "pixel {i}, {render_mode:?}, {target_init:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

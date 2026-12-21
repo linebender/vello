@@ -420,6 +420,7 @@ impl MultiThreadedDispatcher {
             let params = FineRenderParams {
                 scene_size: (scene_width, scene_height),
                 target_offset: settings.offset,
+                pixel_format: settings.pixel_format,
             };
 
             let mut regions = Regions::new(
@@ -427,6 +428,7 @@ impl MultiThreadedDispatcher {
                 params.scene_size,
                 params.target_offset,
                 bucketer.rows().len(),
+                params.pixel_format,
             );
             let fines = ThreadLocal::new();
             self.thread_pool.install(|| {
