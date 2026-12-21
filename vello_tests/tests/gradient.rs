@@ -4,7 +4,7 @@
 use crate::renderer::Renderer;
 use crate::util::stops_blue_green_red_yellow;
 use smallvec::smallvec;
-use vello_common::color::palette::css::{BLACK, BLUE, GREEN, WHITE, YELLOW};
+use vello_common::color::palette::css::{BLACK, BLUE, GRAY, GREEN, WHITE, YELLOW};
 use vello_common::color::{ColorSpaceTag, DynamicColor};
 use vello_common::draw::FillDraw;
 use vello_common::kurbo::{Point, Rect};
@@ -174,6 +174,32 @@ fn gradient_padded_last_stop(ctx: &mut impl Renderer) {
 #[vello_test]
 fn gradient_padded_stops(ctx: &mut impl Renderer) {
     padded_stops(ctx, 0.25, 0.75);
+}
+
+#[vello_test(width = 64, height = 1)]
+fn gradient_hard_stop_near_zero_width(ctx: &mut impl Renderer) {
+    let rect = Rect::new(0.0, 0.0, 64.0, 1.0);
+
+    let gradient = Gradient {
+        kind: LinearGradientPosition {
+            start: Point::new(0.0, 0.0),
+            end: Point::new(65.0, 0.0),
+        }
+        .into(),
+        stops: ColorStops(smallvec![
+            ColorStop {
+                offset: 0.49999988,
+                color: DynamicColor::from_alpha_color(GRAY),
+            },
+            ColorStop {
+                offset: 0.5,
+                color: DynamicColor::from_alpha_color(BLACK),
+            },
+        ]),
+        ..Default::default()
+    };
+
+    ctx.fill(FillDraw::new(rect, &gradient));
 }
 
 mod linear {

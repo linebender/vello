@@ -1073,12 +1073,14 @@ impl<T: GradientLutExt> GradientLut<T> {
         let ramps = {
             let mut ramps = Vec::with_capacity(ranges.len());
             let mut prev_idx = 0;
+            let mut prev_x1 = 0.0;
 
             for range in ranges {
                 let max_idx = (range.x1 * lut_size as f32) as usize;
 
-                ramps.push((prev_idx..max_idx, range));
+                ramps.push((prev_idx..max_idx, prev_x1, range));
                 prev_idx = max_idx;
+                prev_x1 = range.x1;
             }
 
             ramps
@@ -1089,12 +1091,16 @@ impl<T: GradientLutExt> GradientLut<T> {
         let inv_lut_scale = f32x4::splat(simd, 1.0 / scale);
         let add_factor = f32x4::from_slice(simd, &[0.0, 1.0, 2.0, 3.0]) * inv_lut_scale;
 
-        for (ramp_range, range) in ramps {
+        for (ramp_range, x0, range) in ramps {
             let biases = f32x16::block_splat(f32x4::from_slice(simd, &range.bias));
             let scales = f32x16::block_splat(f32x4::from_slice(simd, &range.scale));
 
             ramp_range.clone().step_by(4).for_each(|idx| {
                 let t_vals = f32x4::splat(simd, idx as f32).mul_add(inv_lut_scale, add_factor);
+
+                let t_vals = t_vals
+                    .max(f32x4::splat(simd, x0))
+                    .min(f32x4::splat(simd, range.x1));
 
                 let t_vals = element_wise_splat(simd, t_vals);
 
