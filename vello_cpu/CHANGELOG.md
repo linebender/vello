@@ -15,7 +15,7 @@ This release has an [MSRV][] of 1.89.
 ### Added
 
 - `Resources::with_memory_settings`, `MemorySettings` and re-exports of `AtlasConfig` and `AllocationStrategy`, which set the page size and page count of the glyph atlas, matching `MemorySettings::glyph_atlas_config` in Vello GPU. Previously, each page was always 4096×4096. ([#2138][] by [@grebmeg][])
-- `PixelFormat::Bgra8`, set in `RasterizerSettings::pixel_format`, which writes the target with red and blue swapped: the byte order of `0xAARRGGBB` pixels on little-endian machines, which windowing APIs such as softbuffer expect. ([#NNNN][] by [@AUTHOR][])
+- `PixelFormat::Bgra8`, for rendering straight into BGRA8 window buffers such as softbuffer's. ([#NNNN][] by [@AUTHOR][])
 - Masks that cover only part of the target, placed with `MaskRef::with_offset`. Nothing of the masked content is painted outside of the mask. ([#2068][] by [@yhay81][])
 
 ### Changed

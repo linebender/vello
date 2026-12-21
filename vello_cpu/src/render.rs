@@ -114,11 +114,10 @@ pub enum PixelFormat {
     /// Premultiplied RGBA8.
     #[default]
     Rgba8,
-    /// Premultiplied BGRA8: red and blue swapped relative to [`PixelFormat::Rgba8`].
+    /// Premultiplied BGRA8: [`PixelFormat::Rgba8`] with red and blue swapped.
     ///
     /// This is the byte order of `0xAARRGGBB` pixels on little-endian machines, which many
-    /// windowing APIs (such as softbuffer) expect. Only the destination pixmap uses it: images
-    /// used as paints are still read as RGBA8.
+    /// windowing APIs expect. Images used as paints are still read as RGBA8.
     Bgra8,
 }
 

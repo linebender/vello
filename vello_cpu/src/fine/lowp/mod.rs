@@ -318,7 +318,6 @@ fn pack<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Region<'_>)
     }
 }
 
-/// Packs whole tiles; with `BGRA`, red and blue swapped.
 #[inline(always)]
 fn pack_block<S: Simd, const BGRA: bool>(
     simd: S,
@@ -414,7 +413,6 @@ fn unpack<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut
     }
 }
 
-/// Unpacks whole tiles; with `BGRA`, red and blue swapped.
 #[inline(always)]
 fn unpack_block<S: Simd, const BGRA: bool>(
     simd: S,
