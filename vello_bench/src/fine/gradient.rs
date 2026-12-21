@@ -9,7 +9,7 @@ use rand::{Rng, SeedableRng};
 use smallvec::{SmallVec, smallvec};
 use vello_common::color::palette::css::{BLUE, GREEN, RED, YELLOW};
 use vello_common::color::{AlphaColor, DynamicColor, Srgb};
-use vello_common::encode::EncodeExt;
+use vello_common::encode::encode_gradient;
 use vello_common::fearless_simd::Simd;
 use vello_common::kurbo::{Affine, Point};
 use vello_common::peniko;
@@ -318,8 +318,7 @@ fn gradient_base<S: Simd, N: FineKernel<S>>(
         ..Default::default()
     };
 
-    let paint = grad
-        .encode_into(&mut paints, Affine::IDENTITY, None)
+    let paint = encode_gradient(&grad, &mut paints, Affine::IDENTITY)
         .expect("identity paint transform is invertible");
     fill_single(&paint, &paints, BENCH_WIDTH, b, default_blend(), fine);
 }

@@ -28,6 +28,7 @@ This release has an [MSRV][] of 1.89.
 - Breaking change: `BlurredRoundedRectangle` has been replaced by `BlurredRoundedRect`, whose `encode_into` takes whether to invert the coverage. ([#2121][] by [@LaurenzV][])
 - Breaking change: The `transforms` and `render_state` modules have been removed. `ViewportState::root_transform` returns the shift that filter layers apply to their contents. ([#2121][] by [@LaurenzV][])
 - Breaking change: `probe::ProbeRenderer` no longer keeps drawing state. `fill` takes a `FillDraw` and replaces `fill_path` and `fill_rect`, `fill_blurred_rounded_rect` takes a `BlurredRoundedRectDraw`, `push_layer` takes a `Layer` and replaces `push_filter_layer`, and the state setters have been removed. ([#2121][] by [@LaurenzV][])
+- Breaking change: `EncodeExt` has been removed. Use `encode::encode_gradient` and `encode::encode_image` instead; the latter takes an `ImageBrushRef`. ([#2174][] by [@LaurenzV][])
 - Breaking change: `record::LayerProps::mask` is an `OwnedMask` instead of a `Mask`. ([#2068][] by [@yhay81][])
 - Breaking change: `EncodedBlurredRoundedRectangle::std_dev_inv` is renamed to `recip_erf_scale`, which is `1 / (std_dev * √2)`. ([#2062][] by [@YevheniiKotyrlo][])
 
@@ -467,6 +468,7 @@ See also the [vello_cpu 0.0.1](../vello_cpu/CHANGELOG.md#001---2025-05-10) relea
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2133]: https://github.com/linebender/vello/pull/2133
 [#2150]: https://github.com/linebender/vello/pull/2150
+[#2174]: https://github.com/linebender/vello/pull/2174
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
