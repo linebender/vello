@@ -25,7 +25,7 @@ use glifo::atlas::{
 };
 use glifo::{AtlasCacher, DrawSink, GlyphRunBackend};
 use glifo::{Glyph, renderer};
-use kurbo::{Affine, Stroke};
+use kurbo::{Affine, BezPath, Rect, Stroke};
 use peniko::BlendMode;
 use vello_common::fearless_simd::Level;
 use vello_common::mask::OwnedMask;
@@ -314,6 +314,25 @@ impl<'a> GlyphRunBackend<'a> for CpuGlyphRunBackend<'a> {
     {
         self.render_glyphs(run, glyphs, |glyph_run, target| {
             glyph_run.render_decoration(x_range, baseline_y, offset, size, buffer, target);
+        });
+    }
+
+    fn render_decoration_with<Glyphs>(
+        self,
+        run: glifo::GlyphRun<'a>,
+        glyphs: Glyphs,
+        x_range: RangeInclusive<f32>,
+        baseline_y: f32,
+        offset: f32,
+        size: f32,
+        buffer: f32,
+        map: impl FnMut(Rect, &mut BezPath) -> bool,
+    ) where
+        Glyphs: Iterator<Item = Glyph> + Clone,
+    {
+        self.render_glyphs(run, glyphs, |glyph_run, target| {
+            glyph_run
+                .render_decoration_with(x_range, baseline_y, offset, size, buffer, target, map);
         });
     }
 }

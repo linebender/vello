@@ -374,6 +374,8 @@ pub struct GlyphPrepCache {
     pub(crate) hinting_cache: HintCache,
     /// Horizontal spans excluded from "ink-skipping" underlines.
     pub(crate) underline_exclusions: Vec<(f64, f64)>,
+    /// Scratch path shared by custom decoration spans.
+    decoration_path: BezPath,
 }
 
 impl GlyphPrepCache {
@@ -396,6 +398,7 @@ impl GlyphPrepCache {
             outline_cache: &mut self.outline_cache,
             hinting_cache: &mut self.hinting_cache,
             underline_exclusions: &mut self.underline_exclusions,
+            decoration_path: &mut self.decoration_path,
         }
     }
 
@@ -404,6 +407,7 @@ impl GlyphPrepCache {
         self.outline_cache.clear();
         self.hinting_cache.clear();
         self.underline_exclusions.clear();
+        self.decoration_path.truncate(0);
     }
 
     /// Maintain the glyph preparation caches.
@@ -421,6 +425,7 @@ pub struct GlyphPrepCacheMut<'a> {
     pub(crate) hinting_cache: &'a mut HintCache,
     /// Horizontal spans excluded from "ink-skipping" underlines.
     pub(crate) underline_exclusions: &'a mut Vec<(f64, f64)>,
+    decoration_path: &'a mut BezPath,
 }
 
 /// Determines whether atlas-backed glyph caching is available for a draw.
@@ -490,6 +495,22 @@ pub trait GlyphRunBackend<'a>: Sized {
         buffer: f32,
     ) where
         Glyphs: Iterator<Item = Glyph> + Clone;
+
+    /// Render custom paths for the visible spans of a decoration.
+    ///
+    /// See [`GlyphRunBuilder::render_decoration_with`].
+    fn render_decoration_with<Glyphs>(
+        self,
+        run: GlyphRun<'a>,
+        glyphs: Glyphs,
+        x_range: RangeInclusive<f32>,
+        baseline_y: f32,
+        offset: f32,
+        size: f32,
+        buffer: f32,
+        map: impl FnMut(Rect, &mut BezPath) -> bool,
+    ) where
+        Glyphs: Iterator<Item = Glyph> + Clone;
 }
 
 /// Helper struct for rendering a prepared glyph run.
@@ -498,6 +519,7 @@ pub struct GlyphRunRenderer<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> {
     prepared_run: PreparedGlyphRun<'a>,
     outline_cache: &'b mut OutlineCache,
     underline_span_cache: &'b mut Vec<(f64, f64)>,
+    decoration_path: &'b mut BezPath,
     glyph_iterator: Glyphs,
     atlas_cacher: AtlasCacher<'b>,
 }
@@ -959,10 +981,34 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
     ) {
         let paint = self.prepared_run.paint;
         let transform = self.prepared_run.transform;
-        self.decoration_spans(x_range, baseline_y, offset, size, buffer)
-            .for_each(|rect| {
-                renderer.fill(FillDraw::new(rect, paint).with_transform(transform));
-            });
+        let (spans, _) = self.decoration_spans(x_range, baseline_y, offset, size, buffer);
+        for rect in spans {
+            renderer.fill(FillDraw::new(rect, paint).with_transform(transform));
+        }
+    }
+
+    /// Like [`Self::render_decoration`], but fills the paths produced by `map`.
+    ///
+    /// See [`GlyphRunBuilder::render_decoration_with`] for the callback contract.
+    pub fn render_decoration_with(
+        &mut self,
+        x_range: RangeInclusive<f32>,
+        baseline_y: f32,
+        offset: f32,
+        size: f32,
+        buffer: f32,
+        renderer: &mut impl crate::DrawSink,
+        mut map: impl FnMut(Rect, &mut BezPath) -> bool,
+    ) {
+        let paint = self.prepared_run.paint;
+        let transform = self.prepared_run.transform;
+        let (spans, path) = self.decoration_spans(x_range, baseline_y, offset, size, buffer);
+        for rect in spans.filter(|rect| rect.width() > 0.0) {
+            path.truncate(0);
+            if map(rect, path) {
+                renderer.fill(FillDraw::new(&*path, paint).with_transform(transform));
+            }
+        }
     }
 
     fn decoration_spans<'c>(
@@ -972,7 +1018,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         offset: f32,
         size: f32,
         buffer: f32,
-    ) -> impl Iterator<Item = Rect> + 'c {
+    ) -> (impl Iterator<Item = Rect> + 'c, &'c mut BezPath) {
         let font_ref = self.prepared_run.font.as_skrifa();
         let outlines = font_ref.outline_glyphs();
 
@@ -1100,7 +1146,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
         let y1 = f64::from(baseline_y) + layout_y1;
 
         let mut state = Some((exclusions.drain(..), x0));
-        core::iter::from_fn(move || {
+        let spans = core::iter::from_fn(move || {
             let (iter, current_x) = state.as_mut()?;
             let Some((excl_start, excl_end)) = iter.next() else {
                 // Draw the trailing rectangle
@@ -1113,7 +1159,8 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             let rect = Rect::new(*current_x, y0, excl_start, y1);
             *current_x = excl_end;
             Some(rect)
-        })
+        });
+        (spans, self.decoration_path)
     }
 }
 
@@ -1208,6 +1255,7 @@ impl<'a> GlyphRun<'a> {
             glyph_iterator: glyphs,
             outline_cache: prep_cache.outline_cache,
             underline_span_cache: prep_cache.underline_exclusions,
+            decoration_path: prep_cache.decoration_path,
             atlas_cacher,
         }
     }
@@ -1272,6 +1320,30 @@ where
     {
         let GlyphRunBuilder { run, backend } = self;
         backend.render_decoration(run, glyphs, x_range, baseline_y, offset, size, buffer);
+    }
+
+    /// Optionally render custom paths for the spans of a decoration.
+    ///
+    /// `map` receives the decoration `Rect` in run coordinates and an empty, reusable path.
+    ///
+    /// A caller can mutate the reuseable path to augment how the decoration is drawn to achieve
+    /// wavy, curved, or pathed decoration.
+    ///
+    /// Returning false skips rendering this segment of decoration altogether.
+    pub fn render_decoration_with<Glyphs>(
+        self,
+        glyphs: Glyphs,
+        x_range: RangeInclusive<f32>,
+        baseline_y: f32,
+        offset: f32,
+        size: f32,
+        buffer: f32,
+        map: impl FnMut(Rect, &mut BezPath) -> bool,
+    ) where
+        Glyphs: Iterator<Item = Glyph> + Clone,
+    {
+        let GlyphRunBuilder { run, backend } = self;
+        backend.render_decoration_with(run, glyphs, x_range, baseline_y, offset, size, buffer, map);
     }
 }
 
