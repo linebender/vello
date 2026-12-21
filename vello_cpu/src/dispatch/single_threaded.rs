@@ -1,7 +1,6 @@
 // Copyright 2025 the Vello Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use crate::RasterizerSettings;
 use crate::coarse::CommandBucketer;
 use crate::coarse::depth::DepthBuffer;
 use crate::dispatch::Dispatcher;
@@ -11,6 +10,7 @@ use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::peniko::{BlendMode, Fill};
 use crate::record::RecordedFill;
 use crate::region::Regions;
+use crate::{PixelFormat, RasterizerSettings};
 use core::cell::RefCell;
 use vello_common::TargetInit;
 use vello_common::color::AlphaColor;
@@ -112,6 +112,7 @@ impl SingleThreadedDispatcher {
         let params = FineRenderParams {
             scene_size: (scene_width, scene_height),
             target_offset: settings.offset,
+            pixel_format: settings.pixel_format,
         };
 
         self.bucket_and_rasterize::<S, F>(
@@ -171,6 +172,7 @@ impl SingleThreadedDispatcher {
             resources,
             &mut regions,
             target_init,
+            params.pixel_format,
             root_is_blend_target,
         );
     }
@@ -181,6 +183,7 @@ impl SingleThreadedDispatcher {
         resources: FineResources<'_>,
         regions: &mut Regions<'_>,
         target_init: TargetInit<PremulColor>,
+        pixel_format: PixelFormat,
         root_is_blend_target: bool,
     ) {
         // TODO: Reuse fine and depth buffer across targets?
@@ -194,6 +197,7 @@ impl SingleThreadedDispatcher {
                 bucketer,
                 resources,
                 target_init,
+                pixel_format,
                 root_is_blend_target,
             );
         });
@@ -258,6 +262,7 @@ impl SingleThreadedDispatcher {
             let params = FineRenderParams {
                 scene_size: (width, height),
                 target_offset: (0, 0),
+                pixel_format: PixelFormat::Rgba8,
             };
 
             self.bucket_and_rasterize::<S, F>(

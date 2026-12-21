@@ -420,6 +420,7 @@ impl MultiThreadedDispatcher {
             let params = FineRenderParams {
                 scene_size: (scene_width, scene_height),
                 target_offset: settings.offset,
+                pixel_format: settings.pixel_format,
             };
 
             let mut regions = Regions::new(
@@ -448,6 +449,7 @@ impl MultiThreadedDispatcher {
                         &bucketer,
                         resources,
                         target_init,
+                        params.pixel_format,
                         self.recorder.root_is_blend_target,
                     );
                 });

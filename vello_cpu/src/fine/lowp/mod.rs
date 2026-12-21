@@ -13,6 +13,7 @@ mod compose;
 mod gradient;
 mod image;
 
+use crate::PixelFormat;
 use crate::filter::context::ScratchBuffer;
 use crate::filter::filter_lowp;
 use crate::fine::lowp::image::{BilinearImagePainter, PlainBilinearImagePainter};
@@ -279,25 +280,49 @@ impl<S: Simd> FineKernel<S> for U8Kernel {
     }
 
     #[simd]
-    fn pack(simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>) {
-        pack(simd, scratch, width, region);
+    fn pack(
+        simd: S,
+        scratch: &[Self::Numeric],
+        width: usize,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+    ) {
+        pack(simd, scratch, width, region, pixel_format);
     }
 
     #[simd]
-    fn unpack(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [Self::Numeric]) {
-        unpack(simd, region, width, scratch);
+    fn unpack(
+        simd: S,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+        width: usize,
+        scratch: &mut [Self::Numeric],
+    ) {
+        unpack(simd, region, pixel_format, width, scratch);
     }
 }
 
+/// Byte indices that swap the red and blue bytes of four RGBA8 pixels.
+const RED_BLUE_SWAPPED: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
+
 #[inline(always)]
-fn pack<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Region<'_>) {
+fn pack<S: Simd>(
+    simd: S,
+    scratch: &[u8],
+    width: usize,
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+) {
     let block_width = if region.height == Tile::HEIGHT {
         (width / Tile::WIDTH as usize) * Tile::WIDTH as usize
     } else {
         0
     };
     if block_width > 0 {
-        pack_block(simd, scratch, block_width, region);
+        match pixel_format {
+            PixelFormat::Rgba8 => pack_block::<S, false>(simd, scratch, block_width, region),
+            PixelFormat::Bgra8 => pack_block::<S, true>(simd, scratch, block_width, region),
+        }
     }
 
     let tail_width = width - block_width;
@@ -307,13 +332,20 @@ fn pack<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Region<'_>)
             block_width,
             tail_width,
             region,
+            pixel_format,
         );
     }
 }
 
 #[inline(always)]
-fn pack_block<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Region<'_>) {
+fn pack_block<S: Simd, const BGRA: bool>(
+    simd: S,
+    scratch: &[u8],
+    width: usize,
+    region: &mut Region<'_>,
+) {
     const CHUNK_LENGTH: usize = Tile::WIDTH as usize * TILE_HEIGHT_COMPONENTS;
+    let red_blue_swapped = u8x16::from_slice(simd, &RED_BLUE_SWAPPED);
 
     let [row0, row1, row2, row3] = region.areas();
     let row_len = width * COLOR_COMPONENTS;
@@ -328,9 +360,15 @@ fn pack_block<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Regio
     {
         let casted: &[u32; 16] = cast_slice::<u8, u32>(col).try_into().unwrap();
 
-        let [loaded_1, loaded_2, loaded_3, loaded_4] = simd
+        let [mut loaded_1, mut loaded_2, mut loaded_3, mut loaded_4] = simd
             .load_four_interleaved_u32x4(casted)
             .map(u32x4::to_bytes);
+        if BGRA {
+            loaded_1 = simd.swizzle_dyn_u8x16(loaded_1, red_blue_swapped);
+            loaded_2 = simd.swizzle_dyn_u8x16(loaded_2, red_blue_swapped);
+            loaded_3 = simd.swizzle_dyn_u8x16(loaded_3, red_blue_swapped);
+            loaded_4 = simd.swizzle_dyn_u8x16(loaded_4, red_blue_swapped);
+        }
 
         let (dest0, rest0) = row0.split_at_mut(Tile::WIDTH as usize * COLOR_COMPONENTS);
         let (dest1, rest1) = row1.split_at_mut(Tile::WIDTH as usize * COLOR_COMPONENTS);
@@ -350,7 +388,14 @@ fn pack_block<S: Simd>(simd: S, scratch: &[u8], width: usize, region: &mut Regio
 }
 
 #[inline(always)]
-fn pack_tail(scratch: &[u8], x: usize, width: usize, region: &mut Region<'_>) {
+fn pack_tail(
+    scratch: &[u8],
+    x: usize,
+    width: usize,
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+) {
+    let bgra = pixel_format == PixelFormat::Bgra8;
     for y in region.tile_rows() {
         let row = &mut region.row_mut(y)[x * COLOR_COMPONENTS..(x + width) * COLOR_COMPONENTS];
         for (dx, pixel) in row
@@ -361,25 +406,38 @@ fn pack_tail(scratch: &[u8], x: usize, width: usize, region: &mut Region<'_>) {
         {
             let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
             pixel.copy_from_slice(&scratch[idx..idx + COLOR_COMPONENTS]);
+            if bgra {
+                pixel.swap(0, 2);
+            }
         }
     }
 }
 
 #[inline(always)]
-fn unpack<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [u8]) {
+fn unpack<S: Simd>(
+    simd: S,
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+    width: usize,
+    scratch: &mut [u8],
+) {
     let block_width = if region.height == Tile::HEIGHT {
         width / Tile::WIDTH as usize * Tile::WIDTH as usize
     } else {
         0
     };
     if block_width > 0 {
-        unpack_block(simd, region, block_width, scratch);
+        match pixel_format {
+            PixelFormat::Rgba8 => unpack_block::<S, false>(simd, region, block_width, scratch),
+            PixelFormat::Bgra8 => unpack_block::<S, true>(simd, region, block_width, scratch),
+        }
     }
 
     let tail_width = width - block_width;
     if tail_width > 0 {
         unpack_tail(
             region,
+            pixel_format,
             block_width,
             tail_width,
             &mut scratch[block_width * TILE_HEIGHT_COMPONENTS..],
@@ -388,9 +446,15 @@ fn unpack<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut
 }
 
 #[inline(always)]
-fn unpack_block<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [u8]) {
+fn unpack_block<S: Simd, const BGRA: bool>(
+    simd: S,
+    region: &mut Region<'_>,
+    width: usize,
+    scratch: &mut [u8],
+) {
     let scratch: &mut [f32] = cast_slice_mut(&mut scratch[..width * TILE_HEIGHT_COMPONENTS]);
     const CHUNK_LENGTH: usize = 16;
+    let red_blue_swapped = u8x16::from_slice(simd, &RED_BLUE_SWAPPED);
 
     let [row0, row1, row2, row3] = region.areas();
     let row_len = width * COLOR_COMPONENTS;
@@ -408,10 +472,20 @@ fn unpack_block<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch
         let (src2, rest2) = row2.split_at(Tile::WIDTH as usize * COLOR_COMPONENTS);
         let (src3, rest3) = row3.split_at(Tile::WIDTH as usize * COLOR_COMPONENTS);
 
-        let r0 = f32x4::from_bytes(u8x16::from_slice(simd, src0));
-        let r1 = f32x4::from_bytes(u8x16::from_slice(simd, src1));
-        let r2 = f32x4::from_bytes(u8x16::from_slice(simd, src2));
-        let r3 = f32x4::from_bytes(u8x16::from_slice(simd, src3));
+        let mut b0 = u8x16::from_slice(simd, src0);
+        let mut b1 = u8x16::from_slice(simd, src1);
+        let mut b2 = u8x16::from_slice(simd, src2);
+        let mut b3 = u8x16::from_slice(simd, src3);
+        if BGRA {
+            b0 = simd.swizzle_dyn_u8x16(b0, red_blue_swapped);
+            b1 = simd.swizzle_dyn_u8x16(b1, red_blue_swapped);
+            b2 = simd.swizzle_dyn_u8x16(b2, red_blue_swapped);
+            b3 = simd.swizzle_dyn_u8x16(b3, red_blue_swapped);
+        }
+        let r0 = f32x4::from_bytes(b0);
+        let r1 = f32x4::from_bytes(b1);
+        let r2 = f32x4::from_bytes(b2);
+        let r3 = f32x4::from_bytes(b3);
         simd.store_four_interleaved_f32x4([r0, r1, r2, r3], col);
 
         row0 = rest0;
@@ -422,12 +496,23 @@ fn unpack_block<S: Simd>(simd: S, region: &mut Region<'_>, width: usize, scratch
 }
 
 #[inline(always)]
-fn unpack_tail(region: &mut Region<'_>, x: usize, width: usize, scratch: &mut [u8]) {
+fn unpack_tail(
+    region: &mut Region<'_>,
+    pixel_format: PixelFormat,
+    x: usize,
+    width: usize,
+    scratch: &mut [u8],
+) {
+    let bgra = pixel_format == PixelFormat::Bgra8;
     for y in region.tile_rows() {
         let row = &region.row_mut(y)[x * COLOR_COMPONENTS..(x + width) * COLOR_COMPONENTS];
         for (dx, pixel) in row.as_chunks::<COLOR_COMPONENTS>().0.iter().enumerate() {
             let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
-            scratch[idx..idx + COLOR_COMPONENTS].copy_from_slice(pixel);
+            let dest = &mut scratch[idx..idx + COLOR_COMPONENTS];
+            dest.copy_from_slice(pixel);
+            if bgra {
+                dest.swap(0, 2);
+            }
         }
     }
 }
@@ -679,10 +764,10 @@ mod tests {
             test_pack_unpack_roundtrip(
                 width,
                 |region, scratch| {
-                    simd.vectorize(|| pack_block(simd, scratch, usize::from(width), region));
+                    simd.vectorize(|| pack_block::<_, false>(simd, scratch, usize::from(width), region));
                 },
                 |region, scratch| {
-                    simd.vectorize(|| unpack_block(simd, region, usize::from(width), scratch));
+                    simd.vectorize(|| unpack_block::<_, false>(simd, region, usize::from(width), scratch));
                 },
             );
         });
@@ -695,10 +780,10 @@ mod tests {
             test_pack_unpack_roundtrip(
                 width,
                 |region, scratch| {
-                    simd.vectorize(|| pack(simd, scratch, usize::from(width), region));
+                    simd.vectorize(|| pack(simd, scratch, usize::from(width), region, PixelFormat::Rgba8));
                 },
                 |region, scratch| {
-                    simd.vectorize(|| unpack(simd, region, usize::from(width), scratch));
+                    simd.vectorize(|| unpack(simd, region, PixelFormat::Rgba8, usize::from(width), scratch));
                 },
             );
         });

@@ -13,6 +13,7 @@
 //! - Debugging and reference implementations
 //! - Platforms where SIMD f32 operations are well-optimized
 
+use crate::PixelFormat;
 use crate::filter::context::ScratchBuffer;
 use crate::filter::filter_highp;
 use crate::fine::FineKernel;
@@ -231,7 +232,14 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
         }
     }
 
-    fn pack(_simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>) {
+    fn pack(
+        _simd: S,
+        scratch: &[Self::Numeric],
+        width: usize,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+    ) {
+        let bgra = pixel_format == PixelFormat::Bgra8;
         for y in region.tile_rows() {
             let row = &mut region.row_mut(y)[..width * COLOR_COMPONENTS];
             // TODO: SIMDify
@@ -241,6 +249,7 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
                 .iter_mut()
                 .enumerate()
             {
+                let (r, b) = if bgra { (b, r) } else { (r, b) };
                 let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
                 let src = &scratch[idx..idx + COLOR_COMPONENTS];
                 *r = (src[0] * 255.0 + 0.5) as u8;
@@ -251,11 +260,19 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
         }
     }
 
-    fn unpack(_simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [Self::Numeric]) {
+    fn unpack(
+        _simd: S,
+        region: &mut Region<'_>,
+        pixel_format: PixelFormat,
+        width: usize,
+        scratch: &mut [Self::Numeric],
+    ) {
+        let bgra = pixel_format == PixelFormat::Bgra8;
         for y in region.tile_rows() {
             let row = &region.row_mut(y)[..width * COLOR_COMPONENTS];
             // TODO: SIMDify + multiply by 1.0/255.0 instead.
             for (dx, &[r, g, b, a]) in row.as_chunks::<COLOR_COMPONENTS>().0.iter().enumerate() {
+                let (r, b) = if bgra { (b, r) } else { (r, b) };
                 let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
                 scratch[idx] = r as f32 / 255.0;
                 scratch[idx + 1] = g as f32 / 255.0;
