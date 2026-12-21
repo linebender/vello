@@ -22,7 +22,7 @@ use crate::kurbo::Rect;
 use crate::kurbo::Vec2;
 use crate::kurbo::{self, Affine, BezPath, Diagonal2, Join, Line, ParamCurve as _, PathSeg, Shape};
 use crate::peniko::FontData;
-use crate::renderer::{fill_glyph, render_cached_glyph, stroke_glyph};
+use crate::renderer::{fill_glyph, render_cached_glyph, stroke_glyph, supports_atlas_caching};
 use crate::util::AffineExt;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -623,7 +623,13 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
             // also be assumed to be the case for any other potential backend.)
             // Therefore, we can calculate the relative paint transform for
             // the glyph by pre-concatenating it with the inverted outline transform.
-            let outline_cache_key = outline_cache_enabled.then(|| {
+            //
+            // The key does not hold the transform, so a glyph whose transform the atlas
+            // cannot serve (rotated, skewed, mirrored) must not probe it: it would hit
+            // the entry an upright run of the same glyph left there.
+            let outline_cache_key = (outline_cache_enabled
+                && supports_atlas_caching(&outline_transform, CachedGlyphType::Outline))
+            .then(|| {
                 let fractional_x = outline_transform.translation().x.fract() as f32;
                 GlyphCacheKey::new(
                     font_info.id,
