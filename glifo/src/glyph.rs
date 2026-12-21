@@ -989,7 +989,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
 
     /// Like [`Self::render_decoration`], but fills the paths produced by `map`.
     ///
-    /// See [`GlyphRunBuilder::render_decoration_with`] for the callback contract.
+    /// See [`GlyphRunBuilder::render_decoration_with`].
     pub fn render_decoration_with(
         &mut self,
         x_range: RangeInclusive<f32>,
