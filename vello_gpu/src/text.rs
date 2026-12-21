@@ -54,6 +54,12 @@ impl GlyphAtlasResources {
 }
 
 impl Resources {
+    /// Borrows the renderer's cached glyph outlines and hinting instances for
+    /// use by a custom [`glifo::GlyphRunBackend`]. Vello manages cache eviction.
+    pub fn glyph_prep_cache(&mut self) -> glifo::GlyphPrepCacheMut<'_> {
+        self.glyph_prep_cache.as_mut()
+    }
+
     fn ensure_glyph_resources(&mut self) {
         if self.glyph_resources.is_none() {
             let (atlas_width, atlas_height) = self.image_cache.atlas_manager().config().atlas_size;

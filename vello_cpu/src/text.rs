@@ -90,6 +90,12 @@ fn ensure_page(
 }
 
 impl Resources {
+    /// Borrows the renderer's cached glyph outlines and hinting instances for
+    /// use by a custom [`glifo::GlyphRunBackend`]. Vello manages cache eviction.
+    pub fn glyph_prep_cache(&mut self) -> glifo::GlyphPrepCacheMut<'_> {
+        self.glyph_prep_cache.as_mut()
+    }
+
     pub(crate) fn prepare_glyph_cache(&mut self, render_mode: RenderMode) {
         if self.glyph_resources.is_some() {
             self.sync_glyph_cache(render_mode);
