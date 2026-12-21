@@ -14,10 +14,12 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
+- `GlyphRunBuilder::render_decoration_with` and `GlyphRunRenderer::render_decoration_with` let callers shape or skip each visible span of a decoration after Glifo computes the gaps around glyphs.
 - `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself, and it can answer with `BitmapGlyphImage::Pending` to have the glyph drawn again once the image is ready.
 
 ### Changed
 
+- Implementors of `GlyphRunBackend` must now provide `render_decoration_with`. They can forward the callback to `GlyphRunRenderer::render_decoration_with`.
 - Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing.
 - Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. ([#2121][] by [@LaurenzV][])
 - Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. `DrawSink::fill` takes a `FillDraw` and replaces `set_transform`, `set_paint`, `set_paint_transform`, `fill_path` and `fill_rect`. `push_clip_layer` and `push_clip` take a `Clip` and a transform, `push_clip` replaces `push_clip_path` and `push_clip_rect`, and `pop_clip_path` has been renamed to `pop_clip`. `GlyphRenderer::stroke` takes a `StrokeDraw` and replaces `stroke_path`, and the state methods of `GlyphRenderer` have been removed. ([#2121][] by [@LaurenzV][])

@@ -20,7 +20,7 @@ use glifo::{
     GlyphRunBackend, ImageCache,
 };
 use peniko::BlendMode;
-use vello_common::kurbo::{Affine, Stroke};
+use vello_common::kurbo::{Affine, BezPath, Rect, Stroke};
 use vello_common::multi_atlas::{AtlasConfig, AtlasId};
 use vello_common::paint::ImageSource;
 use vello_common::peniko;
@@ -243,6 +243,24 @@ impl<'a> GlyphRunBackend<'a> for GpuGlyphRunBackend<'a> {
     {
         self.render_glyphs(run, glyphs, |glyph_run, scene| {
             glyph_run.render_decoration(x_range, baseline_y, offset, size, buffer, scene);
+        });
+    }
+
+    fn render_decoration_with<Glyphs>(
+        self,
+        run: glifo::GlyphRun<'a>,
+        glyphs: Glyphs,
+        x_range: RangeInclusive<f32>,
+        baseline_y: f32,
+        offset: f32,
+        size: f32,
+        buffer: f32,
+        map: impl FnMut(Rect, &mut BezPath) -> bool,
+    ) where
+        Glyphs: Iterator<Item = Glyph> + Clone,
+    {
+        self.render_glyphs(run, glyphs, |glyph_run, scene| {
+            glyph_run.render_decoration_with(x_range, baseline_y, offset, size, buffer, scene, map);
         });
     }
 }

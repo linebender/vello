@@ -1369,6 +1369,51 @@ fn glyphs_decoration_no_descenders(ctx: &mut impl Renderer, enable_caching: bool
     );
 }
 
+#[vello_test(width = 215, height = 55, glyph)]
+fn glyphs_decoration_custom_path(ctx: &mut impl Renderer, enable_caching: bool) {
+    let font_size = 32.0;
+    let (font, glyphs) = layout_glyphs_roboto("playground", font_size);
+    let transform = Affine::translate((8.0, 36.0)) * Affine::scale(1.25);
+    ctx.glyph_run(&font, BLACK, transform)
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .hint(false)
+        .fill_glyphs(glyphs.iter().copied())
+        .unwrap();
+
+    let x_end = glyphs.last().unwrap().x + font_size * 0.6;
+    let mut span = 0;
+    ctx.glyph_run(&font, REBECCA_PURPLE, transform)
+        .font_size(font_size)
+        .atlas_cache(enable_caching)
+        .hint(false)
+        .render_decoration_with(
+            glyphs.into_iter(),
+            0.0..=x_end,
+            0.0,
+            -2.0,
+            2.0,
+            3.0,
+            |rect, path| {
+                assert!(rect.width() > 0.0, "empty span before the first descender");
+                assert!(
+                    path.elements().is_empty(),
+                    "previous span's path was retained"
+                );
+                let mid = rect.center().x;
+                path.move_to((rect.x0, rect.y0));
+                path.quad_to((mid, rect.y0 + 6.0), (rect.x1, rect.y0));
+                path.line_to((rect.x1, rect.y1));
+                path.quad_to((mid, rect.y1 + 6.0), (rect.x0, rect.y1));
+                path.close_path();
+                span += 1;
+                // Discard the path between the descenders of 'y' and 'g'.
+                span != 2
+            },
+        );
+    assert_eq!(span, 3, "expected one span after each of 'p', 'y' and 'g'");
+}
+
 #[vello_test(width = 100, height = 150, glyph, gpu_tolerance = 1)]
 fn glyphs_decoration_transformed(ctx: &mut impl Renderer, enable_caching: bool) {
     let text = "Happy";
