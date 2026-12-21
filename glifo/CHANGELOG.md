@@ -28,6 +28,7 @@ This release has an [MSRV][] of 1.89.
 
 - PNG bitmap glyphs being decoded on every draw, even when they were already in the glyph atlas.
 - Skip-ink decorations ignoring each glyph's `y` position, so they cut gaps for glyphs raised above the line and drew through glyphs lowered into it.
+- A panic when a glyph's outline could not be drawn, for example from a malformed font. The glyph is now skipped and reported with `GlyphSkipReason::OutlineDrawFailed`.
 
 ## [0.6.0][] - 2026-12-07
 

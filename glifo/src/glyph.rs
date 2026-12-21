@@ -108,6 +108,8 @@ pub enum GlyphSkipReason {
     BitmapDecodeFailed,
     /// No renderable color, bitmap, or outline representation was found.
     NoRenderableRepresentation,
+    /// The glyph's outline could not be drawn, for example because the font data is malformed.
+    OutlineDrawFailed,
 }
 
 /// Supplies the decoded images of PNG bitmap glyphs.
@@ -877,7 +879,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                 continue;
             };
 
-            let glyph_type = create_outline_glyph(
+            let Some(glyph_type) = create_outline_glyph(
                 glyph.id,
                 font_info,
                 &mut outline_cache_session,
@@ -887,7 +889,15 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                 &outline,
                 hinting_instance,
                 normalized_coords,
-            );
+            ) else {
+                first_skipped.get_or_insert(SkippedGlyph {
+                    index,
+                    glyph,
+                    reason: GlyphSkipReason::OutlineDrawFailed,
+                });
+                skipped_count += 1;
+                continue;
+            };
 
             let relative_paint_transform = outline_draw_transform.inverse() * scene_paint_transform;
 
@@ -1035,7 +1045,7 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                 continue;
             };
 
-            let cached = outline_cache_session.get_or_insert(
+            let Some(cached) = outline_cache_session.get_or_insert(
                 glyph.id,
                 font_info,
                 scale_props.cache_size,
@@ -1043,7 +1053,9 @@ impl<'a, 'b, Glyphs: Iterator<Item = Glyph> + Clone> GlyphRunRenderer<'a, 'b, Gl
                 var_key,
                 &outline,
                 hinting_instance,
-            );
+            ) else {
+                continue;
+            };
 
             let glyph_dy = f64::from(glyph.y) - f64::from(baseline_y);
             let band_y0 = layout_y0 - glyph_dy;
@@ -1396,7 +1408,7 @@ fn create_outline_glyph<'a>(
     outline_glyph: &skrifa::outline::OutlineGlyph<'a>,
     hinting_instance: Option<&HintingInstance>,
     normalized_coords: &[skrifa::instance::NormalizedCoord],
-) -> GlyphType<'a> {
+) -> Option<GlyphType<'a>> {
     let cached = outline_cache.get_or_insert(
         glyph_id,
         font_info,
@@ -1405,13 +1417,13 @@ fn create_outline_glyph<'a>(
         VarLookupKey::new(normalized_coords),
         outline_glyph,
         hinting_instance,
-    );
+    )?;
 
-    GlyphType::Outline(GlyphOutline {
+    Some(GlyphType::Outline(GlyphOutline {
         path: Arc::clone(cached.path),
         bbox: cached.bbox,
         scale,
-    })
+    }))
 }
 
 struct GlyphScaleProperties {
@@ -2240,7 +2252,7 @@ impl<'a> OutlineCacheSession<'a> {
         var_key: VarLookupKey<'_>,
         outline_glyph: &skrifa::outline::OutlineGlyph<'_>,
         hinting_instance: Option<&HintingInstance>,
-    ) -> CachedOutline<'_> {
+    ) -> Option<CachedOutline<'_>> {
         let key = OutlineKey {
             glyph_id,
             font_id: font_info.id,
@@ -2258,10 +2270,10 @@ impl<'a> OutlineCacheSession<'a> {
             Entry::Occupied(mut entry) => {
                 entry.get_mut().serial = self.serial;
                 let entry = entry.into_mut();
-                CachedOutline {
+                Some(CachedOutline {
                     path: &entry.path,
                     bbox: entry.bbox,
-                }
+                })
             }
             Entry::Vacant(entry) => {
                 // Pop a drawing buffer from the free list (or create a new one).
@@ -2274,7 +2286,7 @@ impl<'a> OutlineCacheSession<'a> {
                 };
 
                 drawing_buf.reuse();
-                outline_glyph.draw(draw_settings, &mut drawing_buf).unwrap();
+                outline_glyph.draw(draw_settings, &mut drawing_buf).ok()?;
                 if embolden.amount != Diagonal2::new(0.0, 0.0) {
                     drawing_buf.path = kurbo::expand_path(
                         &drawing_buf.path,
@@ -2292,10 +2304,10 @@ impl<'a> OutlineCacheSession<'a> {
                     self.serial,
                 ));
                 *self.cached_count += 1;
-                CachedOutline {
+                Some(CachedOutline {
                     path: &entry.path,
                     bbox: entry.bbox,
-                }
+                })
             }
         }
     }
@@ -3026,6 +3038,57 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert_eq!(requests.get(), 1);
         assert_eq!(resources.glyph_atlas.drain_pending_uploads().count(), 1);
+    }
+
+    #[test]
+    fn malformed_outline_is_reported_instead_of_panicking() {
+        use skrifa::raw::{TableProvider, types::Tag};
+
+        // Point the last contour of `A` far past the end of its point data, so skrifa
+        // can load the glyph but fails to draw it.
+        let font = FontRef::new(ROBOTO_FONT).unwrap();
+        let glyph_id = font.charmap().map('A').unwrap();
+        let glyf = font
+            .table_directory()
+            .table_records()
+            .iter()
+            .find(|record| record.tag() == Tag::new(b"glyf"))
+            .unwrap()
+            .offset() as usize;
+        let start = glyf
+            + font
+                .loca(None)
+                .unwrap()
+                .get_raw(glyph_id.to_u32() as usize)
+                .unwrap() as usize;
+        let contours = usize::from(u16::from_be_bytes([
+            ROBOTO_FONT[start],
+            ROBOTO_FONT[start + 1],
+        ]));
+        let last_end_point = start + 10 + 2 * (contours - 1);
+        let mut data = ROBOTO_FONT.to_vec();
+        data[last_end_point..last_end_point + 2].copy_from_slice(&u16::MAX.to_be_bytes());
+
+        let font = FontData::new(Blob::new(Arc::new(data)), 0);
+        let glyph = Glyph {
+            id: glyph_id.to_u32(),
+            x: 0.0,
+            y: 0.0,
+        };
+        let mut resources = TestResources::default();
+
+        let result = try_draw_test_glyph(&font, glyph, false, Style::Fill, &mut resources, None);
+        assert_eq!(
+            result,
+            Err(GlyphRenderError {
+                first_skipped: SkippedGlyph {
+                    index: 0,
+                    glyph,
+                    reason: GlyphSkipReason::OutlineDrawFailed,
+                },
+                skipped_count: 1,
+            })
+        );
     }
 
     // The `CBDT` font has no outlines to fall back to.

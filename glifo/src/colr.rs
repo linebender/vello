@@ -100,7 +100,7 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
     fn get_outline(&mut self, glyph_id: GlyphId) -> Option<CachedOutline<'_>> {
         let outline_glyph = self.outline_glyphs.get(glyph_id)?;
 
-        Some(self.outline_cache.get_or_insert(
+        self.outline_cache.get_or_insert(
             glyph_id.to_u32(),
             self.colr_glyph.font_info,
             self.colr_glyph.font_info.upem,
@@ -108,7 +108,7 @@ impl<'a, 'b> ColrPainter<'a, 'b> {
             VarLookupKey::new(self.colr_glyph.location.coords()),
             &outline_glyph,
             None,
-        ))
+        )
     }
 
     fn palette_index_to_color(&self, palette_index: u16, alpha: f32) -> Option<AlphaColor<Srgb>> {
@@ -294,7 +294,7 @@ impl<'a, 'b> GlyphInfoExtractor<'a, 'b> {
     fn get_outline(&mut self, glyph_id: GlyphId) -> Option<CachedOutline<'_>> {
         let outline_glyph = self.outline_glyphs.get(glyph_id)?;
 
-        Some(self.outline_cache.get_or_insert(
+        self.outline_cache.get_or_insert(
             glyph_id.to_u32(),
             self.font_info,
             self.font_info.upem,
@@ -302,7 +302,7 @@ impl<'a, 'b> GlyphInfoExtractor<'a, 'b> {
             VarLookupKey::new(self.location.coords()),
             &outline_glyph,
             None,
-        ))
+        )
     }
 
     fn finish(self) -> ColrGlyphInfo {
