@@ -604,6 +604,28 @@ impl Renderer {
         self.override_image(&handle, None);
     }
 
+    /// Frees the image atlas, so it can shrink after a burst of large images.
+    ///
+    /// The atlas only grows while a `Renderer` lives. After this, the next render packs the images
+    /// it uses into an atlas sized for them and uploads them again. Registered textures
+    /// ([`override_image`](Self::override_image), [`register_texture`](Self::register_texture))
+    /// stay registered. Work already submitted keeps the old atlas alive until it completes.
+    pub fn reset_image_atlas(&mut self) {
+        if let Some(atlas) = self.image_atlas.take() {
+            self.engine.free_image(atlas);
+        }
+        self.resolver.clear_images();
+    }
+
+    /// Drops the intermediate buffers this renderer keeps for reuse between renders.
+    ///
+    /// The next render allocates them again, which costs about as much as the first render of a
+    /// new `Renderer` minus building its pipelines. Use this to release memory while idle.
+    /// Work already submitted keeps the buffers it uses alive until it completes.
+    pub fn release_buffer_pool(&mut self) {
+        self.engine.clear_buffer_pool();
+    }
+
     /// Reload the shaders. This should only be used during `vello` development
     #[cfg(feature = "hot_reload")]
     #[doc(hidden)] // End-users of Vello should not have `hot_reload` enabled.

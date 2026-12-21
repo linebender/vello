@@ -523,3 +523,177 @@ fn ebdt_glyphs_with_outlines() {
         .unwrap()
         .assert_mean_less_than(0.001);
 }
+
+fn solid_image(rgba: [u8; 4], side: u32) -> ImageData {
+    let pixels = usize::try_from(side * side).unwrap();
+    ImageData {
+        data: Blob::new(Arc::new(rgba.repeat(pixels))),
+        format: ImageFormat::Rgba8,
+        alpha_type: ImageAlphaType::Alpha,
+        width: side,
+        height: side,
+    }
+}
+
+fn read_rgba8(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
+    let (width, height) = (texture.width(), texture.height());
+    let padded_byte_width = (width * 4).next_multiple_of(256);
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("readback"),
+        size: u64::from(padded_byte_width) * u64::from(height),
+        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("readback copy"),
+    });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_byte_width),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    let (sender, receiver) = futures_intrusive::channel::shared::oneshot_channel();
+    slice.map_async(wgpu::MapMode::Read, move |v| sender.send(v).unwrap());
+    block_on_wgpu(device, receiver.receive())
+        .expect("map callback")
+        .expect("map readback");
+    let data = slice.get_mapped_range().unwrap();
+    let row = usize::try_from(width * 4).unwrap();
+    data.chunks(usize::try_from(padded_byte_width).unwrap())
+        .flat_map(|r| r[..row].as_chunks::<4>().0.to_vec())
+        .collect()
+}
+
+/// Test for <https://github.com/linebender/vello/issues/2173>
+///
+/// After [`vello::Renderer::reset_image_atlas`] and [`vello::Renderer::release_buffer_pool`],
+/// images (from bytes and from a registered texture) are uploaded again and draw as before.
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn renderer_draws_images_after_resetting_its_atlas_and_pool() {
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const CLEAR: [u8; 4] = [0, 0, 0, 0];
+    pollster::block_on(async {
+        let (width, height) = (64, 64);
+        let mut context = RenderContext::new();
+        let device_id = context.device(None).await.expect("compatible device");
+        let device_handle = &mut context.devices[device_id];
+        let device = &device_handle.device;
+        let queue = &device_handle.queue;
+        let mut renderer = vello::Renderer::new(
+            device,
+            RendererOptions {
+                num_init_threads: std::num::NonZeroUsize::new(1),
+                antialiasing_support: std::iter::once(AaConfig::Area).collect(),
+                ..RendererOptions::default()
+            },
+        )
+        .expect("create renderer");
+        let target = device.create_texture(&TextureDescriptor {
+            label: Some("release target"),
+            size: Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::STORAGE_BINDING | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let params = vello::RenderParams {
+            base_color: Color::from_rgba8(0, 0, 0, 0),
+            width,
+            height,
+            antialiasing_method: AaConfig::Area,
+        };
+
+        let large = solid_image(BLUE, 2048);
+        let small = solid_image(RED, 16);
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some("registered image"),
+            size: Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            &GREEN.repeat(16 * 16),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(16 * 4),
+                rows_per_image: None,
+            },
+            texture.size(),
+        );
+        let registered = renderer.register_texture(texture);
+        let brush =
+            |image: &ImageData| ImageBrush::new(image.clone()).with_quality(ImageQuality::Low);
+        let scene = |with_large: bool| {
+            let mut scene = Scene::new();
+            if with_large {
+                scene.draw_image(&brush(&large), Affine::scale(1.0 / 64.0));
+            }
+            scene.draw_image(
+                &brush(&small),
+                Affine::translate((32.0, 0.0)) * Affine::scale(2.0),
+            );
+            scene.draw_image(
+                &brush(&registered),
+                Affine::translate((32.0, 32.0)) * Affine::scale(2.0),
+            );
+            scene
+        };
+        let draw = |renderer: &mut vello::Renderer, with_large: bool| {
+            renderer
+                .render_to_texture(device, queue, &scene(with_large), &view, &params)
+                .expect("render scene");
+            let pixels = read_rgba8(device, queue, &target);
+            let at = |x: usize, y: usize| pixels[y * 64 + x];
+            (at(16, 16), at(48, 16), at(48, 48))
+        };
+
+        let expect = |renderer: &mut vello::Renderer, with_large: bool, when: &str| {
+            let blue = if with_large { BLUE } else { CLEAR };
+            assert_eq!(draw(renderer, with_large), (blue, RED, GREEN), "{when}");
+        };
+        expect(&mut renderer, true, "before resetting");
+        renderer.reset_image_atlas();
+        expect(&mut renderer, false, "after resetting the atlas");
+        renderer.release_buffer_pool();
+        expect(&mut renderer, true, "after releasing the pool");
+        renderer.reset_image_atlas();
+        renderer.release_buffer_pool();
+        expect(
+            &mut renderer,
+            true,
+            "after resetting the atlas and the pool",
+        );
+        renderer.reset_image_atlas();
+        renderer.reset_image_atlas();
+        expect(&mut renderer, false, "after resetting the atlas twice");
+        expect(&mut renderer, true, "the render after that");
+    });
+}
