@@ -198,7 +198,7 @@ impl RenderContext {
             wgpu::util::initialize_adapter_from_env_or_default(&self.instance, compatible_surface)
                 .await
                 .ok()?;
-        let limits = Limits::default();
+        let limits = Limits::default().or_worse_values_from(&adapter.limits());
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
