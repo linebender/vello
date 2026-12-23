@@ -1,6 +1,6 @@
 [package]
 name = "vello_gpu"
-version = "0.5.0"
+version = "0.6.0"
 description = "A GPU renderer for Vello with CPU-side preprocessing."
 categories = ["rendering", "graphics"]
 keywords = ["2d", "vector-graphics"]
