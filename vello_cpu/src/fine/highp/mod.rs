@@ -16,7 +16,7 @@
 use crate::filter::context::ScratchBuffer;
 use crate::filter::filter_highp;
 use crate::fine::FineKernel;
-use crate::fine::{COLOR_COMPONENTS, Painter, Splat4thExt, StripMask};
+use crate::fine::{COLOR_COMPONENTS, Painter, Splat4thExt, StripMask, TILE_HEIGHT_COMPONENTS};
 use crate::peniko::BlendMode;
 use crate::region::Region;
 use fearless_simd_macros::simd;
@@ -34,6 +34,62 @@ pub(crate) mod compose;
 /// The kernel for doing rendering using f32.
 #[derive(Clone, Copy, Debug)]
 pub struct F32Kernel;
+
+/// Converts 16 `f32` values via `(value * 255.0 + 0.5) as u8`.
+///
+/// Multiply and add are kept separate (rather than FMA) so rounding matches
+/// the scalar expression bit-for-bit on every `f32`.
+#[inline(always)]
+fn packed_bytes<S: Simd>(simd: S, values: &[f32], scale: f32x16<S>, half: f32x16<S>) -> u8x16<S> {
+    saturated_bytes(simd, f32x16::from_slice(simd, values) * scale + half)
+}
+
+/// Saturating `value as u8` for each lane, matching Rust's `as u8` cast for
+/// every `f32` (including NaN, negatives, subnormals, and values above 255).
+#[inline(always)]
+fn saturated_bytes<S: Simd>(simd: S, value: f32x16<S>) -> u8x16<S> {
+    let whole = value.to_int_precise::<i32x16<S>>();
+    let held = simd.min_i32x16(
+        simd.max_i32x16(whole, i32x16::splat(simd, 0)),
+        i32x16::splat(simd, 255),
+    );
+    let (low, high) = simd.split_u8x64(held.to_bytes());
+    let (p1, p2) = simd.split_u8x32(low);
+    let (p3, p4) = simd.split_u8x32(high);
+    #[cfg(target_endian = "little")]
+    let bytes = {
+        let first = simd.unzip_low_u8x16(p1, p2);
+        let second = simd.unzip_low_u8x16(p3, p4);
+        simd.unzip_low_u8x16(first, second)
+    };
+    #[cfg(target_endian = "big")]
+    let bytes = {
+        let first = simd.unzip_high_u8x16(p1, p2);
+        let second = simd.unzip_high_u8x16(p3, p4);
+        simd.unzip_high_u8x16(first, second)
+    };
+    bytes
+}
+
+#[inline(always)]
+fn pack_scalar(scratch: &[f32], width: usize, region: &mut Region<'_>) {
+    for y in region.tile_rows() {
+        let row = &mut region.row_mut(y)[..width * COLOR_COMPONENTS];
+        for (dx, [r, g, b, a]) in row
+            .as_chunks_mut::<COLOR_COMPONENTS>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
+            let src = &scratch[idx..idx + COLOR_COMPONENTS];
+            *r = (src[0] * 255.0 + 0.5) as u8;
+            *g = (src[1] * 255.0 + 0.5) as u8;
+            *b = (src[2] * 255.0 + 0.5) as u8;
+            *a = (src[3] * 255.0 + 0.5) as u8;
+        }
+    }
+}
 
 impl<S: Simd> FineKernel<S> for F32Kernel {
     type Numeric = f32;
@@ -231,24 +287,36 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
         }
     }
 
-    fn pack(_simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>) {
-        for y in region.tile_rows() {
-            let row = &mut region.row_mut(y)[..width * COLOR_COMPONENTS];
-            // TODO: SIMDify
-            for (dx, [r, g, b, a]) in row
-                .as_chunks_mut::<COLOR_COMPONENTS>()
-                .0
-                .iter_mut()
-                .enumerate()
-            {
-                let idx = COLOR_COMPONENTS * (Tile::HEIGHT as usize * dx + usize::from(y));
-                let src = &scratch[idx..idx + COLOR_COMPONENTS];
-                *r = (src[0] * 255.0 + 0.5) as u8;
-                *g = (src[1] * 255.0 + 0.5) as u8;
-                *b = (src[2] * 255.0 + 0.5) as u8;
-                *a = (src[3] * 255.0 + 0.5) as u8;
-            }
+    fn pack(simd: S, scratch: &[Self::Numeric], width: usize, region: &mut Region<'_>) {
+        // Without hardware SIMD vectors, writing directly into region rows avoids
+        // the intermediate buffer and is faster than running the chunked path.
+        if simd.level().is_fallback() {
+            pack_scalar(scratch, width, region);
+            return;
         }
+        const CHUNK: usize = 64;
+        simd.vectorize(
+            #[inline(always)]
+            || {
+                let scale = f32x16::splat(simd, 255.0);
+                let half = f32x16::splat(simd, 0.5);
+                let mut bytes = [0_u8; CHUNK * TILE_HEIGHT_COMPONENTS];
+                let mut x = 0;
+                while x < width {
+                    let wide = CHUNK.min(width - x);
+                    let len = wide * TILE_HEIGHT_COMPONENTS;
+                    let from = &scratch[x * TILE_HEIGHT_COMPONENTS..][..len];
+                    for (out, column) in bytes[..len]
+                        .chunks_exact_mut(TILE_HEIGHT_COMPONENTS)
+                        .zip(from.chunks_exact(TILE_HEIGHT_COMPONENTS))
+                    {
+                        packed_bytes(simd, column, scale, half).store_slice(out);
+                    }
+                    crate::fine::lowp::pack_at(simd, &bytes[..len], x, wide, region);
+                    x += wide;
+                }
+            },
+        );
     }
 
     fn unpack(_simd: S, region: &mut Region<'_>, width: usize, scratch: &mut [Self::Numeric]) {
@@ -467,4 +535,142 @@ fn extract_masks<S: Simd>(simd: S, masks: &[u8; 4]) -> f32x16<S> {
     let zip_low = res.zip_low(res);
 
     zip_low.zip_low(zip_low)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use vello_common::fearless_simd::{Level, dispatch};
+    use vello_common::geometry::RectU16;
+
+    fn edge_floats() -> Vec<f32> {
+        let mut out = vec![
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            f32::NAN,
+            f32::from_bits(0x7FC0_0001),
+            f32::from_bits(0xFFC0_0001),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            -0.5 / 255.0,
+            1.0,
+            1.5,
+            255.0,
+            1e10,
+            -1e10,
+            f32::MAX,
+            f32::MIN,
+        ];
+        // Both sides of every half-level rounding boundary.
+        for k in 0..=255_u16 {
+            let half = (f32::from(k) + 0.5) / 255.0;
+            out.push(half.next_down());
+            out.push(half);
+            out.push(half.next_up());
+        }
+        out
+    }
+
+    fn test_levels() -> Vec<Level> {
+        let mut levels = vec![Level::fallback()];
+        if let Some(detected) = Level::try_detect()
+            && !detected.is_fallback()
+        {
+            levels.push(detected);
+        }
+        levels
+    }
+
+    #[test]
+    fn pack_matches_scalar_on_edges_and_tails() {
+        let edges = edge_floats();
+        let widths = [1_u16, 2, 3, 4, 5, 7, 8, 15, 16, 17, 63, 64, 65, 129];
+
+        for level in test_levels() {
+            for height in 1..=Tile::HEIGHT {
+                for width in widths {
+                    let scratch_len = usize::from(width) * TILE_HEIGHT_COMPONENTS;
+                    let scratch: Vec<f32> = (0..scratch_len)
+                        .map(|i| {
+                            if i < edges.len() {
+                                edges[i]
+                            } else {
+                                // Deterministic mix of in-range and out-of-range floats.
+                                let state = (i as u32).wrapping_mul(2_654_435_761) ^ 0x9E37_79B9;
+                                if state & 7 == 0 {
+                                    f32::from_bits(state)
+                                } else {
+                                    (state & 0xFFFF) as f32 / 65535.0
+                                }
+                            }
+                        })
+                        .collect();
+
+                    let mut expected_pm = Pixmap::new(width, height);
+                    let mut actual_pm = Pixmap::new(width, height);
+                    {
+                        let mut pm = expected_pm.as_mut();
+                        let mut region = Region::new(&mut pm, RectU16::new(0, 0, width, height));
+                        pack_scalar(&scratch, usize::from(width), &mut region);
+                    }
+                    {
+                        let mut pm = actual_pm.as_mut();
+                        let mut region = Region::new(&mut pm, RectU16::new(0, 0, width, height));
+                        dispatch!(level, simd => {
+                            F32Kernel::pack(simd, &scratch, usize::from(width), &mut region);
+                        });
+                    }
+                    assert_eq!(
+                        actual_pm.data_as_u8_slice(),
+                        expected_pm.data_as_u8_slice(),
+                        "mismatch at level={level:?} width={width} height={height}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Exhaustive bit-exactness check over all 2^32 `f32` bit patterns.
+    /// Run with `cargo test --release -p vello_cpu packed_bytes_matches_scalar_for_all_f32 -- --ignored`.
+    #[test]
+    #[ignore = "exhaustive 2^32 f32 check; run with --release -- --ignored"]
+    fn packed_bytes_matches_scalar_for_all_f32() {
+        const BLOCK: usize = 1 << 16;
+        let mut values = vec![0.0_f32; BLOCK];
+        let mut actual = vec![0_u8; BLOCK];
+        let mut expected = vec![0_u8; BLOCK];
+
+        for level in test_levels() {
+            for chunk in 0_u32..(1_u32 << 16) {
+                let base = chunk << 16;
+                for (i, v) in values.iter_mut().enumerate() {
+                    *v = f32::from_bits(base | i as u32);
+                }
+                dispatch!(level, simd => simd.vectorize(
+                    #[inline(always)]
+                    || {
+                        let scale = f32x16::splat(simd, 255.0);
+                        let half = f32x16::splat(simd, 0.5);
+                        for (out, vals) in actual.chunks_exact_mut(16).zip(values.chunks_exact(16)) {
+                            packed_bytes(simd, vals, scale, half).store_slice(out);
+                        }
+                    },
+                ));
+                for (out, &v) in expected.iter_mut().zip(&values) {
+                    *out = (v * 255.0 + 0.5) as u8;
+                }
+                assert_eq!(
+                    actual, expected,
+                    "mismatch in block {chunk:#06x} at {level:?}"
+                );
+            }
+        }
+    }
 }
