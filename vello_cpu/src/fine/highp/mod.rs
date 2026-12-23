@@ -307,8 +307,10 @@ impl<S: Simd> FineKernel<S> for F32Kernel {
                     let len = wide * TILE_HEIGHT_COMPONENTS;
                     let from = &scratch[x * TILE_HEIGHT_COMPONENTS..][..len];
                     for (out, column) in bytes[..len]
-                        .chunks_exact_mut(TILE_HEIGHT_COMPONENTS)
-                        .zip(from.chunks_exact(TILE_HEIGHT_COMPONENTS))
+                        .as_chunks_mut::<TILE_HEIGHT_COMPONENTS>()
+                        .0
+                        .iter_mut()
+                        .zip(from.as_chunks::<TILE_HEIGHT_COMPONENTS>().0)
                     {
                         packed_bytes(simd, column, scale, half).store_slice(out);
                     }
@@ -658,7 +660,12 @@ mod tests {
                     || {
                         let scale = f32x16::splat(simd, 255.0);
                         let half = f32x16::splat(simd, 0.5);
-                        for (out, vals) in actual.chunks_exact_mut(16).zip(values.chunks_exact(16)) {
+                        for (out, vals) in actual
+                            .as_chunks_mut::<16>()
+                            .0
+                            .iter_mut()
+                            .zip(values.as_chunks::<16>().0)
+                        {
                             packed_bytes(simd, vals, scale, half).store_slice(out);
                         }
                     },
