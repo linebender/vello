@@ -14,20 +14,22 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself, and it can answer with `BitmapGlyphImage::Pending` to have the glyph drawn again once the image is ready.
+- `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself, and it can answer with `BitmapGlyphImage::Pending` to have the glyph drawn again once the image is ready. ([#2142][] by [@grebmeg][])
 
 ### Changed
 
-- Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing.
+- Breaking change: `GlyphSkipReason` is now `#[non_exhaustive]`, and has a `BitmapPending` variant for PNG bitmap glyphs whose image the `BitmapGlyphProvider` is still preparing. ([#2142][] by [@grebmeg][])
+- Breaking change: `GlyphRunBuilder`, `GlyphRun` and `GlyphRunRenderer` are no longer `Send` and `Sync`, since they can hold a `BitmapGlyphProvider`. ([#2142][] by [@grebmeg][])
 - Breaking change: `GlyphRunBuilder::stroke_glyphs`, `GlyphRunBackend::stroke_glyphs` and `GlyphRunRenderer::stroke_glyphs` take the stroke to use. `GlyphRunRenderer::stroke_adjustment` has been removed, since `stroke_glyphs` now applies it itself. ([#2121][] by [@LaurenzV][])
-- Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. `DrawSink::fill` takes a `FillDraw` and replaces `set_transform`, `set_paint`, `set_paint_transform`, `fill_path` and `fill_rect`. `push_clip_layer` and `push_clip` take a `Clip` and a transform, `push_clip` replaces `push_clip_path` and `push_clip_rect`, and `pop_clip_path` has been renamed to `pop_clip`. `GlyphRenderer::stroke` takes a `StrokeDraw` and replaces `stroke_path`, and the state methods of `GlyphRenderer` have been removed. ([#2121][] by [@LaurenzV][])
+- Breaking change: `DrawSink` and `GlyphRenderer` no longer keep drawing state. `DrawSink::fill` takes a `FillDraw` and replaces `set_transform`, `set_paint`, `set_paint_transform`, `fill_path` and `fill_rect`. `push_clip` takes a `Clip` and a transform and replaces `push_clip_path` and `push_clip_rect`, and `pop_clip_path` has been renamed to `pop_clip`. `GlyphRenderer::stroke` takes a `StrokeDraw` and replaces `stroke_path`, and the state methods of `GlyphRenderer` have been removed. ([#2121][] by [@LaurenzV][])
 - Breaking change: `GlyphRunBuilder::new` takes the paint of the run as a `PaintRef` instead of its paint transform. `AtlasPaint` has been removed, `AtlasCommand` records the paint and transform of each command, and `AtlasCommand::PopClipPath` has been renamed to `PopClip`. ([#2121][] by [@LaurenzV][])
 - Breaking change: `DrawSink` mirrors the COLR imaging model. `push_clip_layer` has been removed, `push_clip` and `pop_clip` are required, and `push_blend_layer` has been renamed to `push_layer`, with matching changes to `AtlasCommand`. ([#2166][] by [@LaurenzV][])
 
 ### Fixed
 
-- PNG bitmap glyphs being decoded on every draw, even when they were already in the glyph atlas.
-- Skip-ink decorations ignoring each glyph's `y` position, so they cut gaps for glyphs raised above the line and drew through glyphs lowered into it.
+- PNG bitmap glyphs being decoded on every draw, even when they were already in the glyph atlas. ([#2142][] by [@grebmeg][])
+- Skip-ink decorations ignoring each glyph's `y` position, so they cut gaps for glyphs raised above the line and drew through glyphs lowered into it. ([#2149][] by [@LaurenzV][])
+- Axis-aligned COLR glyphs being anti-aliased twice along edges shared by nested clip boxes. ([#2166][] by [@LaurenzV][])
 
 ## [0.6.0][] - 2026-12-07
 
@@ -140,6 +142,8 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#2102]: https://github.com/linebender/vello/pull/2102
 [#2121]: https://github.com/linebender/vello/pull/2121
 [#2127]: https://github.com/linebender/vello/pull/2127
+[#2142]: https://github.com/linebender/vello/pull/2142
+[#2149]: https://github.com/linebender/vello/pull/2149
 [#2166]: https://github.com/linebender/vello/pull/2166
 
 [Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.6.0...HEAD

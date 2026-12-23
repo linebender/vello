@@ -14,9 +14,9 @@ This release has an [MSRV][] of 1.89.
 
 ### Added
 
-- Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images.
-- Pixmap images that use pad extend, nearest or bilinear sampling, and no tint other than opacity are sampled with the GPU's texture sampler, and no longer require the `full_image_support` feature. This includes bitmap glyphs drawn without glyph atlas caching.
-- The WebGL renderer can draw to an `OffscreenCanvas`, including in Web Workers. `WebGlRenderer::new`, `new_with`, `begin` and `begin_with` accept any `WebGlCanvas`, which is implemented for `HtmlCanvasElement` and `OffscreenCanvas`, and `WebGlRenderer::begin_with_precompiled` accepts shaders that `compileVelloShaders` compiled on either canvas.
+- Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images. ([#2143][] by [@grebmeg][])
+- Pixmap images that use pad extend, nearest or bilinear sampling, and no tint other than opacity are sampled with the GPU's texture sampler, and no longer require the `full_image_support` feature. This includes bitmap glyphs drawn without glyph atlas caching. ([#2148][] by [@grebmeg][])
+- The WebGL renderer can draw to an `OffscreenCanvas`, including in Web Workers. `WebGlRenderer::new`, `new_with`, `begin` and `begin_with` accept any `WebGlCanvas`, which is implemented for `HtmlCanvasElement` and `OffscreenCanvas`, and `WebGlRenderer::begin_with_precompiled` accepts shaders that `compileVelloShaders` compiled on either canvas. ([#2171][] by [@grebmeg][])
 
 ### Changed
 
@@ -33,6 +33,7 @@ This release has an [MSRV][] of 1.89.
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
 - `ClearSettings::Rects` uses the unquantized premultiplied color, as `ClearSettings::Viewport` does, instead of an 8-bit approximation. ([#2154][] by [@AdrianEddy][])
+- Negative filter offsets that end in half a pixel are rounded away from zero, as in Vello CPU, instead of towards it. ([#2141][] by [@waywardmonkeys][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -532,8 +533,12 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2108]: https://github.com/linebender/vello/pull/2108
 [#2113]: https://github.com/linebender/vello/pull/2113
 [#2121]: https://github.com/linebender/vello/pull/2121
+[#2141]: https://github.com/linebender/vello/pull/2141
+[#2143]: https://github.com/linebender/vello/pull/2143
+[#2148]: https://github.com/linebender/vello/pull/2148
 [#2150]: https://github.com/linebender/vello/pull/2150
 [#2154]: https://github.com/linebender/vello/pull/2154
+[#2171]: https://github.com/linebender/vello/pull/2171
 
 [Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
