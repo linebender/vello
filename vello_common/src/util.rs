@@ -132,10 +132,24 @@ where
     }
 }
 
+/// Perform a normalized multiplication for a SIMD vector of `u8` values.
+#[inline(always)]
+pub fn normalized_mul_u8<S, V>(a: V, b: V) -> <V::Widened as SimdCombine<S>>::Combined
+where
+    S: Simd,
+    V: SimdWiden<S>,
+    V::Widened: SimdCombine<S>,
+    <V::Widened as SimdCombine<S>>::Combined: Div255Ext,
+{
+    let a = widen(a);
+    let b = widen(b);
+    (a * b).div_255()
+}
+
 /// Perform a normalized multiplication for a SIMD vector of `u8` values,
 /// rounded to the nearest integer.
 #[inline(always)]
-pub fn normalized_mul_u8<S, V>(a: V, b: V) -> <V::Widened as SimdCombine<S>>::Combined
+pub fn normalized_mul_u8_round<S, V>(a: V, b: V) -> <V::Widened as SimdCombine<S>>::Combined
 where
     S: Simd,
     V: SimdWiden<S>,

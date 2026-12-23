@@ -5,7 +5,7 @@ use crate::peniko::ImageQuality;
 use vello_common::encode::EncodedImage;
 use vello_common::fearless_simd::{f32x4, prelude::*, u8x32};
 use vello_common::math::FloatExt;
-use vello_common::util::{narrow, normalized_mul_u8};
+use vello_common::util::{narrow, normalized_mul_u8_round};
 
 pub(crate) mod scalar {
     /// Perform an approximate division by 255.
@@ -126,7 +126,7 @@ pub(crate) trait NormalizedMulExt {
 impl<S: Simd> NormalizedMulExt for u8x32<S> {
     #[inline(always)]
     fn normalized_mul(self, other: Self) -> Self {
-        narrow(normalized_mul_u8(self, other))
+        narrow(normalized_mul_u8_round(self, other))
     }
 }
 

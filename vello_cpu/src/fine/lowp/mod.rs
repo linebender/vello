@@ -34,7 +34,7 @@ use vello_common::mask::OwnedMask;
 use vello_common::paint::{PremulColor, Tint, TintMode};
 use vello_common::pixmap::Pixmap;
 use vello_common::tile::Tile;
-use vello_common::util::{narrow, normalized_mul_u8};
+use vello_common::util::{narrow, normalized_mul_u8_round as normalized_mul_u8};
 
 /// The kernel for doing rendering using u8/u16.
 #[derive(Clone, Copy, Debug)]
@@ -444,7 +444,7 @@ mod fill {
     use crate::peniko::{BlendMode, Mix};
     use fearless_simd_macros::simd;
     use vello_common::fearless_simd::*;
-    use vello_common::util::{narrow, normalized_mul_u8};
+    use vello_common::util::{narrow, normalized_mul_u8_round as normalized_mul_u8};
 
     /// Applies blend mode compositing to a buffer without per-pixel masks.
     #[simd]
