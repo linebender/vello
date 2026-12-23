@@ -22,7 +22,7 @@ use crate::fine::{
 use crate::peniko::BlendMode;
 use crate::region::Region;
 use crate::util::NormalizedMulExt;
-use crate::util::scalar::div_255;
+use crate::util::scalar::div_255_round;
 use bytemuck::{cast_slice, cast_slice_mut};
 use core::iter;
 use fearless_simd_macros::simd;
@@ -34,7 +34,7 @@ use vello_common::mask::OwnedMask;
 use vello_common::paint::{PremulColor, Tint, TintMode};
 use vello_common::pixmap::Pixmap;
 use vello_common::tile::Tile;
-use vello_common::util::{narrow, normalized_mul_u8};
+use vello_common::util::{narrow, normalized_mul_u8_round as normalized_mul_u8};
 
 /// The kernel for doing rendering using u8/u16.
 #[derive(Clone, Copy, Debug)]
@@ -258,14 +258,14 @@ impl<S: Simd> FineKernel<S> for U8Kernel {
                 let iter = alpha_iter.map(|a1| {
                     let a2 = mask_iter.next().unwrap();
                     [
-                        div_255(a1[0] as u16 * a2[0] as u16) as u8,
-                        div_255(a1[1] as u16 * a2[1] as u16) as u8,
-                        div_255(a1[2] as u16 * a2[2] as u16) as u8,
-                        div_255(a1[3] as u16 * a2[3] as u16) as u8,
-                        div_255(a1[4] as u16 * a2[4] as u16) as u8,
-                        div_255(a1[5] as u16 * a2[5] as u16) as u8,
-                        div_255(a1[6] as u16 * a2[6] as u16) as u8,
-                        div_255(a1[7] as u16 * a2[7] as u16) as u8,
+                        div_255_round(a1[0] as u16 * a2[0] as u16) as u8,
+                        div_255_round(a1[1] as u16 * a2[1] as u16) as u8,
+                        div_255_round(a1[2] as u16 * a2[2] as u16) as u8,
+                        div_255_round(a1[3] as u16 * a2[3] as u16) as u8,
+                        div_255_round(a1[4] as u16 * a2[4] as u16) as u8,
+                        div_255_round(a1[5] as u16 * a2[5] as u16) as u8,
+                        div_255_round(a1[6] as u16 * a2[6] as u16) as u8,
+                        div_255_round(a1[7] as u16 * a2[7] as u16) as u8,
                     ]
                 });
                 alpha_fill::blend(simd, dest, src, blend_mode, iter);
@@ -444,7 +444,7 @@ mod fill {
     use crate::peniko::{BlendMode, Mix};
     use fearless_simd_macros::simd;
     use vello_common::fearless_simd::*;
-    use vello_common::util::{narrow, normalized_mul_u8};
+    use vello_common::util::{narrow, normalized_mul_u8_round as normalized_mul_u8};
 
     /// Applies blend mode compositing to a buffer without per-pixel masks.
     #[simd]
@@ -616,14 +616,16 @@ mod alpha_fill {
         let bg_v = u8x32::from_slice(s, dest);
         let mask_v = u64x2::splat(s, u64::from_ne_bytes(*masks)).to_bytes();
 
-        let src_a_mask_a = (src_a.widen().0 * mask_v.widen().0).div_255_exact();
+        // Rounding `src_a * mask` keeps `bg * inv + src * mask` in [64898, 65152]
+        // for opaque destinations, so `div_255_round` never overflows or drops below 255.
+        let src_a_mask_a = (src_a.widen().0 * mask_v.widen().0).div_255_round();
         let inv_src_a_mask_a = !s.narrow_u16x8(src_a_mask_a, u16x8::splat(s, 0));
 
         let bg = widen(bg_v);
         let inv = widen(expand_alphas(s, inv_src_a_mask_a));
         let src = widen(src_c);
         let mask = widen(expand_alphas(s, mask_v));
-        let result = (bg * inv + src * mask).div_255();
+        let result = (bg * inv + src * mask).div_255_round();
         let res = narrow(result);
 
         res.store_slice(dest);

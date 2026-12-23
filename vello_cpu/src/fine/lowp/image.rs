@@ -98,9 +98,9 @@ impl<S: Simd> Iterator for BilinearImagePainter<'_, S> {
         let p01 = widen(sample(self.simd, &self.data, x_pos1, y_pos2));
         let p11 = widen(sample(self.simd, &self.data, x_pos2, y_pos2));
 
-        let ip1 = (p00 * fx_inv + p10 * fx).div_255();
-        let ip2 = (p01 * fx_inv + p11 * fx).div_255();
-        let res = narrow((ip1 * fy_inv + ip2 * fy).div_255());
+        let ip1 = (p00 * fx_inv + p10 * fx).div_255_round();
+        let ip2 = (p01 * fx_inv + p11 * fx).div_255_round();
+        let res = narrow((ip1 * fy_inv + ip2 * fy).div_255_round());
 
         self.data.cur_pos += self.data.image.x_advance;
 
@@ -228,9 +228,9 @@ impl<S: Simd> Iterator for PlainBilinearImagePainter<'_, S> {
         let p11 = widen(sample(self.simd, &self.data, x_pos2, self.y_pos2));
 
         // Bilinear interpolation
-        let ip1 = (p00 * fx_inv + p10 * fx).div_255();
-        let ip2 = (p01 * fx_inv + p11 * fx).div_255();
-        let res = narrow((ip1 * self.fy_inv + ip2 * self.fy).div_255());
+        let ip1 = (p00 * fx_inv + p10 * fx).div_255_round();
+        let ip2 = (p01 * fx_inv + p11 * fx).div_255_round();
+        let res = narrow((ip1 * self.fy_inv + ip2 * self.fy).div_255_round());
 
         self.cur_x_pos += self.advance;
 

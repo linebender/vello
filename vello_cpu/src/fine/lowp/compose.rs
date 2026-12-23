@@ -50,7 +50,7 @@ impl ComposeExt for BlendMode {
             let alpha_mask_inv = 255 - alpha_mask;
             let p1 = widen(alpha_mask) * widen(res);
             let p2 = widen(alpha_mask_inv) * widen(bg_c);
-            res = narrow((p1 + p2).div_255());
+            res = narrow((p1 + p2).div_255_round());
         }
 
         res

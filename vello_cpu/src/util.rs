@@ -5,7 +5,7 @@ use crate::peniko::ImageQuality;
 use vello_common::encode::EncodedImage;
 use vello_common::fearless_simd::{f32x4, prelude::*, u8x32};
 use vello_common::math::FloatExt;
-use vello_common::util::{narrow, normalized_mul_u8};
+use vello_common::util::{narrow, normalized_mul_u8_round};
 
 pub(crate) mod scalar {
     /// Perform an approximate division by 255.
@@ -28,6 +28,7 @@ pub(crate) mod scalar {
     /// - Within the allowed range for `val`, rounding errors do not appear for values divisible by 255, i.e. any call `div_255(val * 255)` will always yield `val`.
     /// - If there is a discrepancy, this division will always yield a value 1 higher than the original.
     /// - This holds for values of `val` up to and including `65279`. You should not call this function with higher values.
+    #[allow(dead_code, reason = "documents the scalar version of `div_255`")]
     #[inline(always)]
     pub(crate) const fn div_255(val: u16) -> u16 {
         debug_assert!(
@@ -35,6 +36,17 @@ pub(crate) mod scalar {
             "the properties of `div_255` do not hold for values of `65280` or greater"
         );
         (val + 255) >> 8
+    }
+
+    /// Divide by 255 rounded to the nearest integer (`round(val / 255)`), for values up to `65152`.
+    #[inline(always)]
+    pub(crate) const fn div_255_round(val: u16) -> u16 {
+        debug_assert!(
+            val <= 65152,
+            "`div_255_round` overflows for values greater than `65152`"
+        );
+        let v = val + 128;
+        (v + (v >> 8)) >> 8
     }
 
     /// Perform an exact division by 255.
@@ -54,7 +66,7 @@ pub(crate) mod scalar {
 
     #[cfg(test)]
     mod tests {
-        use crate::util::scalar::{div_255, div_255_exact};
+        use crate::util::scalar::{div_255, div_255_exact, div_255_round};
 
         #[test]
         fn div_255_properties() {
@@ -82,6 +94,28 @@ pub(crate) mod scalar {
                 assert_eq!(div_255_exact(i), i / 255);
             }
         }
+
+        #[test]
+        fn div_255_round_matches_nearest_integer() {
+            for i in 0_u16..=65152 {
+                assert_eq!(u32::from(div_255_round(i)), (u32::from(i) * 2 + 255) / 510);
+            }
+        }
+
+        #[test]
+        fn masked_src_over_preserves_opaque_dest() {
+            // For opaque bg (255), rounding src_a * mask keeps the combined
+            // numerator within [64898, 65152], which always rounds to 255.
+            for src_a in 0_u16..=255 {
+                for mask in 0_u16..=255 {
+                    let eff = div_255_round(src_a * mask);
+                    let inv = 255 - eff;
+                    let sum = 255 * inv + src_a * mask;
+                    assert!(sum <= 65152, "overflow for src_a={src_a}, mask={mask}");
+                    assert_eq!(div_255_round(sum), 255);
+                }
+            }
+        }
     }
 }
 
@@ -92,7 +126,7 @@ pub(crate) trait NormalizedMulExt {
 impl<S: Simd> NormalizedMulExt for u8x32<S> {
     #[inline(always)]
     fn normalized_mul(self, other: Self) -> Self {
-        narrow(normalized_mul_u8(self, other))
+        narrow(normalized_mul_u8_round(self, other))
     }
 }
 
