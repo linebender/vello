@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+## [0.6.0][] - 2026-12-23
+
+This release has an [MSRV][] of 1.89.
+
 ### Added
 
 - Support for pixmap images (`ImageSource::Pixmap`), which are uploaded into the renderer's image atlas when a scene draws them. Rendering fails with `RenderError::PixmapAtlasAllocation` if a pixmap doesn't fit into the atlas. This also lets bitmap glyphs be drawn without glyph atlas caching, and with transforms that the glyph atlas doesn't support. External textures remain the faster choice for other images. ([#2143][] by [@grebmeg][])
@@ -540,7 +544,8 @@ See also the [vello_cpu 0.0.4](../vello_cpu/CHANGELOG.md#004---2025-10-17) and [
 [#2154]: https://github.com/linebender/vello/pull/2154
 [#2171]: https://github.com/linebender/vello/pull/2171
 
-[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/sparse-strips-v0.6.0...HEAD
+[0.6.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.5.0...sparse-strips-v0.6.0
 [0.5.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.4.0...sparse-strips-v0.5.0
 [0.4.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.3.0...sparse-strips-v0.4.0
 [0.3.0]: https://github.com/linebender/vello/compare/sparse-strips-v0.2.0...sparse-strips-v0.3.0

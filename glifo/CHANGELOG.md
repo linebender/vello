@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+## [0.7.0][] - 2026-12-23
+
+This release has an [MSRV][] of 1.89.
+
 ### Added
 
 - `BitmapGlyphProvider`, set with `GlyphRunBuilder::bitmap_provider`, which supplies the decoded images of PNG bitmap glyphs. Hosts can use it to draw such glyphs without the `png` feature, for example with a platform image decoder, or to reuse images they have already decoded. Glifo asks it before decoding a PNG itself, and it can answer with `BitmapGlyphImage::Pending` to have the glyph drawn again once the image is ready. ([#2142][] by [@grebmeg][])
@@ -146,7 +150,8 @@ Glifo moved to the Vello repo in [#1539][] and was prepared for release by [@con
 [#2149]: https://github.com/linebender/vello/pull/2149
 [#2166]: https://github.com/linebender/vello/pull/2166
 
-[Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.6.0...HEAD
+[Unreleased]: https://github.com/linebender/vello/compare/glifo-v0.7.0...HEAD
+[0.7.0]: https://github.com/linebender/vello/compare/glifo-v0.6.0...glifo-v0.7.0
 [0.6.0]: https://github.com/linebender/vello/compare/glifo-v0.5.0...glifo-v0.6.0
 [0.5.0]: https://github.com/linebender/vello/compare/glifo-v0.4.0...glifo-v0.5.0
 [0.4.0]: https://github.com/linebender/vello/compare/glifo-v0.3.0...glifo-v0.4.0
