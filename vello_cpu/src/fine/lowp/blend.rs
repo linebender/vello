@@ -212,7 +212,7 @@ fn hard_light_inner<S: Simd>(src_c: u8x32<S>, bg_c: u8x32<S>, condition: u8x32<S
         multiply,
         screen,
     );
-    let res = (base + blended).div_255();
+    let res = (base + blended).div_255_round();
 
     saturating_narrow(res)
 }

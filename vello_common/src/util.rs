@@ -55,6 +55,9 @@ pub trait Div255Ext: private::Sealed {
 
     /// Divide by 255 with the same result as an integer division, for values below `65280`.
     fn div_255_exact(self) -> Self;
+
+    /// Divide by 255 rounded to the nearest integer (`round(val / 255)`), for values up to `65152`.
+    fn div_255_round(self) -> Self;
 }
 
 mod private {
@@ -121,9 +124,16 @@ where
     fn div_255_exact(self) -> Self {
         (self + (self >> 8_u32) + 1_u16) >> 8_u32
     }
+
+    #[inline(always)]
+    fn div_255_round(self) -> Self {
+        let v = self + 128_u16;
+        (v + (v >> 8_u32)) >> 8_u32
+    }
 }
 
-/// Perform a normalized multiplication for a SIMD vector of `u8` values.
+/// Perform a normalized multiplication for a SIMD vector of `u8` values,
+/// rounded to the nearest integer.
 #[inline(always)]
 pub fn normalized_mul_u8<S, V>(a: V, b: V) -> <V::Widened as SimdCombine<S>>::Combined
 where
@@ -134,7 +144,7 @@ where
 {
     let a = widen(a);
     let b = widen(b);
-    (a * b).div_255()
+    (a * b).div_255_round()
 }
 
 /// Check if an affine transform is a pure integer translation.
