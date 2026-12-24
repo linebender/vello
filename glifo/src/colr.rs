@@ -16,6 +16,9 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Debug;
+use core::iter;
+#[cfg(not(feature = "std"))]
+use core_maths::CoreFloat as _;
 use peniko::{LinearGradientPosition, RadialGradientPosition, SweepGradientPosition};
 use skrifa::color::{Brush, ColorPainter, ColorStop, CompositeMode, Transform};
 use skrifa::instance::LocationRef;
@@ -396,27 +399,29 @@ impl ColorPainter for ColrPainter<'_, '_> {
                 color_stops,
                 extend,
             } => {
-                // TODO: Radial gradients with negative r0.
-
                 let p0 = convert_point(c0);
                 let p1 = convert_point(c1);
                 let extend = convert_extend(extend);
                 let stops = self.convert_stops(color_stops);
 
-                if r1 <= 0.0 || stops.len() == 1 {
+                if stops.len() == 1 {
                     self.fill_solid(fill_rect, stops[0].color.to_alpha_color());
 
                     return;
                 }
 
+                let position = RadialGradientPosition {
+                    start_center: p0,
+                    start_radius: r0,
+                    end_center: p1,
+                    end_radius: r1,
+                };
+                let Some((position, stops)) = remove_negative_radii(position, stops, extend) else {
+                    return;
+                };
+
                 let grad = Gradient {
-                    kind: RadialGradientPosition {
-                        start_center: p0,
-                        start_radius: r0,
-                        end_center: p1,
-                        end_radius: r1,
-                    }
-                    .into(),
+                    kind: position.into(),
                     stops,
                     extend,
                     ..Default::default()
@@ -530,6 +535,117 @@ impl ColorPainter for GlyphInfoExtractor<'_, '_> {
     }
 
     fn pop_layer(&mut self) {}
+}
+
+/// Rewrite a radial gradient so that neither of its radii is negative.
+///
+/// Skrifa normalizes the color line to `0.0..=1.0`, which can move the start or end circle past
+/// the tip, i.e. the position on the color line where the radius is zero. Nothing is painted
+/// beyond the tip, but Vello doesn't accept negative radii.
+///
+/// Instead of `0.0..=1.0`, the returned gradient covers another section of length 1 of the same
+/// color line, on the side of the tip where the radius is positive.
+///
+/// Returns `None` if the radius is negative everywhere, in which case nothing should be painted.
+fn remove_negative_radii(
+    position: RadialGradientPosition,
+    stops: ColorStops,
+    extend: Extend,
+) -> Option<(RadialGradientPosition, ColorStops)> {
+    let RadialGradientPosition {
+        start_center: c0,
+        start_radius: r0,
+        end_center: c1,
+        end_radius: r1,
+    } = position;
+
+    if r0 >= 0.0 && r1 >= 0.0 {
+        return Some((position, stops));
+    }
+
+    let d_radius = r1 - r0;
+
+    if d_radius == 0.0 {
+        return None;
+    }
+
+    let grows = d_radius > 0.0;
+    let tip = -r0 / d_radius;
+
+    let (start, stops) = match extend {
+        // Cut off the color line at the tip.
+        Extend::Pad => {
+            let start = if grows { tip } else { tip - 1.0 };
+
+            (start, cut_stops(&stops, tip, grows))
+        }
+        // The stops stay the same if we move by a multiple of the period.
+        Extend::Repeat | Extend::Reflect => {
+            let period = if extend == Extend::Reflect { 2.0 } else { 1.0 };
+            let start = if grows {
+                (tip / period).ceil() * period
+            } else {
+                ((tip - 1.0) / period).floor() * period
+            };
+
+            (start, stops)
+        }
+    };
+
+    let center_at = |t: f32| c0.lerp(c1, f64::from(t));
+    // The radius at the tip might not be exactly zero due to rounding.
+    let radius_at = |t: f32| (r0 + d_radius * t).max(0.0);
+
+    Some((
+        RadialGradientPosition {
+            start_center: center_at(start),
+            start_radius: radius_at(start),
+            end_center: center_at(start + 1.0),
+            end_radius: radius_at(start + 1.0),
+        },
+        stops,
+    ))
+}
+
+/// Return the stops for the section of a padded color line that starts at `tip` if the radius
+/// `grows`, and ends at `tip` otherwise. The section has a length of 1.
+fn cut_stops(stops: &[peniko::ColorStop], tip: f32, grows: bool) -> ColorStops {
+    let split = stops.partition_point(|s| s.offset < tip || (grows && s.offset == tip));
+    let left = stops[split.saturating_sub(1)];
+    let right = stops[split.min(stops.len() - 1)];
+
+    let tip_color = if left.offset == right.offset {
+        left.color
+    } else {
+        let t = (tip - left.offset) / (right.offset - left.offset);
+        let left = left.color.to_alpha_color::<Srgb>();
+        let right = right.color.to_alpha_color::<Srgb>();
+
+        DynamicColor::from_alpha_color(left.lerp_rect(right, t))
+    };
+
+    let (start, first, kept, last) = if grows {
+        (
+            tip,
+            tip_color,
+            &stops[split..],
+            stops[stops.len() - 1].color,
+        )
+    } else {
+        (tip - 1.0, stops[0].color, &stops[..split], tip_color)
+    };
+
+    let stop = |offset, color| peniko::ColorStop { offset, color };
+
+    ColorStops(
+        iter::once(stop(0.0, first))
+            .chain(
+                kept.iter()
+                    .map(|s| stop((s.offset - start).clamp(0.0, 1.0), s.color)),
+            )
+            .chain(iter::once(stop(1.0, last)))
+            .collect(),
+    )
 }
 
 fn convert_composite_mode(composite_mode: CompositeMode) -> BlendMode {

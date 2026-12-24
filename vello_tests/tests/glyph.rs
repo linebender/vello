@@ -1254,6 +1254,35 @@ fn glyphs_colr_test_glyphs(ctx: &mut impl Renderer, enable_caching: bool) {
     }
 }
 
+/// Radial gradients whose color line reaches past the point where the radius becomes zero.
+///
+/// The first row uses `Extend::Pad`. The second row uses `Repeat`, `Reflect`, `Repeat` and `Reflect`.
+#[vello_test(
+    width = 400,
+    height = 200,
+    cpu_u8_tolerance = 1,
+    gpu_tolerance = 1,
+    glyph
+)]
+fn glyphs_colr_radial_negative_radius(ctx: &mut impl Renderer, enable_caching: bool) {
+    const TEST_FONT: &[u8] = include_bytes!("assets/colr_negative_radius.ttf");
+    let font = FontData::new(Blob::new(Arc::new(TEST_FONT)), 0);
+
+    let glyphs = (0..8_u8).map(|i| Glyph {
+        // The first two glyphs are `.notdef` and the box used as the clip shape.
+        id: u32::from(i) + 2,
+        x: f32::from(i % 4) * 100.0,
+        y: f32::from(i / 4) * 100.0 + 100.0,
+    });
+
+    ctx.glyph_run(&font, BLACK, Affine::IDENTITY)
+        .font_size(100.0)
+        .atlas_cache(enable_caching)
+        .hint(false)
+        .fill_glyphs(glyphs)
+        .unwrap();
+}
+
 /// Hinting is disabled to preserve transforms passed to `prepare_colr_glyph`.
 fn render_colr_noto_with_transform(
     ctx: &mut impl Renderer,
