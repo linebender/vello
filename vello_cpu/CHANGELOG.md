@@ -33,6 +33,7 @@ This release has an [MSRV][] of 1.89.
 - Drop shadows no longer fade out at the edge of the viewport they point towards. ([#2150][] by [@LaurenzV][])
 - Masks inside filter layers are no longer sampled in the coordinates of the filter layer, which misplaced them. ([#2004][] by [@Haven-King][])
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`, and are painted up to `3 * std_dev` beyond the rectangle. A negative or NaN `std_dev` is treated as zero. ([#2062][] by [@YevheniiKotyrlo][])
+- Fixed a panic when rendering a `RenderContext` wider than 65,408 pixels. A width above 65,524 or a height above 65,532 is not supported, and `RenderContext::new`, `new_with` and `reset_with` now reject it with a descriptive panic. ([#2189][] by [@fcfim][])
 
 ## [0.5.0][] - 2026-12-07
 
@@ -315,6 +316,7 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 
 [@DJMcNab]: https://github.com/DJMcNab
 [@b0nes164]: https://github.com/b0nes164
+[@fcfim]: https://github.com/fcfim
 [@grebmeg]: https://github.com/grebmeg
 [@Haven-King]: https://github.com/Haven-King
 [@jrmoulton]: https://github.com/jrmoulton
@@ -450,3 +452,4 @@ See also the [vello_common 0.0.1](../vello_common/CHANGELOG.md#001---2025-05-10)
 [0.0.1]: https://github.com/linebender/vello/compare/ca6b1e4c7f5b0d95953c3b524f5d3952d5669c5a...sparse-strips-v0.0.1
 
 [MSRV]: README.md#minimum-supported-rust-version-msrv
+[#2189]: https://github.com/linebender/vello/pull/2189
