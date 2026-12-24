@@ -31,6 +31,7 @@ use vello_common::paint::{BrushRef, ImageId, ImageResolver, PaintHandle, PaintRe
 use vello_common::peniko::Fill;
 use vello_common::pixmap::{Pixmap, PixmapMut};
 use vello_common::reset::ResetOptions;
+use vello_common::tile::Tile;
 use vello_common::util::into_fast_path_rect;
 
 /// Persistent resources required by Vello CPU for rendering.
@@ -192,14 +193,42 @@ impl Default for RenderSettings {
     }
 }
 
+/// The largest supported width of a render context.
+///
+/// Strips can extend up to two tiles past the right edge of the viewport, and their exclusive
+/// end has to fit into a `u16`.
+const MAX_WIDTH: u16 = (u16::MAX / Tile::WIDTH - 2) * Tile::WIDTH;
+
+/// The largest supported height of a render context.
+///
+/// The viewport is snapped to whole tiles, and its exclusive end has to fit into a `u16`.
+const MAX_HEIGHT: u16 = u16::MAX / Tile::HEIGHT * Tile::HEIGHT;
+
+fn assert_supported_size(width: u16, height: u16) {
+    assert!(
+        width <= MAX_WIDTH && height <= MAX_HEIGHT,
+        "the size of a render context must not exceed {MAX_WIDTH}x{MAX_HEIGHT}"
+    );
+}
+
 impl RenderContext {
     /// Create a new render context with the given width and height in pixels.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `width` is larger than 65,524 or `height` is larger than 65,532.
     pub fn new(width: u16, height: u16) -> Self {
         Self::new_with(width, height, RenderSettings::default())
     }
 
     /// Create a new render context with specific settings.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `width` is larger than 65,524 or `height` is larger than 65,532.
     pub fn new_with(width: u16, height: u16, settings: RenderSettings) -> Self {
+        assert_supported_size(width, height);
+
         #[cfg(feature = "multithreading")]
         let dispatcher: Box<dyn Dispatcher> = if settings.num_threads == 0 {
             Box::new(SingleThreadedDispatcher::new(width, height, settings.level))
@@ -429,8 +458,13 @@ impl RenderContext {
     }
 
     /// Reset the render context according to `options`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `options.size` has a width larger than 65,524 or a height larger than 65,532.
     pub fn reset_with(&mut self, options: ResetOptions) {
         let (width, height) = options.size.unwrap_or((self.width, self.height));
+        assert_supported_size(width, height);
         if options.shrink {
             *self = Self::new_with(width, height, self.render_settings);
         } else {
@@ -649,6 +683,7 @@ impl ImageResolver for ImageRegistry {
 
 #[cfg(test)]
 mod tests {
+    use super::{MAX_HEIGHT, MAX_WIDTH};
     #[cfg(feature = "text")]
     use crate::peniko::{Blob, FontData};
     use crate::{
@@ -873,6 +908,116 @@ mod tests {
                 }
             }
         }
+    }
+
+    type Scene = fn(&mut RenderContext, Rect);
+
+    fn rect_fill(ctx: &mut RenderContext, viewport: Rect) {
+        ctx.fill(FillDraw::new(viewport, RED));
+    }
+
+    fn path_fill(ctx: &mut RenderContext, viewport: Rect) {
+        ctx.fill(FillDraw::new(&viewport.to_path(0.1), RED));
+    }
+
+    fn rect_fill_in_layer(ctx: &mut RenderContext, viewport: Rect) {
+        ctx.push_layer(Layer::default().with_opacity(0.5), Affine::IDENTITY);
+        ctx.fill(FillDraw::new(viewport, RED));
+        ctx.pop_layer();
+    }
+
+    // The fill reaches past the viewport, so that only the clip bounds it.
+    fn rect_fill_in_path_clip(ctx: &mut RenderContext, viewport: Rect) {
+        ctx.push_clip(&viewport.to_path(0.1), Affine::IDENTITY);
+        ctx.fill(FillDraw::new(viewport.inflate(8.0, 8.0), RED));
+        ctx.pop_clip();
+    }
+
+    const VIEWPORT_FILLS: [Scene; 4] = [
+        rect_fill,
+        path_fill,
+        rect_fill_in_layer,
+        rect_fill_in_path_clip,
+    ];
+
+    // 65,409 is the first width that reaches into the last, partial depth bucket.
+    const LARGE_SIZES: [(u16, u16); 4] = [
+        (65_409, 1),
+        (MAX_WIDTH, 1),
+        (MAX_WIDTH, Tile::HEIGHT),
+        (1, MAX_HEIGHT),
+    ];
+
+    /// Checks that scenes filling the whole viewport paint its first and last pixel.
+    fn fill_large_viewports(num_threads: u16) {
+        for (width, height) in LARGE_SIZES {
+            let mut ctx = RenderContext::new_with(
+                width,
+                height,
+                crate::RenderSettings {
+                    num_threads,
+                    ..Default::default()
+                },
+            );
+            let viewport = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+            let mut resources = Resources::new();
+
+            for (scene_idx, scene) in VIEWPORT_FILLS.into_iter().enumerate() {
+                ctx.reset();
+                scene(&mut ctx, viewport);
+                ctx.flush();
+
+                let mut pixmap = solid_pixmap(width, height, GRAY);
+                ctx.render(&mut pixmap, &mut resources);
+
+                let center = pixmap.sample(width / 2, height / 2);
+                assert_ne!(
+                    center,
+                    transparent_pixel(),
+                    "scene {scene_idx} at {width}x{height}"
+                );
+                for (x, y) in [(0, 0), (width - 1, height - 1)] {
+                    assert_eq!(
+                        pixmap.sample(x, y),
+                        center,
+                        "scene {scene_idx} at {width}x{height}, pixel at ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn render_scene_up_to_max_size() {
+        fill_large_viewports(0);
+    }
+
+    #[cfg(feature = "multithreading")]
+    #[test]
+    fn multithreaded_render_scene_up_to_max_size() {
+        fill_large_viewports(2);
+    }
+
+    #[test]
+    #[should_panic(expected = "the size of a render context must not exceed 65524x65532")]
+    fn new_with_oversized_width_panics() {
+        RenderContext::new(MAX_WIDTH + 1, 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "the size of a render context must not exceed 65524x65532")]
+    fn new_with_oversized_height_panics() {
+        RenderContext::new(1, MAX_HEIGHT + 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "the size of a render context must not exceed 65524x65532")]
+    fn reset_with_oversized_size_panics() {
+        let mut ctx = RenderContext::new(1, 1);
+        ctx.reset_with(ResetOptions {
+            size: Some((MAX_WIDTH + 1, 1)),
+            shrink: false,
+        });
     }
 
     #[test]

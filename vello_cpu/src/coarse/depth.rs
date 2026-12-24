@@ -261,10 +261,7 @@ impl DepthBuffer {
             return None;
         }
 
-        Some((
-            bucket_span(run_start, *idx).intersect(bounds)?,
-            run_start..*idx,
-        ))
+        Some((bucket_span(run_start, *idx, bounds)?, run_start..*idx))
     }
 
     /// Finds the next consecutive run visible to `draw_id`.
@@ -288,12 +285,17 @@ impl DepthBuffer {
             return None;
         }
 
-        bucket_span(run_start, *idx).intersect(bounds)
+        bucket_span(run_start, *idx, bounds)
     }
 }
 
-fn bucket_span(start: usize, end: usize) -> TileAlignedSpan {
-    BucketRange::new(start as u16, end as u16).span()
+/// Returns the part of `bounds` covered by the depth buckets in `start..end`.
+fn bucket_span(start: usize, end: usize, bounds: TileAlignedSpan) -> Option<TileAlignedSpan> {
+    // The last bucket can end past `u16::MAX` in pixels, so intersect in tile coordinates.
+    let tile_x = (start as u16 * DEPTH_BUCKET_TILE_WIDTH).max(bounds.tile_x());
+    let tile_end = (end as u16 * DEPTH_BUCKET_TILE_WIDTH).min(bounds.tile_end());
+
+    (tile_x < tile_end).then(|| TileAlignedSpan::from_tiles(tile_x, tile_end - tile_x))
 }
 
 #[cfg(test)]
@@ -307,7 +309,7 @@ mod tests {
     }
 
     fn buckets(start: usize, end: usize) -> TileAlignedSpan {
-        bucket_span(start, end)
+        BucketRange::new(start as u16, end as u16).span()
     }
 
     fn bucket_range(span: TileAlignedSpan) -> (usize, usize) {
@@ -444,6 +446,27 @@ mod tests {
             runs,
             [(Tile::WIDTH * 2, DEPTH_BUCKET_WIDTH + Tile::WIDTH * 5)]
         );
+    }
+
+    #[test]
+    fn runs_end_in_partial_bucket_at_max_width() {
+        // The widest tile-aligned span.
+        let max_width = u16::MAX / Tile::WIDTH * Tile::WIDTH;
+        let mut buffer = DepthBuffer::new(max_width);
+        let span = TileAlignedSpan::from_tiles(0, max_width / Tile::WIDTH);
+        let mut runs = Vec::new();
+
+        buffer.for_each_unset_run(span, |span| {
+            runs.push((span.pixel_x(), span.pixel_end()));
+        });
+        assert_eq!(runs, [(0, max_width)]);
+
+        write_buckets(&mut buffer, 0..1, 10);
+        runs.clear();
+        buffer.for_each_visible_run(span, 9, |span| {
+            runs.push((span.pixel_x(), span.pixel_end()));
+        });
+        assert_eq!(runs, [(DEPTH_BUCKET_WIDTH, max_width)]);
     }
 
     #[test]
