@@ -194,6 +194,88 @@ fn upscale_axes(
     }
 }
 
+/// Compute the interior range `[start..end)` where every tap `pos + j - radius`
+/// for `j in 0..klen` stays within `[0..size)`.
+#[inline(always)]
+fn interior_bounds(size: usize, radius: usize, klen: usize) -> (usize, usize) {
+    let start = radius.min(size);
+    let right_pad = klen.saturating_sub(radius + 1);
+    let end = size.saturating_sub(right_pad).max(start);
+    (start, end)
+}
+
+#[inline(always)]
+fn round_rgba(rgba: [f32; 4]) -> PremulRgba8 {
+    PremulRgba8 {
+        r: rgba[0].round() as u8,
+        g: rgba[1].round() as u8,
+        b: rgba[2].round() as u8,
+        a: rgba[3].round() as u8,
+    }
+}
+
+#[inline(always)]
+fn convolve_x_border_pixel(
+    src_row: &[PremulRgba8],
+    x: usize,
+    src_width: u16,
+    kernel: &[f32],
+    radius: u8,
+    edge_mode: EdgeMode,
+) -> PremulRgba8 {
+    let mut rgba = [0.0_f32; 4];
+    for (j, &k) in kernel.iter().enumerate() {
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "This cast never wraps because `kernel.len()` is never greater than `u8::MAX` due to the restriction on `MAX_KERNEL_SIZE`"
+        )]
+        let src_x = x as i32 + j as i32 - radius as i32;
+        let p = if edge_mode == EdgeMode::None && (src_x < 0 || src_x >= src_width as i32) {
+            TRANSPARENT_BLACK
+        } else {
+            src_row[usize::from(extend(src_x, src_width, edge_mode))]
+        };
+        rgba[0] += p.r as f32 * k;
+        rgba[1] += p.g as f32 * k;
+        rgba[2] += p.b as f32 * k;
+        rgba[3] += p.a as f32 * k;
+    }
+    round_rgba(rgba)
+}
+
+#[inline(always)]
+fn convolve_y_border_row(
+    src_data: &[PremulRgba8],
+    dst_row: &mut [PremulRgba8],
+    src_stride: usize,
+    y: usize,
+    src_height: u16,
+    kernel: &[f32],
+    radius: u8,
+    edge_mode: EdgeMode,
+) {
+    for (x, out) in dst_row.iter_mut().enumerate() {
+        let mut rgba = [0.0_f32; 4];
+        for (j, &k) in kernel.iter().enumerate() {
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "This cast never wraps because `kernel.len()` is never greater than `u8::MAX` due to the restriction on `MAX_KERNEL_SIZE`"
+            )]
+            let src_y = y as i32 + j as i32 - radius as i32;
+            let p = if edge_mode == EdgeMode::None && (src_y < 0 || src_y >= src_height as i32) {
+                TRANSPARENT_BLACK
+            } else {
+                src_data[usize::from(extend(src_y, src_height, edge_mode)) * src_stride + x]
+            };
+            rgba[0] += p.r as f32 * k;
+            rgba[1] += p.g as f32 * k;
+            rgba[2] += p.b as f32 * k;
+            rgba[3] += p.a as f32 * k;
+        }
+        *out = round_rgba(rgba);
+    }
+}
+
 /// Apply horizontal blur pass (1D convolution along x-axis).
 ///
 /// For each output pixel, computes a weighted sum of horizontally neighboring pixels
@@ -208,37 +290,43 @@ pub(crate) fn convolve_x(
     radius: u8,
     edge_mode: EdgeMode,
 ) {
-    for y in 0..src_height {
-        for x in 0..src_width {
+    let width = usize::from(src_width);
+    let height = usize::from(src_height);
+    let src_stride = usize::from(src.width());
+    let dst_stride = usize::from(dst.width());
+    let src_data = src.data();
+    let dst_data = dst.data_mut();
+    let radius_usize = usize::from(radius);
+    let klen = kernel.len();
+    let (x_start, x_end) = interior_bounds(width, radius_usize, klen);
+
+    for y in 0..height {
+        let src_row = &src_data[y * src_stride..y * src_stride + width];
+        let dst_row = &mut dst_data[y * dst_stride..y * dst_stride + width];
+
+        for (x, out) in dst_row[..x_start].iter_mut().enumerate() {
+            *out = convolve_x_border_pixel(src_row, x, src_width, kernel, radius, edge_mode);
+        }
+
+        // All taps in `[x_start..x_end)` are in bounds, so skip edge-mode dispatch.
+        for (i, out) in dst_row[x_start..x_end].iter_mut().enumerate() {
+            let x = x_start + i;
             let mut rgba = [0.0_f32; 4];
-
-            // Sum contributions from all kernel positions: output = Σ(weight[j] × pixel[x+j-radius])
-            for (j, &k) in kernel.iter().enumerate() {
-                #[expect(
-                    clippy::cast_possible_wrap,
-                    reason = "This cast never wraps because `kernel.len()` is never greater than `u8::MAX` due to the restriction on `MAX_KERNEL_SIZE`"
-                )]
-                let j = j as i32;
-                let src_x = x as i32 + j - radius as i32;
-                let p = sample_x(src, src_x, y, src_width, edge_mode);
-
+            for (&p, &k) in src_row[x - radius_usize..x - radius_usize + klen]
+                .iter()
+                .zip(kernel)
+            {
                 rgba[0] += p.r as f32 * k;
                 rgba[1] += p.g as f32 * k;
                 rgba[2] += p.b as f32 * k;
                 rgba[3] += p.a as f32 * k;
             }
+            *out = round_rgba(rgba);
+        }
 
-            // Convert back to u8 with rounding
-            dst.set_pixel(
-                x,
-                y,
-                PremulRgba8 {
-                    r: rgba[0].round() as u8,
-                    g: rgba[1].round() as u8,
-                    b: rgba[2].round() as u8,
-                    a: rgba[3].round() as u8,
-                },
-            );
+        for (i, out) in dst_row[x_end..width].iter_mut().enumerate() {
+            *out =
+                convolve_x_border_pixel(src_row, x_end + i, src_width, kernel, radius, edge_mode);
         }
     }
 }
@@ -257,38 +345,57 @@ pub(crate) fn convolve_y(
     radius: u8,
     edge_mode: EdgeMode,
 ) {
-    for y in 0..src_height {
-        for x in 0..src_width {
+    let width = usize::from(src_width);
+    let height = usize::from(src_height);
+    let src_stride = usize::from(src.width());
+    let dst_stride = usize::from(dst.width());
+    let src_data = src.data();
+    let dst_data = dst.data_mut();
+    let radius_usize = usize::from(radius);
+    let klen = kernel.len();
+    let (y_start, y_end) = interior_bounds(height, radius_usize, klen);
+
+    for y in 0..y_start {
+        convolve_y_border_row(
+            src_data,
+            &mut dst_data[y * dst_stride..y * dst_stride + width],
+            src_stride,
+            y,
+            src_height,
+            kernel,
+            radius,
+            edge_mode,
+        );
+    }
+
+    // All taps in `[y_start..y_end)` are in bounds, so skip edge-mode dispatch.
+    for y in y_start..y_end {
+        let dst_row = &mut dst_data[y * dst_stride..y * dst_stride + width];
+        let src_base = (y - radius_usize) * src_stride;
+        for (x, out) in dst_row.iter_mut().enumerate() {
             let mut rgba = [0.0_f32; 4];
-
-            // Sum contributions from all kernel positions: output = Σ(weight[j] × pixel[y+j-radius])
             for (j, &k) in kernel.iter().enumerate() {
-                #[expect(
-                    clippy::cast_possible_wrap,
-                    reason = "This cast never wraps because `kernel.len()` is never greater than `u8::MAX` due to the restriction on `MAX_KERNEL_SIZE`"
-                )]
-                let j = j as i32;
-                let src_y = y as i32 + j - radius as i32;
-                let p = sample_y(src, x, src_y, src_height, edge_mode);
-
+                let p = src_data[src_base + j * src_stride + x];
                 rgba[0] += p.r as f32 * k;
                 rgba[1] += p.g as f32 * k;
                 rgba[2] += p.b as f32 * k;
                 rgba[3] += p.a as f32 * k;
             }
-
-            // Convert back to u8 with rounding
-            dst.set_pixel(
-                x,
-                y,
-                PremulRgba8 {
-                    r: rgba[0].round() as u8,
-                    g: rgba[1].round() as u8,
-                    b: rgba[2].round() as u8,
-                    a: rgba[3].round() as u8,
-                },
-            );
+            *out = round_rgba(rgba);
         }
+    }
+
+    for y in y_end..height {
+        convolve_y_border_row(
+            src_data,
+            &mut dst_data[y * dst_stride..y * dst_stride + width],
+            src_stride,
+            y,
+            src_height,
+            kernel,
+            radius,
+            edge_mode,
+        );
     }
 }
 
@@ -1322,5 +1429,141 @@ mod tests {
             [ 43,  61,  96, 113],
             [ 46,  64,  99, 116],
         ]);
+    }
+
+    fn convolve_x_ref(
+        src: &Pixmap,
+        dst: &mut Pixmap,
+        src_width: u16,
+        src_height: u16,
+        kernel: &[f32],
+        radius: u8,
+        edge_mode: EdgeMode,
+    ) {
+        for y in 0..src_height {
+            for x in 0..src_width {
+                let mut rgba = [0.0_f32; 4];
+                for (j, &k) in kernel.iter().enumerate() {
+                    let src_x = x as i32 + j as i32 - radius as i32;
+                    let p = sample_x(src, src_x, y, src_width, edge_mode);
+                    rgba[0] += p.r as f32 * k;
+                    rgba[1] += p.g as f32 * k;
+                    rgba[2] += p.b as f32 * k;
+                    rgba[3] += p.a as f32 * k;
+                }
+                dst.set_pixel(x, y, round_rgba(rgba));
+            }
+        }
+    }
+
+    fn convolve_y_ref(
+        src: &Pixmap,
+        dst: &mut Pixmap,
+        src_width: u16,
+        src_height: u16,
+        kernel: &[f32],
+        radius: u8,
+        edge_mode: EdgeMode,
+    ) {
+        for y in 0..src_height {
+            for x in 0..src_width {
+                let mut rgba = [0.0_f32; 4];
+                for (j, &k) in kernel.iter().enumerate() {
+                    let src_y = y as i32 + j as i32 - radius as i32;
+                    let p = sample_y(src, x, src_y, src_height, edge_mode);
+                    rgba[0] += p.r as f32 * k;
+                    rgba[1] += p.g as f32 * k;
+                    rgba[2] += p.b as f32 * k;
+                    rgba[3] += p.a as f32 * k;
+                }
+                dst.set_pixel(x, y, round_rgba(rgba));
+            }
+        }
+    }
+
+    fn fill_pattern(pm: &mut Pixmap, seed: u64) {
+        let mut s = seed;
+        for p in pm.data_mut() {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            p.r = (s & 0xff) as u8;
+            p.g = ((s >> 8) & 0xff) as u8;
+            p.b = ((s >> 16) & 0xff) as u8;
+            p.a = ((s >> 24) & 0xff) as u8;
+        }
+    }
+
+    #[test]
+    fn test_convolve_matches_reference_all_modes() {
+        let modes = [
+            EdgeMode::None,
+            EdgeMode::Duplicate,
+            EdgeMode::Wrap,
+            EdgeMode::Mirror,
+        ];
+        // Covers empty, width < 2*radius, width == 2*radius, width == 2*radius + 1, and larger.
+        let sizes = [
+            (0, 0),
+            (1, 1),
+            (3, 2),
+            (5, 4),
+            (6, 6),
+            (7, 11),
+            (12, 12),
+            (13, 13),
+            (32, 24),
+        ];
+        let sigmas = [0.5, 1.0, 2.0];
+
+        for &(w, h) in &sizes {
+            let mut src = Pixmap::new(w, h);
+            fill_pattern(&mut src, 0x1234_5678 ^ ((w as u64) << 16) ^ (h as u64));
+            for &sigma in &sigmas {
+                let (k, ksz) = compute_gaussian_kernel(sigma);
+                let kernel = &k[..usize::from(ksz)];
+                let r = ksz / 2;
+                for &mode in &modes {
+                    let mut got_x = Pixmap::new(w, h);
+                    let mut want_x = Pixmap::new(w, h);
+                    convolve_x(&src, &mut got_x, w, h, kernel, r, mode);
+                    convolve_x_ref(&src, &mut want_x, w, h, kernel, r, mode);
+                    assert_eq!(got_x.data_as_u8_slice(), want_x.data_as_u8_slice());
+
+                    let mut got_y = Pixmap::new(w, h);
+                    let mut want_y = Pixmap::new(w, h);
+                    convolve_y(&src, &mut got_y, w, h, kernel, r, mode);
+                    convolve_y_ref(&src, &mut want_y, w, h, kernel, r, mode);
+                    assert_eq!(got_y.data_as_u8_slice(), want_y.data_as_u8_slice());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_convolve_logical_subregion_and_asymmetric_kernel() {
+        let mut src = Pixmap::new(40, 32);
+        fill_pattern(&mut src, 0x9e37_79b9_7f4a_7c15);
+        let kernel = [0.1, 0.2, 0.4, 0.3];
+        for (radius, w, h) in [(1, 17, 13), (2, 17, 13), (2, 3, 2)] {
+            for mode in [
+                EdgeMode::None,
+                EdgeMode::Duplicate,
+                EdgeMode::Wrap,
+                EdgeMode::Mirror,
+            ] {
+                let mut got_x = Pixmap::new(48, 36);
+                let mut want_x = Pixmap::new(48, 36);
+                convolve_x(&src, &mut got_x, w, h, &kernel, radius, mode);
+                convolve_x_ref(&src, &mut want_x, w, h, &kernel, radius, mode);
+                assert_eq!(got_x.data_as_u8_slice(), want_x.data_as_u8_slice());
+
+                let mut got_y = Pixmap::new(48, 36);
+                let mut want_y = Pixmap::new(48, 36);
+                convolve_y(&src, &mut got_y, w, h, &kernel, radius, mode);
+                convolve_y_ref(&src, &mut want_y, w, h, &kernel, radius, mode);
+                assert_eq!(got_y.data_as_u8_slice(), want_y.data_as_u8_slice());
+            }
+        }
     }
 }
