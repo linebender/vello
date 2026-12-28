@@ -18,6 +18,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt::{Debug, Formatter};
 use hashbrown::HashMap;
 use vello_common::blurred_rounded_rect::painted_rect;
 use vello_common::color::{AlphaColor, Srgb};
@@ -153,7 +154,6 @@ impl Default for RasterizerSettings {
 /// A render context for CPU-based 2D graphics rendering.
 ///
 /// This is the main entry point for drawing operations.
-#[derive(Debug)]
 pub struct RenderContext {
     /// Width of the render target in pixels.
     pub(crate) width: u16,
@@ -164,6 +164,18 @@ pub struct RenderContext {
     pub(crate) encoded_paints: Vec<EncodedPaint>,
     pub(crate) render_settings: RenderSettings,
     dispatcher: Box<dyn Dispatcher>,
+}
+
+// Deriving this would link the debug formatting of the whole renderer into every binary, since it
+// would be part of the vtable of the dispatcher.
+impl Debug for RenderContext {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RenderContext")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("render_settings", &self.render_settings)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Settings to apply to the render context.

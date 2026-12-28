@@ -8,14 +8,13 @@ pub(crate) mod single_threaded;
 use crate::RasterizerSettings;
 use crate::kurbo::{Affine, BezPath, Rect, Stroke};
 use crate::peniko::{BlendMode, Fill};
-use core::fmt::Debug;
 use vello_common::encode::EncodedPaint;
 use vello_common::filter::FilterData;
 use vello_common::mask::OwnedMask;
 use vello_common::paint::{ImageResolver, PaintHandle};
 use vello_common::pixmap::PixmapMut;
 
-pub(crate) trait Dispatcher: Debug + Send {
+pub(crate) trait Dispatcher: Send {
     fn has_layers(&self) -> bool;
     fn fill_path(
         &mut self,
