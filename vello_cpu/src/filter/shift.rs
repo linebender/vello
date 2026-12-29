@@ -28,6 +28,14 @@ pub(crate) fn offset_pixels(pixmap: &mut Pixmap, dx: f32, dy: f32) {
     let height = pixmap.height();
     let transparent = TRANSPARENT.premultiply().to_rgba8();
 
+    // A shift that exposes the entire pixmap must clear it before the
+    // per-pixel code computes coordinates and edges for overlapping images.
+    if dx_pixels.unsigned_abs() >= u32::from(width) || dy_pixels.unsigned_abs() >= u32::from(height)
+    {
+        pixmap.data_mut().fill(transparent);
+        return;
+    }
+
     // Process pixels in the correct order to avoid overwriting source data.
     // Key insight: iterate away from the direction of movement.
     // This allows us to move pixels in-place without a temporary buffer.
@@ -143,6 +151,7 @@ fn process_offset_pixel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vello_common::color::palette::css::WHITE;
 
     /// Test `offset_pixels` with positive offset (right and down).
     #[test]
@@ -221,33 +230,60 @@ mod tests {
         assert_eq!(moved.a, 255);
     }
 
+    #[test]
+    fn test_offset_pixels_preserves_remaining_strip() {
+        let white = WHITE.premultiply().to_rgba8();
+        let transparent = TRANSPARENT.premultiply().to_rgba8();
+        for (dx, dy, columns, rows) in [
+            (3.0, 0.0, 3..4, 0..4),
+            (-3.0, 0.0, 0..1, 0..4),
+            (0.0, 3.0, 0..4, 3..4),
+            (0.0, -3.0, 0..4, 0..1),
+        ] {
+            let mut pixmap = Pixmap::new(4, 4);
+            pixmap.data_mut().fill(white);
+            offset_pixels(&mut pixmap, dx, dy);
+            for y in 0..4 {
+                for x in 0..4 {
+                    let expected = if columns.contains(&x) && rows.contains(&y) {
+                        white
+                    } else {
+                        transparent
+                    };
+                    assert_eq!(
+                        pixmap.sample(x, y),
+                        expected,
+                        "offset ({dx}, {dy}) at ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
     /// Test `offset_pixels` with out-of-bounds offset (should clip).
     #[test]
     fn test_offset_pixels_out_of_bounds() {
-        let mut pixmap = Pixmap::new(4, 4);
-        pixmap.set_pixel(
-            1,
-            1,
-            PremulRgba8 {
-                r: 255,
-                g: 255,
-                b: 255,
-                a: 255,
-            },
-        );
-
-        // Large offset that moves pixel outside bounds
-        offset_pixels(&mut pixmap, 10.0, 10.0);
-
-        // Pixel moves outside, so (1,1) should be cleared
-        let cleared = pixmap.sample(1, 1);
-        assert_eq!(cleared.a, 0);
-
-        // All pixels should be cleared (entire image is exposed region)
-        for y in 0..4 {
-            for x in 0..4 {
-                assert_eq!(pixmap.sample(x, y).a, 0);
-            }
+        let white = WHITE.premultiply().to_rgba8();
+        let transparent = TRANSPARENT.premultiply().to_rgba8();
+        for (dx, dy) in [
+            (4.0, 0.0),
+            (-4.0, 0.0),
+            (0.0, 4.0),
+            (0.0, -4.0),
+            (-5.0, 0.0),
+            (0.0, -5.0),
+            (65_536.0, 0.0),
+            (0.0, 65_536.0),
+            (f32::MAX, 0.0),
+            (0.0, f32::MAX),
+        ] {
+            let mut pixmap = Pixmap::new(4, 4);
+            pixmap.data_mut().fill(white);
+            offset_pixels(&mut pixmap, dx, dy);
+            assert!(
+                pixmap.data().iter().all(|&pixel| pixel == transparent),
+                "offset ({dx}, {dy}) should clear the pixmap"
+            );
         }
     }
 }
