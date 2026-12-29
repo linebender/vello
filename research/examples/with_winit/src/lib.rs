@@ -378,10 +378,11 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                                     }
                                     _ => unreachable!(),
                                 }
-                                if !self.debug.is_empty() && !self.async_pipeline {
+                                if self.debug.contains(DebugLayers::VALIDATION)
+                                    && !self.async_pipeline
+                                {
                                     log::warn!(
-                                        "Debug Layers won't work without using `--async-pipeline`. Requested {:?}",
-                                        self.debug
+                                        "The validation debug layer won't work without using `--async-pipeline`"
                                     );
                                 }
                             }
@@ -619,9 +620,9 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                     )
                     .expect("failed to render to texture");
                 } else {
-                    self.renderers[surface.dev_id]
-                        .as_mut()
-                        .unwrap()
+                    let renderer = self.renderers[surface.dev_id].as_mut().unwrap();
+                    renderer.set_debug_layers(self.debug);
+                    renderer
                         .render_to_texture(
                             &device_handle.device,
                             &device_handle.queue,
