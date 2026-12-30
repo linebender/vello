@@ -171,11 +171,22 @@ fn fine_main(
         }
         // Write tile (in rgba)
         for y in 0..TILE_HEIGHT {
-            let base =
-                output.width * (tile_y as usize * TILE_HEIGHT + y) + tile_x as usize * TILE_WIDTH;
+            let src_y = tile_y as usize * TILE_HEIGHT + y;
+            let Some(dst_y) = src_y.checked_add_signed(config.target_offset_y as isize) else {
+                continue;
+            };
+            if src_y >= config.target_height as usize || dst_y >= output.height {
+                continue;
+            }
+            let base = output.width * dst_y;
             for x in 0..TILE_WIDTH {
-                let rgba32 = pack4x8unorm(rgba[y * TILE_WIDTH + x]);
-                output.pixels[base + x] = rgba32;
+                let src_x = tile_x as usize * TILE_WIDTH + x;
+                if let Some(dst_x) = src_x.checked_add_signed(config.target_offset_x as isize)
+                    && src_x < config.target_width as usize
+                    && dst_x < output.width
+                {
+                    output.pixels[base + dst_x] = pack4x8unorm(rgba[y * TILE_WIDTH + x]);
+                }
             }
         }
     }

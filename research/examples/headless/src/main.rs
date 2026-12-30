@@ -151,6 +151,7 @@ async fn render(mut scenes: SceneSet, index: usize, args: &Args) -> Result<()> {
             .unwrap_or(palette::css::BLACK),
         width,
         height,
+        offset: (0, 0),
         antialiasing_method: vello::AaConfig::Area,
     };
     let mut scene = Scene::new();

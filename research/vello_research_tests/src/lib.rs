@@ -48,7 +48,8 @@ mod snapshot;
 
 pub use compare::{GpuCpuComparison, compare_gpu_cpu, compare_gpu_cpu_sync};
 pub use snapshot::{
-    Snapshot, SnapshotDirectory, smoke_snapshot_test_sync, snapshot_test, snapshot_test_sync,
+    Snapshot, SnapshotDirectory, smoke_snapshot_test_sync, snapshot_test, snapshot_test_image,
+    snapshot_test_sync,
 };
 
 static WGPU_DEVICE_QUEUE: LazyLock<(wgpu::Device, wgpu::Queue)> = LazyLock::new(|| {
@@ -110,25 +111,41 @@ pub async fn get_scene_image(
     params: &TestParams,
     scene: &Scene,
 ) -> Result<ImageData, anyhow::Error> {
+    let render_params = vello::RenderParams {
+        base_color: params.base_color.unwrap_or(palette::css::BLACK),
+        width: params.width,
+        height: params.height,
+        offset: (0, 0),
+        antialiasing_method: params.anti_aliasing,
+    };
+    render_passes(
+        params.width,
+        params.height,
+        params.anti_aliasing,
+        params.use_cpu,
+        &[(scene, render_params)],
+    )
+    .await
+}
+
+pub async fn render_passes(
+    width: u32,
+    height: u32,
+    anti_aliasing: AaConfig,
+    use_cpu: bool,
+    passes: &[(&Scene, vello::RenderParams)],
+) -> Result<ImageData, anyhow::Error> {
     let (device, queue) = &*WGPU_DEVICE_QUEUE;
     let mut renderer = vello::Renderer::new(
         device,
         RendererOptions {
-            use_cpu: params.use_cpu,
+            use_cpu,
             num_init_threads: NonZeroUsize::new(1),
-            antialiasing_support: std::iter::once(params.anti_aliasing).collect(),
+            antialiasing_support: std::iter::once(anti_aliasing).collect(),
             pipeline_cache: None,
         },
     )
     .or_else(|_| bail!("Got non-Send/Sync error from creating renderer"))?;
-    let width = params.width;
-    let height = params.height;
-    let render_params = vello::RenderParams {
-        base_color: params.base_color.unwrap_or(palette::css::BLACK),
-        width,
-        height,
-        antialiasing_method: params.anti_aliasing,
-    };
     let size = Extent3d {
         width,
         height,
@@ -145,9 +162,11 @@ pub async fn get_scene_image(
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    renderer
-        .render_to_texture(device, queue, scene, &view, &render_params)
-        .or_else(|_| bail!("Got non-Send/Sync error from rendering"))?;
+    for (scene, render_params) in passes {
+        renderer
+            .render_to_texture(device, queue, scene, &view, render_params)
+            .or_else(|_| bail!("Got non-Send/Sync error from rendering"))?;
+    }
     let padded_byte_width = (width * 4).next_multiple_of(256);
     let buffer_size = padded_byte_width as u64 * height as u64;
     let buffer = device.create_buffer(&BufferDescriptor {

@@ -12,6 +12,10 @@ Subheadings to categorize changes are `added, changed, deprecated, removed, fixe
 
 This release has an [MSRV][] of 1.89.
 
+### Changed
+
+- Breaking change: Added `offset` to `RenderParams` to specify the position of the scene's origin. Use `(0, 0)` to preserve the previous behavior. ([#2194][] by [@Nerixyz][])
+
 ### Fixed
 
 - Blurred rounded rectangles are blurred with a standard deviation of `std_dev` instead of `std_dev / √2`. `Scene::draw_blurred_rounded_rect` paints up to `3 * std_dev` beyond the rectangle and treats a negative or NaN `std_dev` as zero. ([#2062][] by [@YevheniiKotyrlo][])
@@ -412,6 +416,7 @@ This release has an [MSRV][] of 1.75.
 [@YevheniiKotyrlo]: https://github.com/YevheniiKotyrlo
 [@yutannihilation]: https://github.com/yutannihilation
 [@zlstringham]: https://github.com/zlstringham
+[@Nerixyz]: https://github.com/Nerixyz
 
 [#416]: https://github.com/linebender/vello/pull/416
 [#435]: https://github.com/linebender/vello/pull/435
@@ -540,6 +545,7 @@ This release has an [MSRV][] of 1.75.
 [#2123]: https://github.com/linebender/vello/pull/2123
 [#2124]: https://github.com/linebender/vello/pull/2124
 [#2127]: https://github.com/linebender/vello/pull/2127
+[#2194]: https://github.com/linebender/vello/pull/2194
 
 [Unreleased]: https://github.com/linebender/vello/compare/v0.12.1...HEAD
 [0.12.1]: https://github.com/linebender/vello/compare/v0.12.0...v0.12.1

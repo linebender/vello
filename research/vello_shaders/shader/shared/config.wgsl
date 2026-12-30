@@ -9,6 +9,9 @@ struct Config {
     target_width: u32,
     target_height: u32,
 
+    target_offset_x: i32,
+    target_offset_y: i32,
+
     // The initial color applied to the pixels in a tile during the fine stage.
     // The format is packed RGBA8 in MSB order.
     base_color: u32,

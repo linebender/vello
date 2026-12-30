@@ -132,6 +132,10 @@ pub struct ConfigUniform {
     pub target_width: u32,
     /// Height of the target in pixels.
     pub target_height: u32,
+    /// X offset in destination texture pixels.
+    pub target_offset_x: i32,
+    /// Y offset in destination texture pixels.
+    pub target_offset_y: i32,
     /// The base background color applied to the target before any blends.
     pub base_color: u32,
     /// Layout of packed scene data.
@@ -165,7 +169,13 @@ pub struct RenderConfig {
 }
 
 impl RenderConfig {
-    pub fn new(layout: &Layout, width: u32, height: u32, base_color: &peniko::Color) -> Self {
+    pub fn new(
+        layout: &Layout,
+        width: u32,
+        height: u32,
+        offset: (i32, i32),
+        base_color: &peniko::Color,
+    ) -> Self {
         let new_width = width.next_multiple_of(TILE_WIDTH);
         let new_height = height.next_multiple_of(TILE_HEIGHT);
         let width_in_tiles = new_width / TILE_WIDTH;
@@ -180,6 +190,8 @@ impl RenderConfig {
                 height_in_tiles,
                 target_width: width,
                 target_height: height,
+                target_offset_x: offset.0,
+                target_offset_y: offset.1,
                 base_color: base_color.premultiply().to_rgba8().to_u32(),
                 lines_size: buffer_sizes.lines.len(),
                 binning_size: buffer_sizes.bin_data.len() - layout.bin_data_start,
