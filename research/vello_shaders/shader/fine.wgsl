@@ -1401,15 +1401,25 @@ fn main(
         }
     }
     let xy_uint = vec2<u32>(xy);
+    let output_dims = vec2<i32>(textureDimensions(output));
+    let target_offset = vec2(config.target_offset_x, config.target_offset_y);
+    if any(target_offset >= output_dims) {
+        return;
+    }
     for (var i = 0u; i < PIXELS_PER_THREAD; i += 1u) {
         let coords = xy_uint + vec2(i, 0u);
-        if coords.x < config.target_width && coords.y < config.target_height {
+        let dst = vec2<i32>(coords) + target_offset;
+        if coords.x < config.target_width
+            && coords.y < config.target_height
+            && all(dst >= vec2(0))
+            && all(dst < output_dims)
+        {
             let fg = rgba[i];
             // let fg = base_color * (1.0 - foreground.a) + foreground;
             // Max with a small epsilon to avoid NaNs
             let a_inv = 1.0 / max(fg.a, 1e-6);
             let rgba_sep = vec4(fg.rgb * a_inv, fg.a);
-            textureStore(output, vec2<i32>(coords), rgba_sep);
+            textureStore(output, dst, rgba_sep);
         }
     } 
 }

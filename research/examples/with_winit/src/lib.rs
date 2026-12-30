@@ -547,6 +547,7 @@ impl ApplicationHandler<UserEvent> for VelloApp {
                     base_color,
                     width,
                     height,
+                    offset: (0, 0),
                     antialiasing_method,
                 };
                 self.scene.reset();

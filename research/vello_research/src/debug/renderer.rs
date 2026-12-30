@@ -242,8 +242,10 @@ impl DebugRenderer {
         };
 
         let uniforms = Uniforms {
-            width: params.width,
-            height: params.height,
+            width: target.width,
+            height: target.height,
+            offset_x: params.offset.0,
+            offset_y: params.offset.1,
         };
         let uniforms_buf = ResourceProxy::Buffer(
             recording.upload_uniform("vello.debug_uniforms", bytemuck::bytes_of(&uniforms)),
@@ -337,6 +339,8 @@ impl DebugRenderer {
 struct Uniforms {
     width: u32,
     height: u32,
+    offset_x: i32,
+    offset_y: i32,
 }
 
 #[derive(Copy, Clone, Zeroable, Pod)]
@@ -382,6 +386,8 @@ var<private> quad_fill_indices: array<u32, 4> = array<u32, 4>(0u, 3u, 1u, 2u);
 struct Uniforms {
     width: u32,
     height: u32,
+    offset_x: i32,
+    offset_y: i32,
 }
 @binding(0) @group(0) var<uniform> uniforms: Uniforms;
 
@@ -412,7 +418,8 @@ fn bbox_vert(@builtin(vertex_index) vid: u32, bbox: BboxIn) -> VSOut {
     let ul = vec2f(f32(bbox.p0.x), f32(bbox.p0.y));
     let br = vec2f(f32(bbox.p1.x), f32(bbox.p1.y));
     let dim = br - ul;
-    let p = (ul + dim * quad_vertices[vid % 4u]) / vec2f(f32(uniforms.width), f32(uniforms.height));
+    let offset = vec2f(f32(uniforms.offset_x), f32(uniforms.offset_y));
+    let p = (offset + ul + dim * quad_vertices[vid % 4u]) / vec2f(f32(uniforms.width), f32(uniforms.height));
     return VSOut(map_to_ndc(p), vec4(0., 1., 0., 1.));
 }
 
@@ -435,7 +442,8 @@ fn linesoup_vert(@builtin(vertex_index) vid: u32, line: LinesoupIn) -> VSOut {
     let s = vec2(LINE_THICKNESS, length(v));
     let vn = normalize(v);
     let r = mat2x2(vn.y, -vn.x, vn.x, vn.y);
-    let p = (m + r * (s * quad_corner)) / vec2f(f32(uniforms.width), f32(uniforms.height));
+    let offset = vec2f(f32(uniforms.offset_x), f32(uniforms.offset_y));
+    let p = (offset + m + r * (s * quad_corner)) / vec2f(f32(uniforms.width), f32(uniforms.height));
     //let color = vec4(0.7, 0.5, 0., 1.);
     let color = vec4(select(WIND_UP_COLOR, WIND_DOWN_COLOR, v.y >= 0.), 1.);
     return VSOut(map_to_ndc(p), color);
@@ -464,7 +472,8 @@ struct SDFCircleOut {
 fn linepoints_vert(@builtin(vertex_index) vid: u32, @location(0) point: vec2f) -> SDFCircleOut {
     let quad_corner = quad_vertices[quad_fill_indices[vid]] - vec2(0.5);
     let rect_dim = vec2(linepoints_uniforms.point_size);
-    let p = (point + rect_dim * quad_corner) / vec2(f32(uniforms.width), f32(uniforms.height));
+    let offset = vec2f(f32(uniforms.offset_x), f32(uniforms.offset_y));
+    let p = (offset + point + rect_dim * quad_corner) / vec2(f32(uniforms.width), f32(uniforms.height));
 
     return SDFCircleOut(
         map_to_ndc(p),

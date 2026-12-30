@@ -70,6 +70,7 @@
 //!          base_color: palette::css::BLACK, // Background color
 //!          width,
 //!          height,
+//!          offset: (0, 0),
 //!          antialiasing_method: AaConfig::Msaa16,
 //!       },
 //!    )
@@ -361,9 +362,14 @@ pub struct RenderParams {
     /// pipeline.
     pub base_color: peniko::Color,
 
-    /// Dimensions of the rasterization target
+    /// Dimensions of the rendered region in pixels.
+    ///
+    /// Scene coordinates in `0..width` and `0..height` are rasterized and placed at [`offset`](Self::offset)
+    /// in the target texture.
     pub width: u32,
     pub height: u32,
+    /// Offset in target texture pixels where the scene origin `(0, 0)` is placed.
+    pub offset: (i32, i32),
 
     /// The anti-aliasing algorithm. The selected algorithm must have been initialized while
     /// constructing the `Renderer`.
@@ -461,9 +467,13 @@ impl Renderer {
 
     /// Renders a scene to the target texture.
     ///
-    /// The texture is assumed to be of the specified dimensions and have been created with
-    /// the [`wgpu::TextureFormat::Rgba8Unorm`] format and the [`wgpu::TextureUsages::STORAGE_BINDING`]
-    /// flag set.
+    /// The texture must have been created with the [`wgpu::TextureFormat::Rgba8Unorm`] format
+    /// and the [`wgpu::TextureUsages::STORAGE_BINDING`] flag set.
+    ///
+    /// Scene coordinates in `0..params.width` and `0..params.height` are rasterized with
+    /// [`RenderParams::base_color`] and written at [`RenderParams::offset`] within `texture`.
+    /// Pixels outside that rectangle are preserved, and pixels outside the texture's dimensions
+    /// are clipped.
     ///
     /// If you want to render Vello content to a surface (such as in a UI toolkit), you have two options:
     /// 1) Render to an intermediate texture, which is the same size as the surface.
@@ -671,9 +681,10 @@ impl Renderer {
         #[cfg(feature = "debug_layers")]
         {
             let mut recording = Recording::default();
+            let target_size = texture.texture().size();
             let target_proxy = recording::ImageProxy::new(
-                params.width,
-                params.height,
+                target_size.width,
+                target_size.height,
                 recording::ImageFormat::Rgba8,
             );
             if let Some(captured) = result.captured {

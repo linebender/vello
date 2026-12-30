@@ -79,6 +79,7 @@ fn main() {
                     base_color: palette::css::BLACK, // Background color
                     width,
                     height,
+                    offset: (0, 0),
                     antialiasing_method: AaConfig::Msaa16,
                 },
             )

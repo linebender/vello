@@ -5,11 +5,13 @@
 
 use scenes::SimpleText;
 use vello::{
-    Scene,
+    AaConfig, RenderParams, Scene,
     kurbo::{Affine, Circle, Rect},
     peniko::{Brush, Fill, Gradient, color::palette},
 };
-use vello_research_tests::{TestParams, smoke_snapshot_test_sync};
+use vello_research_tests::{
+    SnapshotDirectory, TestParams, render_passes, smoke_snapshot_test_sync, snapshot_test_image,
+};
 
 fn filled_square(use_cpu: bool) {
     let mut scene = Scene::new();
@@ -119,6 +121,65 @@ fn glyph_gradient_brush_transform(use_cpu: bool) {
         .assert_mean_less_than(0.01);
 }
 
+fn render_offset(use_cpu: bool) {
+    let params = |base_color, width, height, offset| RenderParams {
+        base_color,
+        width,
+        height,
+        offset,
+        antialiasing_method: AaConfig::Area,
+    };
+
+    let mut base = Scene::new();
+    base.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        palette::css::GOLD,
+        None,
+        &Circle::new((40.0, 30.0), 22.0),
+    );
+
+    let mut damage = Scene::new();
+    damage.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        palette::css::INDIGO,
+        None,
+        &Circle::new((15.0, 12.0), 9.0),
+    );
+
+    let mut corner = Scene::new();
+    corner.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        palette::css::LIME,
+        None,
+        &Circle::new((12.0, 10.0), 8.0),
+    );
+
+    let image = pollster::block_on(render_passes(
+        80,
+        60,
+        AaConfig::Area,
+        use_cpu,
+        &[
+            (&base, params(palette::css::NAVY, 80, 60, (0, 0))),
+            (&damage, params(palette::css::WHITE, 30, 24, (25, 18))),
+            (&corner, params(palette::css::ORANGE, 24, 20, (-10, -8))),
+            (&corner, params(palette::css::ORANGE, 24, 20, (66, 48))),
+        ],
+    ))
+    .unwrap();
+
+    let test_params = TestParams {
+        use_cpu,
+        ..TestParams::new("render_offset", 80, 60)
+    };
+    snapshot_test_image(image, &test_params, SnapshotDirectory::Smoke)
+        .unwrap()
+        .assert_mean_less_than(0.01);
+}
+
 #[test]
 #[cfg_attr(skip_gpu_tests, ignore)]
 fn filled_square_gpu() {
@@ -167,4 +228,16 @@ fn glyph_gradient_brush_transform_gpu() {
 #[cfg_attr(skip_gpu_tests, ignore)]
 fn glyph_gradient_brush_transform_cpu() {
     glyph_gradient_brush_transform(true);
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn render_offset_gpu() {
+    render_offset(false);
+}
+
+#[test]
+#[cfg_attr(skip_gpu_tests, ignore)]
+fn render_offset_cpu() {
+    render_offset(true);
 }
