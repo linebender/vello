@@ -108,21 +108,19 @@ impl Default for RenderOptions<'_> {
 }
 
 impl<'a> RenderOptions<'a> {
-    /// Creates options that handle the existing target contents with `target_init`, and leave the
-    /// other options at their defaults.
+    /// Creates render options with the default target initialization and offset.
     ///
     /// # Examples
     ///
     /// ```
     /// use vello_gpu::{RenderOptions, TargetInit};
     ///
-    /// let options = RenderOptions::new(TargetInit::SrcOver).with_offset((0, 64));
+    /// let options = RenderOptions::new()
+    ///     .with_target_init(TargetInit::SrcOver)
+    ///     .with_offset((0, 64));
     /// ```
-    pub fn new(target_init: TargetInit<'a>) -> Self {
-        Self {
-            target_init,
-            ..Self::default()
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Sets how existing target contents are handled before drawing.

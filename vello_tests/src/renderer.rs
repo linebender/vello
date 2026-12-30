@@ -595,7 +595,9 @@ impl Renderer for GpuRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Vello Render"),
             });
-        let options = vello_gpu::RenderOptions::new(self.target_init).with_offset(self.offset);
+        let options = vello_gpu::RenderOptions::new()
+            .with_target_init(self.target_init)
+            .with_offset(self.offset);
         self.renderer
             .render(
                 &self.scene,
