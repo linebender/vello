@@ -119,6 +119,29 @@ impl Default for WebGlRenderOptions {
     }
 }
 
+impl WebGlRenderOptions {
+    /// Sets the color that the target is cleared to before drawing.
+    #[must_use]
+    pub fn with_clear_color(mut self, clear_color: AlphaColor<Srgb>) -> Self {
+        self.clear_color = clear_color;
+        self
+    }
+
+    /// Sets the position of the scene's origin in the target.
+    #[must_use]
+    pub fn with_offset(mut self, offset: (i32, i32)) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Sets whether to store the scene bottom-up. See [`Self::flip_y`].
+    #[must_use]
+    pub fn with_flip_y(mut self, flip_y: bool) -> Self {
+        self.flip_y = flip_y;
+        self
+    }
+}
+
 impl WebGlRenderer {
     /// Returns the shaders compiled while creating this renderer and the time spent.
     ///
