@@ -153,7 +153,7 @@ use low_level::{FullShaders, Recording, Render};
 use thiserror::Error;
 
 #[cfg(feature = "wgpu")]
-pub use debug::DebugLayers;
+use debug::DebugLayers;
 #[cfg(feature = "wgpu")]
 use vello_encoding::{BumpAllocators, Resolver};
 #[cfg(feature = "wgpu")]

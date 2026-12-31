@@ -395,68 +395,47 @@ impl BufferSizes {
         let aligned_n_bins = align_up(n_bins, 256);
         let bin_headers = BufferSize::new(binning_wgs * aligned_n_bins);
 
-        // The bump-allocated buffers below are sized from the frame rather than
-        // from fixed constants.
-        //
-        // Two things drive them, and a buffer needs whichever is larger. Tiling
-        // work grows with the tile grid, because a path only costs the tiles it
-        // covers. Flattening work grows with the scene, because `flatten` runs
-        // before any tiling and turns each path segment into lines whatever the
-        // target looks like. A dense drawing on a small canvas is bounded by the
-        // second and a plain one on a large canvas by the first, so taking the
-        // greater of the two covers both.
-        //
-        // `ptcl` is the exception, and the clearest case: its static part is not
-        // an estimate at all, because `coarse` addresses every tile's command
-        // list at `tile_ix * PTCL_INITIAL_ALLOC`, so that region has to be
-        // present exactly and only the spill past it is dynamic.
-        //
-        // The multipliers are headroom. The floors matter as much: a small frame
-        // saves little by being sized tightly and has the most room to be denser
-        // than its size suggests, so nothing here falls below one.
-        let n_tiles = workgroups.fine.0 * workgroups.fine.1;
-        // What `path_reduce` was given, which is the padded path tag count and
-        // so an upper bound on the segments `flatten` will see.
-        let n_path_tags = path_tag_wgs * 4 * PATH_REDUCE_WG;
-        // Every tile owns a command list of this many words before `coarse` has
-        // to spill. Must be kept in sync with `PTCL_INITIAL_ALLOC` in
-        // `shader/shared/ptcl.wgsl`.
-        const PTCL_INITIAL_ALLOC: u32 = 64;
-        /// Lines a path segment may flatten into before the buffer is the limit.
-        /// Four covers the densest scene the old constants were picked for.
+        // Size bump-allocated buffers from the tile grid and scene complexity,
+        // clamped between small-target floors and the legacy fixed constants.
+        const PTCL_INITIAL_ALLOC: u32 = 64; // Must match `shader/shared/ptcl.wgsl`.
         const LINES_PER_TAG: u32 = 4;
         const TILE_HEADROOM: u32 = 16;
         const BIN_HEADROOM: u32 = 4;
+        const PTCL_WORDS_PER_PATH: u32 = 8;
+
+        let n_tiles = workgroups.fine.0.saturating_mul(workgroups.fine.1);
+        let n_path_tags = path_tag_wgs.saturating_mul(4 * PATH_REDUCE_WG);
         let from_scene = n_path_tags.saturating_mul(LINES_PER_TAG);
         let from_grid = n_tiles.saturating_mul(TILE_HEADROOM);
         let flattened = from_scene.max(from_grid);
-        // Each buffer is clamped to the constant it used to be given, so that
-        // this can only ever hand out less than before and never more. It is
-        // what keeps a frame with a very large path count inside the device's
-        // own binding limit, which the old constants were already sized under.
-        fn sized<T: Sized>(derived: u32, floor: u32, was: u32) -> BufferSize<T> {
-            BufferSize::new(derived.clamp(floor, was))
+
+        fn sized<T: Sized>(derived: u32, floor: u32, ceiling: u32) -> BufferSize<T> {
+            BufferSize::new(derived.clamp(floor, ceiling))
         }
-        let bin_data = BufferSize::new(
-            // `binning_size` is this buffer past `bin_data_start`, so the draw
-            // data at its head is not headroom and has to be added on top.
-            (layout.bin_data_start + n_tiles.saturating_mul(BIN_HEADROOM)).clamp(1 << 14, 1 << 18),
+
+        // `bin_data` holds draw data up to `bin_data_start`, followed by binned elements.
+        let bin_headroom = n_tiles
+            .saturating_mul(BIN_HEADROOM)
+            .max(n_draw_objects.saturating_mul(BIN_HEADROOM));
+        let bin_data = sized(
+            layout.bin_data_start.saturating_add(bin_headroom),
+            1 << 14,
+            1 << 18,
         );
-        let tiles = sized(from_grid.max(n_paths.saturating_mul(16)), 1 << 16, 1 << 21);
+        let tiles = sized(
+            from_grid.max(n_paths.saturating_mul(TILE_HEADROOM)),
+            1 << 16,
+            1 << 21,
+        );
         let lines = sized(flattened, 1 << 17, 1 << 21);
         let seg_counts = sized(flattened, 1 << 17, 1 << 21);
         let segments = sized(flattened, 1 << 17, 1 << 21);
-        // 16 * 16 (1 << 8) is one blend spill, so this allows for one spill per
-        // sixty-four tiles, and never fewer than sixty-four spills.
-        let blend_spill =
-            BufferSize::new(n_tiles.saturating_mul(BIN_HEADROOM).clamp(1 << 14, 1 << 20));
-        // The per-tile command lists, which must be present in full, plus as much
-        // again for what `coarse` spills past them.
-        let ptcl = BufferSize::new(
-            n_tiles
-                .saturating_mul(PTCL_INITIAL_ALLOC * 2)
-                .clamp(1 << 16, 1 << 23),
-        );
+        // 16 * 16 (1 << 8) words per blend spill; floor of 64 spills, ceiling of 4096.
+        let blend_spill = sized(n_tiles.saturating_mul(BIN_HEADROOM), 1 << 14, 1 << 20);
+        // Exact per-tile initial command lists plus dynamic spill headroom.
+        let ptcl_initial = n_tiles.saturating_mul(PTCL_INITIAL_ALLOC);
+        let ptcl_spill = ptcl_initial.max(n_paths.saturating_mul(PTCL_WORDS_PER_PATH));
+        let ptcl = sized(ptcl_initial.saturating_add(ptcl_spill), 1 << 16, 1 << 23);
         Self {
             path_reduced,
             path_reduced2,
@@ -488,4 +467,77 @@ impl BufferSizes {
 
 const fn align_up(len: u32, alignment: u32) -> u32 {
     len + (len.wrapping_neg() & (alignment - 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufferSizes, Layout, WorkgroupCounts};
+
+    fn sizes_for(
+        width_in_tiles: u32,
+        height_in_tiles: u32,
+        n_paths: u32,
+        n_draw_objects: u32,
+        n_path_tags: u32,
+        bin_data_start: u32,
+    ) -> BufferSizes {
+        let layout = Layout {
+            n_paths,
+            n_draw_objects,
+            bin_data_start,
+            ..Layout::default()
+        };
+        let workgroups =
+            WorkgroupCounts::new(&layout, width_in_tiles, height_in_tiles, n_path_tags);
+        BufferSizes::new(&layout, &workgroups)
+    }
+
+    #[test]
+    fn small_target_respects_floors() {
+        let sizes = sizes_for(4, 4, 8, 8, 64, 64);
+        assert_eq!(sizes.bin_data.len(), 1 << 14);
+        assert_eq!(sizes.tiles.len(), 1 << 16);
+        assert_eq!(sizes.lines.len(), 1 << 17);
+        assert_eq!(sizes.seg_counts.len(), 1 << 17);
+        assert_eq!(sizes.segments.len(), 1 << 17);
+        assert_eq!(sizes.blend_spill.len(), 1 << 14);
+        assert_eq!(sizes.ptcl.len(), 1 << 16);
+    }
+
+    #[test]
+    fn typical_1080p_stays_below_legacy_ceilings() {
+        let (w, h) = (1920_u32.div_ceil(16), 1080_u32.div_ceil(16));
+        let n_tiles = w * h;
+        let sizes = sizes_for(w, h, 512, 512, 4_096, 1_024);
+        assert!(sizes.bin_data.len() >= 1_024 && sizes.bin_data.len() < (1 << 18));
+        assert!(sizes.tiles.len() < (1 << 21));
+        assert!(sizes.lines.len() < (1 << 21));
+        assert!(sizes.seg_counts.len() < (1 << 21));
+        assert!(sizes.segments.len() < (1 << 21));
+        assert!(sizes.blend_spill.len() < (1 << 20));
+        assert!(sizes.ptcl.len() >= n_tiles * 64 && sizes.ptcl.len() < (1 << 23));
+    }
+
+    #[test]
+    fn dense_small_target_scales_with_scene() {
+        let sizes = sizes_for(8, 8, 10_000, 10_000, 50_000, 4_096);
+        assert!(sizes.bin_data.len() > (1 << 14));
+        assert!(sizes.tiles.len() > (1 << 16));
+        assert!(sizes.lines.len() > (1 << 17));
+        assert!(sizes.seg_counts.len() > (1 << 17));
+        assert!(sizes.segments.len() > (1 << 17));
+        assert!(sizes.ptcl.len() > (1 << 16));
+    }
+
+    #[test]
+    fn huge_scene_clamps_to_legacy_ceilings() {
+        let sizes = sizes_for(1_024, 1_024, 1_000_000, 1_000_000, 4_000_000, 1_000_000);
+        assert_eq!(sizes.bin_data.len(), 1 << 18);
+        assert_eq!(sizes.tiles.len(), 1 << 21);
+        assert_eq!(sizes.lines.len(), 1 << 21);
+        assert_eq!(sizes.seg_counts.len(), 1 << 21);
+        assert_eq!(sizes.segments.len(), 1 << 21);
+        assert_eq!(sizes.blend_spill.len(), 1 << 20);
+        assert_eq!(sizes.ptcl.len(), 1 << 23);
+    }
 }
